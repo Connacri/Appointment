@@ -169,6 +169,15 @@ At the start of every new conversation or agent session:
 - Commit `e3033f5c3a3f2593f761b8d0b7816f07a95980cc` records this audit and the required implementation order in `docs/ARCHITECTURE.md`.
 - Next: select and verify a vetted PAKE/key-agreement implementation interoperable between Windows and Android; then add persistent device signing keys and signed establishment-scoped membership events before connecting PIN invites to discovery/AppContext. Keep all shared business mutations and P2P replication fail-closed until durable admission is proven.
 
+
+### 2026-11-28 — first PIN invite primitive
+- Added `src/services/p2p/deviceEnrollment.ts`: Web Crypto CSPRNG, unbiased 10-digit PIN generation, 128-bit invite ID, five-minute TTL, five-attempt in-memory guard and single-use completion.
+- Added `tests/deviceEnrollment.test.ts` and included it in the explicit `npm test` command. Test coverage includes leading-zero PINs, rejection sampling, expiry boundary, attempt exhaustion, single-use and invalidation.
+- This is deliberately not PAKE or authenticated pairing. No PIN verification, identity exchange, durable membership, UI flow or transport is wired. Mutation gates remain unchanged and fail closed for multi-device.
+- Release/Web CI triggered by commits `46c07a2`, `9aa6a8c`, `8394af3`, `3b67270`; final latest-head workflow evidence is pending.
+- OPAQUE `opaque-ke 4.0.1` is the stable candidate for evaluation, not yet an adopted dependency. NCC Group's 2021 audit does not cover 4.0.1. Android Java / Windows Rust cross-platform integration remains a blocker.
+- Next: verify latest CI; then design a shared Rust crypto core and Android NDK/JNI bridge, prove cross-platform PAKE test vectors, and only then connect the inviter PIN UI and new-installation join flow. No production P2P writes before durable signed membership and authenticated transport are proven.
+
 ---
 
 **Rule:** This file is a living engineering register, not a marketing roadmap. Update it from repository evidence at every session boundary and after every completed or materially changed workstream.
