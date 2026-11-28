@@ -114,6 +114,33 @@ test('marks an overlap superseded only when a newer booking frontier replaces a 
   assert.equal(isBookingConflictSuperseded(conflict, [originalA, newerA, originalB]), true);
 });
 
+test('keeps a conflict pending when its marked cancellation arrives before the decision event', () => {
+  const originalA = stay('A', '2026-12-01', '2026-12-05');
+  const originalB = stay('B', '2026-12-03', '2026-12-04');
+  const [conflict] = detectP2pBookingConflicts([originalA, originalB]);
+  assert.ok(conflict);
+
+  const cancellation: P2pEvent = {
+    ...originalB,
+    eventId: 'node-B:2',
+    sequence: 2,
+    clock: { 'node-A': 1, 'node-B': 2 },
+    payload: {
+      ...(originalB.payload as object),
+      status: 'cancelled',
+      p2pConflictResolutionId: conflict.id,
+    },
+    createdAt: '2026-11-26T10:02:00.000Z',
+  };
+  assert.equal(isBookingConflictSuperseded(conflict, [originalA, cancellation]), false);
+
+  const unrelatedCancellation: P2pEvent = {
+    ...cancellation,
+    payload: { ...(cancellation.payload as object), p2pConflictResolutionId: 'another-conflict' },
+  };
+  assert.equal(isBookingConflictSuperseded(conflict, [originalA, unrelatedCancellation]), true);
+});
+
 test('does not supersede a conflict when one booking frontier is unavailable', () => {
   const a = stay('A', '2026-12-01', '2026-12-05');
   const b = stay('B', '2026-12-03', '2026-12-04');
