@@ -130,7 +130,8 @@ impl WindowsPakeEnrollment {
         let expired_invites = self
             .invites
             .iter()
-            .filter_map(|(invite_id, invite)| invite.is_expired().then(|| invite_id.clone()))
+            .filter(|(_, invite)| invite.is_expired())
+            .map(|(invite_id, _)| invite_id.clone())
             .collect::<Vec<_>>();
         for invite_id in expired_invites {
             self.verifiers
@@ -142,12 +143,9 @@ impl WindowsPakeEnrollment {
 
         let expired_verifier_invites = self
             .verifiers
-            .iter()
-            .filter_map(|(_, verifier)| {
-                verifier
-                    .is_expired(now)
-                    .then(|| verifier.value.invite_id.clone())
-            })
+            .values()
+            .filter(|verifier| verifier.is_expired(now))
+            .map(|verifier| verifier.value.invite_id.clone())
             .collect::<Vec<_>>();
         for invite_id in expired_verifier_invites {
             self.verifiers
