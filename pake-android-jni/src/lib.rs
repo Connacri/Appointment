@@ -91,10 +91,7 @@ fn insert_handle(value: NativeHandle) -> NativeResult<i64> {
 
 /// Remove an invitation and all verifier sessions derived from it. A verifier
 /// handle must never outlive cancellation, expiry or exhaustion of its invite.
-fn invalidate_invite_locked(
-    registry: &mut HashMap<i64, NativeHandle>,
-    invite_handle: i64,
-) {
+fn invalidate_invite_locked(registry: &mut HashMap<i64, NativeHandle>, invite_handle: i64) {
     registry.remove(&invite_handle);
     registry.retain(|_, handle| {
         !matches!(
