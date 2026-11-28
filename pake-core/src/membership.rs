@@ -397,6 +397,17 @@ impl MembershipEvent {
         if membership_admin_set_digest(trusted_keys)? != self.draft.admin_set_digest {
             return Err(MembershipError::AdminSetMismatch);
         }
+        if matches!(
+            self.draft.kind,
+            MembershipEventKind::AdmitDevice | MembershipEventKind::AddAdmin
+        ) && self
+            .draft
+            .target_public_key
+            .as_ref()
+            .is_some_and(|target_key| trusted_keys.iter().any(|key| key.public_key == *target_key))
+        {
+            return Err(MembershipError::InvalidEventShape);
+        }
         let target_admin_key = trusted_keys
             .iter()
             .find(|key| key.device_id == self.draft.target_device_id);
