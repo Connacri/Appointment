@@ -233,7 +233,7 @@ jobs:
             echo "| Android JNI bridge | $PAKE_ANDROID_JNI_RESULT |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [[ "$TYPECHECK_RESULT" != "success" || "$TEST_RESULT" != "success" || "$BUILD_RESULT" != "success" || "$DATA_CONTRACT_RESULT" != "success" || "$P2P_BOUNDARY_RESULT" != "success" ]]; then
+          if [[ "$TYPECHECK_RESULT" != "success" || "$TEST_RESULT" != "success" || "$BUILD_RESULT" != "success" || "$DATA_CONTRACT_RESULT" != "success" || "$P2P_BOUNDARY_RESULT" != "success" || "$PAKE_CORE_RESULT" != "success" || "$PAKE_ANDROID_JNI_RESULT" != "success" ]]; then
             echo "::error::At least one required quality check did not succeed."
             exit 1
           fi
