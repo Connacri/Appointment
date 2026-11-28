@@ -16,9 +16,12 @@ use jni::{
 };
 use std::{
     collections::HashMap,
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{Mutex, MutexGuard, OnceLock},
 };
 use zeroize::Zeroizing;
+
+const MAX_NATIVE_HANDLES: usize = 128;
 
 type NativeResult<T> = Result<T, BridgeError>;
 
@@ -31,6 +34,7 @@ enum BridgeError {
     RegistryPoisoned,
     Entropy,
     HandleCollision,
+    RegistryFull,
 }
 
 impl From<PakeCoreError> for BridgeError {
@@ -68,10 +72,32 @@ fn lock_handles() -> NativeResult<MutexGuard<'static, HashMap<i64, NativeHandle>
     }
 }
 
+fn ensure_registry_capacity(current_len: usize) -> NativeResult<()> {
+    if current_len >= MAX_NATIVE_HANDLES {
+        return Err(BridgeError::RegistryFull);
+    }
+    Ok(())
+}
+
+fn prune_expired_invites_locked(registry: &mut HashMap<i64, NativeHandle>) {
+    let expired = registry
+        .iter()
+        .filter_map(|(handle, value)| match value {
+            NativeHandle::Invite(invite) if invite.is_expired() => Some(*handle),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for handle in expired {
+        invalidate_invite_locked(registry, handle);
+    }
+}
+
 fn insert_handle_locked(
     registry: &mut HashMap<i64, NativeHandle>,
     value: NativeHandle,
 ) -> NativeResult<i64> {
+    prune_expired_invites_locked(registry);
+    ensure_registry_capacity(registry.len())?;
     for _ in 0..8 {
         let mut bytes = [0u8; 8];
         fill(&mut bytes).map_err(|_| BridgeError::Entropy)?;
@@ -172,17 +198,32 @@ fn require_array_len(
     Ok(())
 }
 
+fn with_env_catching<'local, T>(
+    mut unowned_env: EnvUnowned<'local>,
+    operation: impl FnOnce(&mut Env<'local>) -> JniResult<T>,
+) -> JniResult<T> {
+    unowned_env
+        .with_env(|env| match catch_unwind(AssertUnwindSafe(|| operation(env))) {
+            Ok(result) => result,
+            Err(_) => Err(throw(
+                env,
+                jni_str!("java/lang/IllegalStateException"),
+                jni_str!("Native PAKE operation failed safely"),
+            )),
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCreateInvite<'local>(
-    mut unowned_env: EnvUnowned<'local>,
+    unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     pin_array: JByteArray<'local>,
     id_prover_array: JByteArray<'local>,
     id_verifier_array: JByteArray<'local>,
     binding_context_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
-    unowned_env
-        .with_env(|env| -> JniResult<_> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
             require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
             require_array_len(env, &id_prover_array, 1, MAX_IDENTITY_LENGTH)?;
             require_array_len(env, &id_verifier_array, 1, MAX_IDENTITY_LENGTH)?;
@@ -208,18 +249,16 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCreateInvite<
             output.extend_from_slice(&context_wire);
             env.byte_array_from_slice(&output)
         })
-        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'local>(
-    mut unowned_env: EnvUnowned<'local>,
+    unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     pin_array: JByteArray<'local>,
     context_wire_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
-    unowned_env
-        .with_env(|env| -> JniResult<_> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
             require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
             require_array_len(env, &context_wire_array, 1, MAX_CONTEXT_WIRE_LENGTH)?;
 
@@ -237,18 +276,16 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
             output.extend_from_slice(&share_p);
             env.byte_array_from_slice(&output)
         })
-        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartVerifier<'local>(
-    mut unowned_env: EnvUnowned<'local>,
+    unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     invite_handle: i64,
     share_p_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
-    unowned_env
-        .with_env(|env| -> JniResult<_> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
             require_array_len(env, &share_p_array, P256_POINT_LENGTH, P256_POINT_LENGTH)?;
             let share_p = env.convert_byte_array(&share_p_array)?;
             let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
@@ -291,19 +328,17 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartVerifier
             output.extend_from_slice(&confirm_v);
             env.byte_array_from_slice(&output)
         })
-        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'local>(
-    mut unowned_env: EnvUnowned<'local>,
+    unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     joiner_handle: i64,
     share_v_array: JByteArray<'local>,
     confirm_v_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
-    unowned_env
-        .with_env(|env| -> JniResult<_> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
             require_array_len(env, &share_v_array, P256_POINT_LENGTH, P256_POINT_LENGTH)?;
             require_array_len(
                 env,
@@ -336,18 +371,16 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'l
             output.extend_from_slice(&confirm_p);
             env.byte_array_from_slice(&output)
         })
-        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishVerifier<'local>(
-    mut unowned_env: EnvUnowned<'local>,
+    unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     verifier_handle: i64,
     confirm_p_array: JByteArray<'local>,
 ) -> i64 {
-    unowned_env
-        .with_env(|env| -> JniResult<_> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
             require_array_len(
                 env,
                 &confirm_p_array,
@@ -387,18 +420,17 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishVerifie
                 }
             }
         })
-        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeGetInviteStatus<'local>(
-    mut unowned_env: EnvUnowned<'local>,
+    unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     invite_handle: i64,
 ) -> JByteArray<'local> {
-    unowned_env
-        .with_env(|env| -> JniResult<_> {
-            let registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+            prune_expired_invites_locked(&mut registry);
             let invite = match registry.get(&invite_handle) {
                 Some(NativeHandle::Invite(invite)) => invite,
                 Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
@@ -414,17 +446,15 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeGetInviteStat
             output.extend_from_slice(&remaining_ms.to_be_bytes());
             env.byte_array_from_slice(&output)
         })
-        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCancelInvite<'local>(
-    mut unowned_env: EnvUnowned<'local>,
+    unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     invite_handle: i64,
 ) {
-    unowned_env
-        .with_env(|env| -> JniResult<_> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
             let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
             let invite = match registry.remove(&invite_handle) {
                 Some(NativeHandle::Invite(invite)) => invite,
@@ -441,17 +471,15 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCancelInvite<
             drop(invite);
             Ok(())
         })
-        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle<'local>(
-    mut unowned_env: EnvUnowned<'local>,
+    unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     handle: i64,
 ) {
-    unowned_env
-        .with_env(|env| -> JniResult<_> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
             let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
             let removed = registry
                 .remove(&handle)
@@ -464,7 +492,6 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
             }
             Ok(())
         })
-        .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[cfg(test)]
