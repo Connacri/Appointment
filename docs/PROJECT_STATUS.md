@@ -263,3 +263,11 @@ At the start of every new conversation or agent session:
 - Commit `8f6c6ca1d6693ef7e47beeda3ab8e0633093151c` adds a regression test that creates a real SPAKE2+ verifier session and asserts invite invalidation removes both handles.
 - CI/build result for these commits has not yet been independently confirmed. Do not label the fix verified until the PAKE/Android workflow passes.
 - Next action: inspect the actual Actions run; then add a regression proving a released verifier cannot be finished and continue the Windows opaque C ABI + durable signed membership work. Do not expose session keys to Java/JavaScript.
+
+
+### 2026-11-28 — Windows PAKE integration boundary corrected
+
+- Architecture review confirms `windows-native` is itself a Rust executable (`windows-native/src/main.rs` and Rust Win32 event loop), not a C/C++ host requiring an FFI shim.
+- Do **not** add an unnecessary Windows C ABI. The correct boundary is a direct Rust path dependency on `appointment-pake-core`, with a small safe Rust orchestration module and Win32 UI/event-loop integration. Android still requires JNI because its host is Java/Capacitor.
+- `windows-native/Cargo.lock` is separate and currently does not include `appointment-pake-core`; any dependency change must regenerate and commit that lockfile, then pass locked Windows tests/build and the same PAKE protocol vectors used by Android.
+- This supersedes the earlier suggestion in this register to build a Windows opaque C ABI. The immediate next action is direct Rust crate integration, not C ABI design.
