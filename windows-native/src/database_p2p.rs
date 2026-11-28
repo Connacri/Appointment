@@ -161,6 +161,44 @@ pub(super) fn migrate_v9(connection: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+pub(super) fn migrate_v10(connection: &Connection) -> rusqlite::Result<()> {
+    let applied: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=10)",
+        [],
+        |row| row.get(0),
+    )?;
+    if applied {
+        return Ok(());
+    }
+    connection.execute_batch(
+        "BEGIN IMMEDIATE;
+         CREATE TABLE p2p_booking_conflicts (
+           workspace_id TEXT NOT NULL,
+           conflict_id TEXT NOT NULL,
+           resource_id TEXT NOT NULL,
+           first_booking_id TEXT NOT NULL,
+           second_booking_id TEXT NOT NULL,
+           first_event_id TEXT NOT NULL,
+           second_event_id TEXT NOT NULL,
+           start_at TEXT NOT NULL,
+           end_at TEXT NOT NULL,
+           detected_at TEXT NOT NULL,
+           status TEXT NOT NULL CHECK(status IN ('pending','resolved','rejected','superseded')),
+           snapshot_json TEXT NOT NULL CHECK(json_valid(snapshot_json)),
+           updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+           PRIMARY KEY(workspace_id, conflict_id),
+           FOREIGN KEY(workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+         );
+         CREATE INDEX idx_p2p_booking_conflicts_workspace_status
+           ON p2p_booking_conflicts(workspace_id, status, detected_at DESC);
+         CREATE INDEX idx_p2p_booking_conflicts_workspace_resource
+           ON p2p_booking_conflicts(workspace_id, resource_id, status);
+         INSERT OR IGNORE INTO schema_migrations(version) VALUES (10);
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
 pub(super) fn append_received_event_in_transaction(
     tx: &Transaction<'_>,
     event: &P2pEvent,

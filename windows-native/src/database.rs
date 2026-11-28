@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::domain::Booking;
-use crate::p2p::{record_state, P2pEvent, P2pOperation, P2pRecordState};
+use crate::p2p::{
+    detect_p2p_booking_conflicts, is_booking_conflict_superseded, maximal_events, record_state,
+    BookingConflictSnapshot, P2pEvent, P2pOperation, P2pRecordState,
+};
 
 #[path = "database_entities.rs"]
 mod database_entities;
@@ -188,7 +191,7 @@ fn backup_before_migration_if_needed(
     Ok(Some(backup_path))
 }
 
-const CURRENT_SCHEMA_VERSION: i64 = 9;
+const CURRENT_SCHEMA_VERSION: i64 = 10;
 const MAX_P2P_EVENT_BYTES: usize = 1024 * 1024;
 const MAX_P2P_BATCH_BYTES: usize = 4 * 1024 * 1024;
 
@@ -351,6 +354,7 @@ impl PmsDatabase {
         database_p2p::migrate_v7(&self.connection)?;
         database_p2p::migrate_v8(&self.connection)?;
         database_p2p::migrate_v9(&self.connection)?;
+        database_p2p::migrate_v10(&self.connection)?;
         Ok(())
     }
 
@@ -757,11 +761,31 @@ impl PmsDatabase {
 
         let mut report = P2pApplyReport::default();
         let mut affected = std::collections::BTreeSet::<(String, String)>::new();
+        let mut affected_booking_ids = std::collections::BTreeSet::<String>::new();
+        let mut affected_resource_ids = std::collections::BTreeSet::<String>::new();
         for event in batch.events {
             if database_p2p::append_received_event_in_transaction(&tx, event)? {
                 report.appended_events += 1;
             }
             affected.insert((event.entity.clone(), event.entity_id.clone()));
+            if event.entity == "booking" {
+                affected_booking_ids.insert(event.entity_id.clone());
+                if let Some(resource_id) = event.payload.as_ref()
+                    .and_then(|payload| payload.get("resourceId"))
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    affected_resource_ids.insert(resource_id.to_string());
+                }
+                let previous_resource: Option<String> = tx.query_row(
+                    "SELECT resource_id FROM bookings WHERE workspace_id=?1 AND id=?2",
+                    params![batch.workspace_id, event.entity_id],
+                    |row| row.get(0),
+                ).optional().map_err(|error| error.to_string())?;
+                if let Some(resource_id) = previous_resource {
+                    affected_resource_ids.insert(resource_id);
+                }
+            }
         }
 
         for (entity, entity_id) in affected {
@@ -868,6 +892,13 @@ impl PmsDatabase {
             .map_err(|e| e.to_string())?;
         }
 
+        reconcile_booking_conflicts_in_transaction(
+            &tx,
+            batch.workspace_id,
+            &affected_booking_ids,
+            &affected_resource_ids,
+        )?;
+
         tx.execute(
             "INSERT INTO p2p_peer_cursors(workspace_id,peer_id,cursor)
              VALUES (?1,?2,?3)
@@ -878,6 +909,38 @@ impl PmsDatabase {
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(report)
+    }
+
+    /// List durable cross-booking conflicts for one workspace, newest first.
+    pub fn list_p2p_booking_conflicts(
+        &self,
+        workspace_id: &str,
+        status: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<BookingConflictSnapshot>, String> {
+        if workspace_id.trim().is_empty() {
+            return Err("P2P booking conflict workspace is required.".into());
+        }
+        if status.is_some_and(|value| !matches!(value, "pending" | "resolved" | "rejected" | "superseded")) {
+            return Err("Unsupported P2P booking conflict status.".into());
+        }
+        let limit = limit.clamp(1, 1_000);
+        let mut statement = self.connection.prepare(
+            "SELECT snapshot_json FROM p2p_booking_conflicts
+             WHERE workspace_id=?1 AND (?2 IS NULL OR status=?2)
+             ORDER BY detected_at DESC, conflict_id ASC LIMIT ?3",
+        ).map_err(|error| error.to_string())?;
+        let rows = statement.query_map(params![workspace_id, status, limit], |row| {
+            row.get::<_, String>(0)
+        }).map_err(|error| error.to_string())?;
+        let mut conflicts = Vec::new();
+        for row in rows {
+            let json = row.map_err(|error| error.to_string())?;
+            conflicts.push(serde_json::from_str(&json).map_err(|error| {
+                format!("Stored P2P booking conflict snapshot is invalid: {error}")
+            })?);
+        }
+        Ok(conflicts)
     }
 
     pub fn get_booking(
@@ -1273,6 +1336,162 @@ impl PmsDatabase {
         tx.commit().map_err(|e| e.to_string())?;
         Ok(RemoteBookingApply::Applied)
     }
+}
+
+fn load_booking_events_for_conflict(
+    tx: &Transaction<'_>,
+    workspace_id: &str,
+    booking_id: &str,
+) -> Result<Vec<P2pEvent>, String> {
+    let mut statement = tx.prepare(
+        "SELECT event_json FROM p2p_events
+         WHERE workspace_id=?1 AND entity='booking' AND entity_id=?2
+         ORDER BY local_order",
+    ).map_err(|error| error.to_string())?;
+    let rows = statement.query_map(params![workspace_id, booking_id], |row| {
+        row.get::<_, String>(0)
+    }).map_err(|error| error.to_string())?;
+    let mut events = Vec::new();
+    for row in rows {
+        let json = row.map_err(|error| error.to_string())?;
+        events.push(serde_json::from_str(&json).map_err(|error| {
+            format!("Stored P2P booking event is invalid; refusing conflict reconciliation: {error}")
+        })?);
+    }
+    Ok(events)
+}
+
+/// Detect and persist business-level booking overlaps inside the inbound batch transaction.
+/// This registry is intentionally separate from per-record causal frontiers.
+fn reconcile_booking_conflicts_in_transaction(
+    tx: &Transaction<'_>,
+    workspace_id: &str,
+    affected_booking_ids: &std::collections::BTreeSet<String>,
+    affected_resource_ids: &std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    if affected_booking_ids.is_empty() && affected_resource_ids.is_empty() {
+        return Ok(());
+    }
+
+    let mut resource_ids = affected_resource_ids.clone();
+    for booking_id in affected_booking_ids {
+        let current_resource: Option<String> = tx.query_row(
+            "SELECT resource_id FROM bookings WHERE workspace_id=?1 AND id=?2",
+            params![workspace_id, booking_id],
+            |row| row.get(0),
+        ).optional().map_err(|error| error.to_string())?;
+        if let Some(resource_id) = current_resource {
+            resource_ids.insert(resource_id);
+        }
+    }
+
+    let mut booking_ids = affected_booking_ids.clone();
+    for resource_id in &resource_ids {
+        let mut statement = tx.prepare(
+            "SELECT id FROM bookings WHERE workspace_id=?1 AND resource_id=?2 ORDER BY id",
+        ).map_err(|error| error.to_string())?;
+        let rows = statement.query_map(params![workspace_id, resource_id], |row| {
+            row.get::<_, String>(0)
+        }).map_err(|error| error.to_string())?;
+        for row in rows {
+            booking_ids.insert(row.map_err(|error| error.to_string())?);
+        }
+    }
+
+    let mut current_events = Vec::new();
+    for booking_id in &booking_ids {
+        current_events.extend(load_booking_events_for_conflict(tx, workspace_id, booking_id)?);
+    }
+    if current_events.is_empty() {
+        return Ok(());
+    }
+
+    let detected_at: String = tx.query_row(
+        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        [],
+        |row| row.get(0),
+    ).map_err(|error| error.to_string())?;
+    let detected = detect_p2p_booking_conflicts(&current_events, &detected_at);
+    for conflict in detected {
+        let snapshot_json = serde_json::to_string(&conflict).map_err(|error| error.to_string())?;
+        tx.execute(
+            "INSERT INTO p2p_booking_conflicts(
+               workspace_id,conflict_id,resource_id,first_booking_id,second_booking_id,
+               first_event_id,second_event_id,start_at,end_at,detected_at,status,snapshot_json
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+             ON CONFLICT(workspace_id,conflict_id) DO UPDATE SET
+               resource_id=excluded.resource_id,
+               first_booking_id=excluded.first_booking_id,
+               second_booking_id=excluded.second_booking_id,
+               first_event_id=excluded.first_event_id,
+               second_event_id=excluded.second_event_id,
+               start_at=excluded.start_at,
+               end_at=excluded.end_at,
+               detected_at=excluded.detected_at,
+               snapshot_json=excluded.snapshot_json,
+               updated_at=CURRENT_TIMESTAMP
+             WHERE p2p_booking_conflicts.status='pending'",
+            params![
+                conflict.workspace_id, conflict.id, conflict.resource_id,
+                conflict.first_booking_id, conflict.second_booking_id,
+                conflict.first_event_id, conflict.second_event_id,
+                conflict.start_at, conflict.end_at, conflict.detected_at,
+                conflict.status, snapshot_json
+            ],
+        ).map_err(|error| format!("Could not persist P2P booking conflict: {error}"))?;
+    }
+
+    let mut statement = tx.prepare(
+        "SELECT snapshot_json FROM p2p_booking_conflicts
+         WHERE workspace_id=?1 AND status='pending'",
+    ).map_err(|error| error.to_string())?;
+    let rows = statement.query_map(params![workspace_id], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+    let mut pending = Vec::new();
+    for row in rows {
+        let json = row.map_err(|error| error.to_string())?;
+        let conflict: BookingConflictSnapshot = serde_json::from_str(&json)
+            .map_err(|error| format!("Stored P2P booking conflict is invalid: {error}"))?;
+        if resource_ids.contains(&conflict.resource_id)
+            || booking_ids.contains(&conflict.first_booking_id)
+            || booking_ids.contains(&conflict.second_booking_id)
+        {
+            pending.push(conflict);
+        }
+    }
+    drop(statement);
+
+    let superseded_at: String = tx.query_row(
+        "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        [],
+        |row| row.get(0),
+    ).map_err(|error| error.to_string())?;
+    for mut conflict in pending {
+        let mut pair_events = load_booking_events_for_conflict(
+            tx, workspace_id, &conflict.first_booking_id,
+        )?;
+        pair_events.extend(load_booking_events_for_conflict(
+            tx, workspace_id, &conflict.second_booking_id,
+        )?);
+        if !is_booking_conflict_superseded(&conflict, &pair_events) {
+            continue;
+        }
+        let replacement_ids = maximal_events(&pair_events)
+            .into_iter()
+            .map(|event| event.event_id)
+            .collect::<Vec<_>>();
+        conflict.status = "superseded".into();
+        conflict.superseded_at = Some(superseded_at.clone());
+        conflict.superseded_by_event_ids = Some(replacement_ids);
+        let snapshot_json = serde_json::to_string(&conflict).map_err(|error| error.to_string())?;
+        tx.execute(
+            "UPDATE p2p_booking_conflicts
+             SET status='superseded', snapshot_json=?3, updated_at=CURRENT_TIMESTAMP
+             WHERE workspace_id=?1 AND conflict_id=?2 AND status='pending'",
+            params![workspace_id, conflict.id, snapshot_json],
+        ).map_err(|error| format!("Could not supersede P2P booking conflict: {error}"))?;
+    }
+    Ok(())
 }
 
 fn check_idempotency(
