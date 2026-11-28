@@ -1,6 +1,6 @@
 # Appointment P2P implementation plan
 
-Status: active engineering plan. Baseline: `main` at `3f28b5b5033fc617713b3bf79a6a648bb08ff464`.
+Status: active engineering plan. Native conflict-registry implementation baseline: `main` at `f3f4d94a86de7096ae8cd67ffb66d3a4b3202d5c`.
 
 ## Objective
 
@@ -117,28 +117,31 @@ Remaining work:
 
 ### Phase 2 progress — cross-device booking overlap detection (2026-11-26)
 
-Implemented on branch `feat/p2p-integrity-secure-transport`:
-- A pure P2P detector groups immutable booking events by booking ID, retains each
-  booking's causal frontier, and compares different IDs sharing a resource.
-- The detector applies the existing cancelled-status rule, hotel time defaults and
-  symmetric ten-minute turnover. Wall-clock comparison is independent of the host
-  operating-system timezone.
-- IndexedDB schema v13 adds a durable `p2pBookingConflicts` registry. Schema v14 adds
-  a `workspaceResource` index to scope conflict scans to rooms affected by an inbound
-  booking batch rather than loading the full P2P event history.
-- Newly detected conflict snapshots are committed in the same strict IndexedDB
-  transaction as inbound event/projection/frontier changes and the peer cursor. The
-  inbound method resolves only after the transaction commits, so its caller can ACK
-  durable receipt afterward.
-- A paginated-by-limit read API exposes pending conflict snapshots for a future UI.
-- Regression tests cover different booking IDs, distinct rooms, cancellation,
-  symmetric turnover, stale causal versions and arrival-order-independent IDs.
+The pure P2P detector groups immutable booking events by booking ID, retains each
+booking's causal frontier, and compares different IDs sharing a resource. It applies the
+cancelled-status rule, hotel time defaults and symmetric ten-minute turnover. Wall-clock
+comparison is independent of the host operating-system timezone.
 
-The Windows Rust P2P module now contains a pure detector with the same booking fields,
-causal-frontier selection, wall-clock date rules, hotel defaults, symmetric turnover,
-stable conflict identifiers and supersession predicate. Native unit tests cover the same
-core scenarios. SQLite conflict snapshot persistence, native resolution and UI parity are
-still outstanding.
+IndexedDB schema v13 adds the durable `p2pBookingConflicts` registry; schema v14 adds a
+`workspaceResource` index so inbound scans are scoped to affected rooms. Newly detected
+snapshots are committed with inbound event/projection/frontier changes and the peer cursor
+in one strict transaction. The paginated read API and regression tests cover different
+booking IDs, distinct rooms, cancellation, turnover, stale causal versions and stable IDs.
+
+The Windows Rust detector has matching booking fields, causal-frontier selection, date
+rules, hotel defaults, turnover, stable identifiers and supersession logic. Native SQLite
+now has an additive schema-v10 `p2p_booking_conflicts` registry. During inbound booking
+batches, the adapter scopes event-history reads to affected resources, detects overlaps,
+persists snapshots, marks obsolete pending snapshots superseded and advances the peer
+cursor in the same SQLite transaction. A workspace-scoped, bounded read API exposes the
+snapshots. Native tests cover durable persistence across reopen, supersession and rollback
+of events, projections and peer cursor when conflict persistence fails.
+
+Still outstanding: native conflict-resolution parity (including immutable
+`booking_conflict` resolution events and booking cancellation effects), user-facing
+resolution UI, authenticated pairing/revocation, live Windows↔Android transport,
+anti-entropy and physical multi-device restart tests. This implementation slice is not a
+P2P production-gate pass and must not be described as production-ready.
 
 Additional progress: explicit decisions are now recorded as immutable `booking_conflict`
 P2P events. A `keep_booking` decision cancels the losing booking; `reject_both` cancels

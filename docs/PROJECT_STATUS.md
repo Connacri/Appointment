@@ -7,14 +7,15 @@
 ## 1. Current verified repository snapshot
 
 - Code/release baseline before the continuity-register changes: `5a6f0456089ddbfc946899915fdc2007d2cd95f3` — `chore(release): v1.2.30` (2026-11-27 21:35 UTC).
-- Latest `main` HEAD verified during this audit: `210e22c2a5a44d39fb9699d50aaab7ef9b57e8ff` — `docs(handoff): add final session continuity entry` (2026-11-28 20:38 UTC). The documentation correction in this commit is based on that exact snapshot.
-- Immediately preceding work includes native P2P booking-conflict detection, deterministic cross-runtime conflict ordering, native booking-date parsing parity, and Rust formatting.
-- Latest observed release marker: `v1.2.30`.
+- Latest code HEAD verified before this documentation handoff: `f3f4d94a86de7096ae8cd67ffb66d3a4b3202d5c` — native SQLite booking-conflict reconciliation and tests.
+- Release baseline: `v1.2.31` (tagged and published on 2026-11-28).
+- Recent implementation includes the Rust overlap detector, deterministic cross-runtime conflict IDs, date parsing parity, SQLite schema v10 conflict snapshots and transactional supersession.
 - GitHub open issues: none returned by the repository query; issue #31 is closed but its cross-platform recovery acceptance criteria remain incomplete.
 - GitHub open pull requests: none returned by the repository query. Historical PRs #27–#29 were closed without merge; do not count them as implementation evidence.
-- Latest main quality checks on `210e22c`: TypeScript, regression tests, i18n parity, production build, data-contract change-set validation, P2P mutation-boundary check and required-check summary all passed.
+- Quality checks and the complete production release workflow `46187882672` passed for the Clippy correction; Android signed APK/AAB, native Windows x64 package and GitHub Release `v1.2.31` were published successfully.
+- Release run: https://github.com/Connacri/Appointment/actions/runs/46187882672
 - GitHub Pages deployment run `46187471663` for `210e22c` completed successfully.
-- Production release run `46071173225` for code commit `df3cb1340c9f70af9b2db98ebc58a5902a5bbe9a` failed at **Clippy** in the native Windows job; Rust tests and formatting passed, Android packaging/signing passed, Windows build and publication were skipped. This remains a release-pipeline defect to fix before the next release.
+- The former Clippy blocker is closed. The new SQLite schema-v10 conflict-registry changes are awaiting their own CI result; do not treat them as verified until the current workflow finishes.
 - Repository default branch is `main`; work must remain directly on `main`, with no branches or PRs unless the owner explicitly changes this rule.
 
 Useful links:
@@ -54,7 +55,7 @@ Status vocabulary:
 | Android Capacitor packaging | DONE / maintain | Existing release workflow; verify actual workflow before each release. |
 | Windows native Rust/SQLite application and installer | PARTIAL | Native app and installer exist. Windows installer temp fallback and x64/Windows 11 ARM64 compatibility were merged in PR #30. Windows x86 is not supported; binaries are unsigned per PR description. |
 | HackTube/video hub and Android bubble removal | DONE | PR #32 merged 2026-11-27. Legacy feature removed; PMS business data explicitly preserved. |
-| GitHub Pages / release / quality pipeline | PARTIAL | Quality checks and Pages deployment passed on `210e22c`. The Clippy lint from release run `46071173225` was fixed on `main` by removing an unnecessary `mut` in `windows-native/src/p2p.rs`; the new commit's Windows release workflow must still pass end-to-end before this pipeline is DONE. |
+| GitHub Pages / release / quality pipeline | DONE for v1.2.31 | Release workflow `46187882672` completed successfully: quality gates, signed Android APK/AAB, native Windows x64 build/package and GitHub Release publication. Continue revalidating each subsequent release. |
 
 ### B. Data integrity, persistence and business commands
 
@@ -81,7 +82,7 @@ Status vocabulary:
 | Windows and Android LAN presence discovery | DONE as discovery only | UDP multicast presence exists. Discovery is not pairing, authentication, transport or synchronization. |
 | Cross-booking overlap detector | DONE as pure detector on Web/IndexedDB and Rust/native | Latest commits include native detector, fixtures, deterministic conflict ordering/ID and date parsing parity. This is detection logic, not durable native conflict lifecycle. |
 | IndexedDB booking-conflict persistence and resolution events | PARTIAL | Documented inbound IndexedDB transaction persists conflict snapshots and resolution events. User-facing resolution UI and full lifecycle verification remain open. |
-| SQLite durable booking-conflict registry and native resolution parity | OPEN | Audit of `windows-native/src/database.rs`: `p2p_record_frontiers` persists causal conflicts for the same `(workspace, entity, entity_id)`, but the cross-booking overlap detector is not called by `apply_received_p2p_batch`; no SQLite booking-conflict snapshot table/migration or native resolution path was found. The pure Rust detector in `windows-native/src/p2p.rs` is not durable conflict lifecycle. |
+| SQLite durable booking-conflict registry | PARTIAL | Commit `c2ae60a` adds schema v10 `p2p_booking_conflicts`; inbound booking batches persist detector snapshots and supersession in the same transaction as events/projections/cursor. Commit `e68e84a` adds restart, supersession and rollback tests. CI is pending. Native immutable resolution-event handling and cancellation parity remain OPEN. |
 | Authenticated pairing, workspace authorization, origin signatures, revocation/key rotation | OPEN / GATED | Required before accepting business events from peers. |
 | Live Windows ↔ Android secure event transport | OPEN / GATED | Bounded framing, authenticated encrypted channel, paginated exchange, durable ACK after commit, retries, reconnect and backpressure remain required. |
 | Anti-entropy, missing-range repair, checkpoints and safe compaction | OPEN / GATED | Tombstone/event compaction must remain disabled until trusted peer membership and checkpoint safety exist. |
@@ -110,9 +111,9 @@ Status vocabulary:
 
 Work in dependency order. Do not jump to a new feature while a higher-priority integrity gate is unresolved.
 
-1. **P0 — Verify native Windows release pipeline after Clippy fix.** The exact lint was `unused_mut` at `windows-native/src/p2p.rs:650` (`let mut malformed`); the binding is never mutated. The fix removes `mut`. Verify the new run through Windows artifact packaging; only then close this release blocker.
-2. **P0 — Native conflict durability.** The audit is complete: Rust has a pure cross-booking detector and generic per-record causal frontiers, but no durable business-level booking-conflict registry or native resolution path. Implement a SQLite migration/table, invoke detection inside the same inbound transaction after relevant booking events are appended, persist deterministic snapshots/supersession, and add native resolution parity only after matching the IndexedDB contract. Test rollback, restart persistence, deterministic replay and idempotency.
-3. **P0 — Keep current main/CI revalidated.** `210e22c` passed required quality checks and Pages deployment; re-fetch HEAD and Actions before the next code change.
+1. **P0 — Verify SQLite conflict-registry CI.** Run Rust fmt, Clippy, unit tests, TypeScript regression tests, data-contract gate and the full GitHub workflow for the schema-v10 implementation. Fix any failure before extending the lifecycle.
+2. **P0 — Native resolution parity.** Implement the same immutable `booking_conflict` decision event contract as IndexedDB, including source-event validation, cancellation projections, Outbox/event atomicity, idempotent replay and cross-peer ordering.
+3. **P0 — Revalidate current main/CI.** The v1.2.31 release is complete; always fetch HEAD and workflow evidence before further changes.
 3. **P0 — Cross-platform recovery/export-import.** Treat issue #31's acceptance criteria as still open until each is demonstrated. Never clear or overwrite source data before identity, checksum, pending mutations and restore validation succeed.
 4. **P1 — Close mutation/repository gaps.** Maintain a CRUD matrix; prioritize invoices, dynamic rates, Channel Manager and Spa persistence, then ensure every command is awaited and transactionally evented.
 5. **P1 — Secure P2P transport.** Pairing/trust, authorization, origin authenticity, bounded event transport, durable ACK/retry and revocation.
@@ -136,6 +137,15 @@ At the start of every new conversation or agent session:
 10. If evidence is unavailable, mark status **UNVERIFIED**; do not guess and do not silently promote it to DONE.
 
 ## 6. Handoff log
+
+### 2026-11-28 — release v1.2.31 and native conflict-registry slice
+- Revalidated `main` at `551e1c639dde61badd69470c02d211c185d251b5` before native changes.
+- Release workflow `46187882672` completed with success. It published signed Android APK/AAB and native Windows x64 distribution/installer artifacts in GitHub Release `v1.2.31`. The prior Clippy blocker is closed.
+- Commit `c2ae60ade9c478ec1926aeb65f9406b6044520bc` adds SQLite schema v10 and transactional native booking-conflict detection/persistence/supersession plus a bounded list API.
+- Commit `e68e84a4013e0dce3dabebc4614161f77ed37521` adds tests for durable reopen, supersession and full inbound rollback on registry failure.
+- Commit `f3f4d94a86de7096ae8cd67ffb66d3a4b3202d5c` fixes supersession metadata to compute causal frontiers independently per booking; a workspace vector-clock successor on one booking must not erase the other booking's frontier.
+- Documentation now distinguishes the durable native registry from native resolution, which remains open. CI for the schema-v10 slice is pending at handoff time.
+- Next: validate current CI; then implement native resolution parity from the IndexedDB contract. Keep P2P production gated pending pairing, authenticated transport, anti-entropy, UI and multi-device recovery tests.
 
 ### 2026-11-28 — continuity baseline reconstructed
 - Revalidated repository metadata: default branch `main`; code/release baseline `5a6f0456089ddbfc946899915fdc2007d2cd95f3` (`v1.2.30`).
