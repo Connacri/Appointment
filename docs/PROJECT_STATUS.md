@@ -54,7 +54,7 @@ Status vocabulary:
 | Android Capacitor packaging | DONE / maintain | Existing release workflow; verify actual workflow before each release. |
 | Windows native Rust/SQLite application and installer | PARTIAL | Native app and installer exist. Windows installer temp fallback and x64/Windows 11 ARM64 compatibility were merged in PR #30. Windows x86 is not supported; binaries are unsigned per PR description. |
 | HackTube/video hub and Android bubble removal | DONE | PR #32 merged 2026-11-27. Legacy feature removed; PMS business data explicitly preserved. |
-| GitHub Pages / release / quality pipeline | PARTIAL | Quality checks and Pages deployment passed on `210e22c`. Production release remains blocked by the Clippy failure in run `46071173225`; Windows packaging/publication did not run. |
+| GitHub Pages / release / quality pipeline | PARTIAL | Quality checks and Pages deployment passed on `210e22c`. The Clippy lint from release run `46071173225` was fixed on `main` by removing an unnecessary `mut` in `windows-native/src/p2p.rs`; the new commit's Windows release workflow must still pass end-to-end before this pipeline is DONE. |
 
 ### B. Data integrity, persistence and business commands
 
@@ -110,7 +110,7 @@ Status vocabulary:
 
 Work in dependency order. Do not jump to a new feature while a higher-priority integrity gate is unresolved.
 
-1. **P0 — Repair native Windows release pipeline.** Investigate the Clippy failure in run `46071173225` (job `Build Unsigned Native Windows Rust EXE`, step `Run Clippy`), fix the actual lint failure on `main`, and verify the full release workflow through Windows artifact packaging. Do not infer the cause without the log.
+1. **P0 — Verify native Windows release pipeline after Clippy fix.** The exact lint was `unused_mut` at `windows-native/src/p2p.rs:650` (`let mut malformed`); the binding is never mutated. The fix removes `mut`. Verify the new run through Windows artifact packaging; only then close this release blocker.
 2. **P0 — Native conflict durability.** The audit is complete: Rust has a pure cross-booking detector and generic per-record causal frontiers, but no durable business-level booking-conflict registry or native resolution path. Implement a SQLite migration/table, invoke detection inside the same inbound transaction after relevant booking events are appended, persist deterministic snapshots/supersession, and add native resolution parity only after matching the IndexedDB contract. Test rollback, restart persistence, deterministic replay and idempotency.
 3. **P0 — Keep current main/CI revalidated.** `210e22c` passed required quality checks and Pages deployment; re-fetch HEAD and Actions before the next code change.
 3. **P0 — Cross-platform recovery/export-import.** Treat issue #31's acceptance criteria as still open until each is demonstrated. Never clear or overwrite source data before identity, checksum, pending mutations and restore validation succeed.
@@ -144,9 +144,9 @@ At the start of every new conversation or agent session:
 - PR #32 (HackTube/bubble removal) and PR #30 (Windows installer fallback/ARM64 compatibility) are merged. PRs #27–#29 were closed without merge and are not evidence of merged work.
 - Issue #31 is closed, but its cross-platform recovery scope remains incomplete according to its acceptance criteria and the architecture/data-contract docs.
 - On `210e22c`, TypeScript, regression tests, i18n parity, production build, data-contract validation, P2P mutation-boundary and required-check summary passed. Pages deployment run `46187471663` succeeded.
-- Production release run `46071173225` failed at native Windows Clippy. Rust tests/formatting and Android packaging passed; Windows build and release publication were skipped.
+- Production release run `46071173225` failed at native Windows Clippy because `malformed` at `windows-native/src/p2p.rs:650` was unnecessarily declared `mut`. The correction is included in the current follow-up commit; rerun evidence is pending. Rust tests/formatting and Android packaging passed in the original run; Windows build and release publication were skipped.
 - Native conflict audit: `p2p_record_frontiers` stores per-record causal frontiers only. `apply_received_p2p_batch` does not invoke `detect_p2p_booking_conflicts`; no SQLite business-conflict registry/migration or native resolution path was found. The pure detector is not durable lifecycle support.
-- Next actions: fix the evidenced Clippy failure; implement durable SQLite booking-conflict lifecycle and native resolution parity; keep cross-platform recovery issue #31 open in the engineering register until acceptance is demonstrated.
+- Next actions: verify the Clippy fix in the Windows release workflow; implement durable SQLite booking-conflict lifecycle and native resolution parity; keep cross-platform recovery issue #31 open in the engineering register until acceptance is demonstrated.
 
 ---
 

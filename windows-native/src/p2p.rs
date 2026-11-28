@@ -647,7 +647,7 @@ mod tests {
             "hotel",
         );
         cancelled.payload.as_mut().unwrap()["status"] = json!("cancelled");
-        let mut malformed = stay_event(
+        let malformed = stay_event(
             "node-D",
             "booking-D",
             "2026-02-30",
