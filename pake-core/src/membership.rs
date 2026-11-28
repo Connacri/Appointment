@@ -920,7 +920,10 @@ mod tests {
             .unwrap()
     }
 
-    fn genesis_draft(public_key: [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH]) -> MembershipEventDraft {
+    fn genesis_draft(
+        public_key: [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH],
+        recovery_public_key: [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH],
+    ) -> MembershipEventDraft {
         let trusted = [TrustedMembershipKey {
             device_id: b"device-root".to_vec(),
             public_key,
@@ -936,6 +939,7 @@ mod tests {
             admin_set_digest: membership_admin_set_digest(&trusted).unwrap(),
             target_device_id: b"device-root".to_vec(),
             target_public_key: Some(public_key),
+            recovery_public_key: Some(recovery_public_key),
             role: Some(MembershipRole::Administrator),
             capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
             pake_transcript_hash: None,
@@ -947,13 +951,18 @@ mod tests {
     #[test]
     fn genesis_event_round_trips_and_verifies_p256_signature() {
         let key = signing_key(7);
+        let recovery_key = signing_key(8);
         let public_key = public_key(&key);
-        let event = MembershipEvent::from_draft(genesis_draft(public_key)).unwrap();
+        let recovery_public_key = public_key(&recovery_key);
+        let event = MembershipEvent::from_draft(genesis_draft(public_key, recovery_public_key)).unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let event = event
             .with_signature(b"device-root".to_vec(), raw_signature)
             .unwrap();
+        let recovery_proof: Signature = recovery_key.sign(&event.recovery_proof_bytes());
+        let recovery_proof: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = recovery_proof.to_bytes().into();
+        let event = event.with_recovery_proof(recovery_proof).unwrap();
         let trusted = [TrustedMembershipKey {
             device_id: b"device-root".to_vec(),
             public_key,
@@ -967,13 +976,18 @@ mod tests {
     #[test]
     fn event_rejects_tampering_unknown_signers_and_insufficient_quorum() {
         let key = signing_key(9);
+        let recovery_key = signing_key(10);
         let public_key = public_key(&key);
-        let event = MembershipEvent::from_draft(genesis_draft(public_key)).unwrap();
+        let recovery_public_key = public_key(&recovery_key);
+        let event = MembershipEvent::from_draft(genesis_draft(public_key, recovery_public_key)).unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let event = event
             .with_signature(b"device-root".to_vec(), raw_signature)
             .unwrap();
+        let recovery_proof: Signature = recovery_key.sign(&event.recovery_proof_bytes());
+        let recovery_proof: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = recovery_proof.to_bytes().into();
+        let event = event.with_recovery_proof(recovery_proof).unwrap();
         let trusted = [TrustedMembershipKey {
             device_id: b"device-root".to_vec(),
             public_key,
@@ -1001,8 +1015,9 @@ mod tests {
     fn membership_frontier_and_signature_order_are_canonical() {
         let key_a = signing_key(11);
         let key_b = signing_key(13);
-        let mut draft = genesis_draft(public_key(&key_a));
+        let mut draft = genesis_draft(public_key(&key_a), public_key(&key_b));
         draft.kind = MembershipEventKind::AdmitDevice;
+        draft.recovery_public_key = None;
         draft.actor_sequence = 2;
         draft.previous_actor_event_id = Some([3; 32]);
         draft.causal_frontier = vec![
@@ -1058,6 +1073,7 @@ mod tests {
             admin_set_digest: membership_admin_set_digest(&trusted).unwrap(),
             target_device_id: b"admin-b".to_vec(),
             target_public_key: None,
+            recovery_public_key: None,
             role: None,
             capabilities: 0,
             pake_transcript_hash: None,
@@ -1091,8 +1107,10 @@ mod tests {
     #[test]
     fn operator_admission_and_role_change_cannot_elevate_to_admin() {
         let key = signing_key(17);
-        let mut draft = genesis_draft(public_key(&key));
+        let recovery_key = signing_key(18);
+        let mut draft = genesis_draft(public_key(&key), public_key(&recovery_key));
         draft.kind = MembershipEventKind::AdmitDevice;
+        draft.recovery_public_key = None;
         draft.actor_sequence = 2;
         draft.previous_actor_event_id = Some([2; 32]);
         draft.causal_frontier = vec![MembershipFrontierEntry {
