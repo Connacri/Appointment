@@ -6,16 +6,17 @@
 
 ## 1. Current verified repository snapshot
 
-- Code/release baseline before the continuity-register changes: `5a6f0456089ddbfc946899915fdc2007d2cd95f3` — `chore(release): v1.2.30` (2026-11-27 21:35 UTC).
-- Latest code HEAD verified before this documentation handoff: `f3f4d94a86de7096ae8cd67ffb66d3a4b3202d5c` — native SQLite booking-conflict reconciliation and tests.
-- Release baseline: `v1.2.31` (tagged and published on 2026-11-28).
+- Previous verified release: `v1.2.38` (workflow `46189949698`, completed successfully on 2026-11-28; signed Android APK/AAB, native Windows x64 package and GitHub Release published).
+- Latest code HEAD verified for this handoff: `e81b5ed7663e65eb0936ff413e13871b0149bf76` — `chore(release): v1.2.39`.
+- Current release candidate: `v1.2.39`; workflow `46190094324` is building Android and Windows artifacts after all required quality gates passed.
 - Recent implementation includes the Rust overlap detector, deterministic cross-runtime conflict IDs, date parsing parity, SQLite schema v10 conflict snapshots and transactional supersession.
 - GitHub open issues: none returned by the repository query; issue #31 is closed but its cross-platform recovery acceptance criteria remain incomplete.
 - GitHub open pull requests: none returned by the repository query. Historical PRs #27–#29 were closed without merge; do not count them as implementation evidence.
 - Quality checks and the complete production release workflow `46187882672` passed for the Clippy correction; Android signed APK/AAB, native Windows x64 package and GitHub Release `v1.2.31` were published successfully.
 - Release run: https://github.com/Connacri/Appointment/actions/runs/46187882672
 - GitHub Pages deployment run `46187471663` for `210e22c` completed successfully.
-- The former Clippy blocker is closed. The new SQLite schema-v10 conflict-registry changes are awaiting their own CI result; do not treat them as verified until the current workflow finishes.
+- The former Clippy and Rust formatting blockers are closed. SQLite schema-v10 conflict persistence, restart, supersession and rollback tests passed in workflow `46189949698`; native immutable resolution-event handling and cancellation parity remain OPEN.
+- Device status UX commit `3299a23ece6151fbe2019275e30a2be7bb9fe496` reduces the persistent read-only notice to a compact mobile row and exposes explicit SINGLE_DEVICE / MULTI_DEVICE choices in a configuration dialog. MULTI_DEVICE is clearly marked unavailable; no fake pairing or mutation authority is created. Required quality gates passed in workflow `46190094324`; release packaging is still running.
 - Repository default branch is `main`; work must remain directly on `main`, with no branches or PRs unless the owner explicitly changes this rule.
 
 Useful links:
@@ -75,6 +76,7 @@ Status vocabulary:
 
 ### C. P2P replication
 
+| Device topology safety UX | PARTIAL | Compact read-only status row and explicit mono-poste / multi-poste choice shipped in `3299a23`. Multi-poste remains visibly unavailable until authenticated pairing, shared trust registry, revocation/key rotation and encrypted durable transport exist. The UI must never imply that UDP presence discovery is authorization or that replication is live. |
 | Work item | Status | Evidence / remaining work |
 |---|---|---|
 | Transport-neutral event schema, node identity, vector clocks, event log and causal frontiers | PARTIAL / foundation exists | See [ARCHITECTURE.md](ARCHITECTURE.md). Verify current implementation before extending. |
@@ -82,7 +84,7 @@ Status vocabulary:
 | Windows and Android LAN presence discovery | DONE as discovery only | UDP multicast presence exists. Discovery is not pairing, authentication, transport or synchronization. |
 | Cross-booking overlap detector | DONE as pure detector on Web/IndexedDB and Rust/native | Latest commits include native detector, fixtures, deterministic conflict ordering/ID and date parsing parity. This is detection logic, not durable native conflict lifecycle. |
 | IndexedDB booking-conflict persistence and resolution events | PARTIAL | Documented inbound IndexedDB transaction persists conflict snapshots and resolution events. User-facing resolution UI and full lifecycle verification remain open. |
-| SQLite durable booking-conflict registry | PARTIAL | Commit `c2ae60a` adds schema v10 `p2p_booking_conflicts`; inbound booking batches persist detector snapshots and supersession in the same transaction as events/projections/cursor. Commit `e68e84a` adds restart, supersession and rollback tests. CI is pending. Native immutable resolution-event handling and cancellation parity remain OPEN. |
+| SQLite durable booking-conflict registry | PARTIAL / CI-VERIFIED | Schema v10 `p2p_booking_conflicts` persists detector snapshots and supersession in the same inbound transaction as events/projections/cursor. Restart, supersession and rollback tests passed in release workflow `46189949698`. Native immutable resolution-event handling and cancellation parity remain OPEN. |
 | Authenticated pairing, workspace authorization, origin signatures, revocation/key rotation | OPEN / GATED | Required before accepting business events from peers. |
 | Live Windows ↔ Android secure event transport | OPEN / GATED | Bounded framing, authenticated encrypted channel, paginated exchange, durable ACK after commit, retries, reconnect and backpressure remain required. |
 | Anti-entropy, missing-range repair, checkpoints and safe compaction | OPEN / GATED | Tombstone/event compaction must remain disabled until trusted peer membership and checkpoint safety exist. |
