@@ -484,6 +484,31 @@ mod tests {
     }
 
     #[test]
+    fn invalidating_invite_removes_its_in_flight_verifier_session() {
+        let pin = b"0123456789";
+        let context = PakeContext::generate(b"joining-device", b"inviting-device", b"workspace-1")
+            .unwrap();
+        let joiner_context = PakeContext::decode(&context.encode().unwrap()).unwrap();
+        let invite = PakeInvite::create(pin, context).unwrap();
+        let (share_p, _joiner) = PakeJoinerSession::start(pin, &joiner_context).unwrap();
+        let (_, _, verifier) = invite.start(&share_p).unwrap();
+
+        let mut registry = HashMap::new();
+        registry.insert(11, NativeHandle::Invite(invite));
+        registry.insert(
+            12,
+            NativeHandle::Verifier {
+                session: verifier,
+                invite_handle: 11,
+            },
+        );
+
+        invalidate_invite_locked(&mut registry, 11);
+
+        assert!(registry.is_empty(), "invite and dependent verifier must be invalidated together");
+    }
+
+    #[test]
     fn invite_and_session_handle_variants_are_sendable() {
         fn assert_send<T: Send>() {}
         assert_send::<NativeHandle>();
