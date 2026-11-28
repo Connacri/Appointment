@@ -1847,10 +1847,9 @@ class IndexedDbStore {
             const version = Math.max(entityRecord?.version ?? 0, Number(bookingRecord.syncVersion ?? 0)) + 1;
             const establishmentId = entityRecord?.establishmentId
               ?? (typeof bookingRecord.establishmentId === 'string' ? bookingRecord.establishmentId : undefined);
-            const cancelledPayload = {
-              ...bookingRecord,
-              status: 'cancelled',
-              syncVersion: version,
+            const cancelledPayload = { ...bookingRecord, status: 'cancelled', syncVersion: version };
+            const cancellationEventPayload = {
+              ...cancelledPayload,
               p2pConflictResolutionId: conflict.id,
             };
             tx.objectStore('bookings').put(cancelledPayload);
@@ -1863,7 +1862,7 @@ class IndexedDbStore {
               cancelledPayload, resolvedAt,
             ));
             this.appendLocalP2pEvent(
-              tx, workspaceId, 'booking', bookingId, 'upsert', cancelledPayload, resolvedAt,
+              tx, workspaceId, 'booking', bookingId, 'upsert', cancellationEventPayload, resolvedAt,
               (event) => {
                 if (!event) { tx.abort(); return; }
                 cancellationEventIds.push(event.eventId);
@@ -1951,6 +1950,10 @@ class IndexedDbStore {
     const workspaceEntities = tx.objectStore('workspaceEntities');
     const tombstones = tx.objectStore('tombstones');
     const entity = event.entity as P2pEntity;
+    const projectionPayload = event.payload ? { ...event.payload } : event.payload;
+    // Resolution markers are transport metadata; never persist them as booking
+    // business fields or forward them through the Supabase Outbox.
+    if (entity === 'booking' && projectionPayload) delete projectionPayload.p2pConflictResolutionId;
     const tombstoneId = `${event.workspaceId}:${entity}:${event.entityId}`;
     const entityRequest = workspaceEntities.get([event.workspaceId, entity, event.entityId]);
     const tombstoneRequest = tombstones.get(tombstoneId);
@@ -1974,15 +1977,15 @@ class IndexedDbStore {
       }
       const version = Math.max(currentEntity?.version ?? 0, currentTombstone?.version ?? 0) + 1;
       const establishmentId = currentEntity?.establishmentId
-        ?? (typeof event.payload?.establishmentId === 'string' ? event.payload.establishmentId : undefined);
+        ?? (typeof projectionPayload?.establishmentId === 'string' ? projectionPayload.establishmentId : undefined);
       if (event.operation === 'upsert') {
-        if (!event.payload || typeof event.payload !== 'object' || Array.isArray(event.payload)
-          || event.payload.id !== event.entityId) {
+        if (!projectionPayload || typeof projectionPayload !== 'object' || Array.isArray(projectionPayload)
+          || projectionPayload.id !== event.entityId) {
           abort();
           return;
         }
         const persisted = {
-          ...event.payload,
+          ...projectionPayload,
           workspaceId: event.workspaceId,
           establishmentId,
           syncVersion: version,
