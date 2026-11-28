@@ -511,10 +511,15 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         VerifyingKey::from_sec1_bytes(public_key)
             .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
     }
-    if draft.target_public_key.is_some() && draft.capabilities == 0 {
-        return Err(MembershipError::InvalidField);
-    }
-    if draft.target_public_key.is_none() && draft.capabilities != 0 {
+    let target_is_device = matches!(
+        draft.kind,
+        MembershipEventKind::Genesis
+            | MembershipEventKind::AdmitDevice
+            | MembershipEventKind::AddAdmin
+    );
+    if (target_is_device && (draft.target_public_key.is_none() || draft.capabilities == 0))
+        || (!target_is_device && draft.capabilities != 0)
+    {
         return Err(MembershipError::InvalidField);
     }
     let target_is_actor = draft.target_device_id == draft.actor_device_id;
