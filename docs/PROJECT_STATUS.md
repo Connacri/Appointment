@@ -181,7 +181,7 @@ At the start of every new conversation or agent session:
 - The initial OPAQUE-only preference was revised after a broader protocol/dependency review. `opaque-ke 4.0.1` is not adopted: the 2021 NCC Group audit does not cover that release, and the dependency graph must be checked against RUSTSEC-2026-0387. Upstream 5.0.0 is pre-release.
 - Preferred controlled-prototype candidate: SPAKE2+ RFC 9383 with `pakery-spake2plus`, `pakery-core` and `pakery-crypto` 0.6.2 using the RFC-vector-tested P-256 suite. The project documents extensive security tests but explicitly says it has not been independently audited. No crate has been added.
 - RFC 9383 requires a PBKDF for deriving `w0/w1`; the crate API expects those scalars and the application must implement the Argon2id profile, 80-byte P-256 derivation and canonical identity/context binding correctly. This is a critical review point, not a trivial glue layer.
-- Current branch head is `c8bd106` (`chore(release): v1.2.41`), created by release workflow `46191350451`; that release is still in progress.
+- The PAKE assessment was based on `main` at `c8bd106` (`chore(release): v1.2.41`). The PAKE design and dependency profile are now recorded in `docs/P2P_PAKE_CORE.md`; no protocol code or dependency has been added.
 - Next: create one shared Rust PAKE core, pin and audit the exact dependency tree, add Android NDK/JNI compilation and cross-platform RFC vectors. Only then connect invite UI and discovery. No production P2P writes before signed durable membership, authenticated transport, membership governance and external cryptographic review are proven.
 
 ---
