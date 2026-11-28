@@ -148,6 +148,8 @@ pub struct MembershipEventDraft {
     pub target_device_id: Vec<u8>,
     /// Target public key for genesis/admission/admin-add events.
     pub target_public_key: Option<[u8; MEMBERSHIP_PUBLIC_KEY_LENGTH]>,
+    /// Separate recovery public key pinned by genesis or recovery rotation.
+    pub recovery_public_key: Option<[u8; MEMBERSHIP_PUBLIC_KEY_LENGTH]>,
     /// Target role for genesis/admission/role-change events.
     pub role: Option<MembershipRole>,
     /// Capabilities advertised by the target device.
@@ -165,6 +167,7 @@ pub struct MembershipEventDraft {
 pub struct MembershipEvent {
     draft: MembershipEventDraft,
     event_id: [u8; 32],
+    recovery_proof_signature: Option<[u8; MEMBERSHIP_SIGNATURE_LENGTH]>,
     signatures: Vec<MembershipSignature>,
 }
 
@@ -197,6 +200,8 @@ pub enum MembershipError {
     InvalidSignature,
     /// The event does not contain the required number of valid signatures.
     InsufficientSignatures,
+    /// Genesis/recovery rotation lacks proof of possession of its recovery key.
+    RecoveryProofRequired,
     /// The encoded event is truncated, malformed or has trailing bytes.
     InvalidEncoding,
 }
@@ -269,6 +274,7 @@ impl MembershipEvent {
         Ok(Self {
             draft,
             event_id,
+            recovery_proof_signature: None,
             signatures: Vec::new(),
         })
     }
@@ -296,6 +302,29 @@ impl MembershipEvent {
     /// Return attached signatures in canonical signer-ID order.
     pub fn signatures(&self) -> &[MembershipSignature] {
         &self.signatures
+    }
+
+    /// Return the domain-separated challenge signed by the recovery private key.
+    pub fn recovery_proof_bytes(&self) -> Vec<u8> {
+        let mut bytes = b"APPMEMB1-RECOVERY-PROOF".to_vec();
+        bytes.extend_from_slice(&self.event_id);
+        bytes
+    }
+
+    /// Attach proof of possession of the recovery private key.
+    pub fn with_recovery_proof(
+        mut self,
+        signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH],
+    ) -> Result<Self, MembershipError> {
+        if !matches!(
+            self.draft.kind,
+            MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
+        ) || self.draft.recovery_public_key.is_none()
+        {
+            return Err(MembershipError::InvalidEventShape);
+        }
+        self.recovery_proof_signature = Some(signature);
+        Ok(self)
     }
 
     /// Attach one fixed-width signature and retain canonical signer ordering.
