@@ -1426,6 +1426,7 @@ class IndexedDbStore {
                         || cancellation.entityId !== expectedBookingId
                         || cancellation.operation !== 'upsert'
                         || cancellation.payload?.status !== 'cancelled'
+                        || cancellation.payload?.p2pConflictResolutionId !== conflict.id
                       ) cancellationValid = false;
                       const frontierRequest = tx.objectStore('p2pRecordFrontiers')
                         .get([batch.workspaceId, 'booking', expectedBookingId]);
@@ -1757,6 +1758,7 @@ class IndexedDbStore {
               const existingCancellation = frontierRecord.frontier?.find((event) =>
                 event.entity === 'booking' && event.entityId === bookingId
                 && event.operation === 'upsert' && event.payload?.status === 'cancelled'
+                && event.payload?.p2pConflictResolutionId === conflict.id
               );
               if (!existingCancellation) {
                 validationError = new Error(`Booking ${bookingId} is cancelled but has no durable cancellation event.`);
@@ -1770,7 +1772,12 @@ class IndexedDbStore {
             const version = Math.max(entityRecord?.version ?? 0, Number(bookingRecord.syncVersion ?? 0)) + 1;
             const establishmentId = entityRecord?.establishmentId
               ?? (typeof bookingRecord.establishmentId === 'string' ? bookingRecord.establishmentId : undefined);
-            const cancelledPayload = { ...bookingRecord, status: 'cancelled', syncVersion: version };
+            const cancelledPayload = {
+              ...bookingRecord,
+              status: 'cancelled',
+              syncVersion: version,
+              p2pConflictResolutionId: conflict.id,
+            };
             tx.objectStore('bookings').put(cancelledPayload);
             tx.objectStore('workspaceEntities').put({
               workspaceId, establishmentId, entity: 'booking', entityId: bookingId,
