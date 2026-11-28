@@ -315,7 +315,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
             session: joiner,
             expires_at: native_handle_expiry(),
         })
-            .map_err(|error| map_bridge_error(env, error))?;
+        .map_err(|error| map_bridge_error(env, error))?;
 
         let mut output = Vec::with_capacity(8 + share_p.len());
         append_handle(&mut output, handle);
@@ -417,7 +417,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'l
                 expires_at: native_handle_expiry(),
             },
         )
-            .map_err(|error| map_bridge_error(env, error))?;
+        .map_err(|error| map_bridge_error(env, error))?;
 
         let mut output = Vec::with_capacity(8 + confirm_p.len());
         append_handle(&mut output, key_handle);
