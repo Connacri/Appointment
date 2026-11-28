@@ -141,6 +141,39 @@ export function detectP2pBookingConflicts(
 
 
 /**
+ * Rebuild a missing conflict snapshot from the immutable source events named by
+ * a resolution event. This is needed when a peer receives source bookings,
+ * cancellation events and the decision in pages that do not preserve arrival
+ * order; the final booking frontier alone may no longer show the original overlap.
+ */
+export function reconstructP2pBookingConflictFromDecision(
+  sourceEvents: readonly P2pEvent[],
+  decisionEvent: P2pEvent,
+): BookingConflictSnapshot | null {
+  if (
+    decisionEvent.entity !== 'booking_conflict'
+    || decisionEvent.operation !== 'upsert'
+    || !decisionEvent.payload
+  ) return null;
+  const payload = decisionEvent.payload as Record<string, unknown>;
+  const sourceIds = Array.isArray(payload.sourceEventIds)
+    ? payload.sourceEventIds.filter((value): value is string => typeof value === 'string')
+    : [];
+  if (sourceIds.length !== 2 || new Set(sourceIds).size !== 2) return null;
+  const sources = sourceIds.map((sourceId) =>
+    sourceEvents.find((event) => event.eventId === sourceId));
+  if (sources.some((event) => !event)) return null;
+  const exactSources = sources as P2pEvent[];
+  if (exactSources.some((event) =>
+    event.workspaceId !== decisionEvent.workspaceId
+    || event.entity !== 'booking'
+    || event.operation !== 'upsert'
+  )) return null;
+  return detectP2pBookingConflicts(exactSources, decisionEvent.createdAt)
+    .find((conflict) => conflict.id === decisionEvent.entityId) ?? null;
+}
+
+/**
  * A pending overlap is superseded only when a causally newer booking frontier
  * replaces at least one of its immutable source events. The caller must pass
  * current per-booking frontiers, not the complete historical event log.
