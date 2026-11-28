@@ -2083,6 +2083,50 @@ class IndexedDbStore {
     return resolvedNodeId;
   }
 
+  private async ensureDeviceRegistryInitializationMarker(registry: DeviceRegistry): Promise<void> {
+    await this.openStore();
+    if (!this.idb) throw new Error('Device registry requires durable IndexedDB storage.');
+    const markerKey = `deviceRegistryInitialized:${registry.workspaceId}:${registry.establishmentId}`;
+    const tx = this.createStrictTransaction(['p2pMeta']);
+    const store = tx.objectStore('p2pMeta');
+    const request = store.get(markerKey);
+    let validationError: Error | null = null;
+    request.onsuccess = () => {
+      const marker = (request.result as {
+        value?: { workspaceId?: string; establishmentId?: string };
+      } | undefined)?.value ?? null;
+      if (marker) {
+        if (
+          marker.workspaceId !== registry.workspaceId
+          || marker.establishmentId !== registry.establishmentId
+        ) {
+          validationError = new Error('Device registry initialization marker scope mismatch.');
+          tx.abort();
+        }
+        return;
+      }
+      store.put({
+        key: markerKey,
+        value: {
+          schemaVersion: 1,
+          workspaceId: registry.workspaceId,
+          establishmentId: registry.establishmentId,
+          firstDeviceId: registry.singleDeviceId
+            ?? registry.devices.find((device) => device.authorization === 'active')?.deviceId
+            ?? '',
+          initializedAt: registry.updatedAt,
+        },
+      });
+    };
+    request.onerror = () => tx.abort();
+    try {
+      await waitForTransactionCompletion(tx, 'ensureDeviceRegistryInitializationMarker');
+    } catch (error) {
+      if (validationError) throw validationError;
+      throw error;
+    }
+  }
+
   /** Read the durable establishment device registry from the local P2P metadata store. */
   public async getDeviceRegistry(
     workspaceId: string,
@@ -2121,6 +2165,7 @@ class IndexedDbStore {
       if (value.workspaceId !== workspaceId || value.establishmentId !== establishmentId) {
         throw new Error('Stored device registry scope mismatch.');
       }
+      if (!marker) await this.ensureDeviceRegistryInitializationMarker(value);
     }
     return value;
   }
