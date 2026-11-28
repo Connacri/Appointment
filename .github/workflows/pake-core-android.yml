@@ -26,8 +26,10 @@ jobs:
         with:
           ref: main
 
-      - name: Install Android SDK and NDK
+      - name: Install Android SDK command-line tools
         uses: android-actions/setup-android@v3
+        with:
+          packages: ''
 
       - name: Install pinned Android NDK
         run: sdkmanager --install "ndk;27.2.12479018"
