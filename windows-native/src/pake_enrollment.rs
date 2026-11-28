@@ -279,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn successful_verification_invalidates_parallel_sessions_for_the_invite() {
+    fn successful_verification_consumes_invite_and_rejects_replay() {
         let pin = b"0123456789";
         let mut inviter = WindowsPakeEnrollment::new();
         let mut joiner = WindowsPakeEnrollment::new();
@@ -292,9 +292,11 @@ mod tests {
         let first = inviter
             .start_verifier(&offer.invite_id, &joiner_hello.share_p)
             .unwrap();
-        let parallel = inviter
+
+        // The shared PAKE core permits only one in-flight verifier per invite.
+        assert!(inviter
             .start_verifier(&offer.invite_id, &joiner_hello.share_p)
-            .unwrap();
+            .is_err());
 
         let confirmation = joiner
             .finish_join(
@@ -307,12 +309,10 @@ mod tests {
             .finish_verifier(&first.session_id, &confirmation.confirm_p)
             .unwrap();
 
-        assert!(!inviter.release_verifier(&parallel.session_id));
-        assert!(
-            inviter
-                .start_verifier(&offer.invite_id, &joiner_hello.share_p)
-                .is_err()
-        );
+        assert!(!inviter.release_verifier(&first.session_id));
+        assert!(inviter
+            .start_verifier(&offer.invite_id, &joiner_hello.share_p)
+            .is_err());
     }
 
     #[test]
