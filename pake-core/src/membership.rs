@@ -373,6 +373,13 @@ impl MembershipEvent {
                 .recovery_public_key
                 .as_ref()
                 .ok_or(MembershipError::RecoveryProofRequired)?;
+            if self.draft.kind == MembershipEventKind::RotateRecovery
+                && trusted_keys
+                    .iter()
+                    .any(|key| key.public_key == *recovery_public_key)
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
             let recovery_proof = self
                 .recovery_proof_signature
                 .as_ref()
