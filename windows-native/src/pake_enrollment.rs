@@ -18,9 +18,9 @@ const MAX_PENDING_INVITES: usize = 8;
 const MAX_PENDING_JOINERS: usize = 8;
 const MAX_PENDING_VERIFIERS: usize = 8;
 const MAX_PENDING_SESSION_KEYS: usize = 8;
-const JOINER_SESSION_TTL: Duration = Duration::from_secs(60);
-const VERIFIER_SESSION_TTL: Duration = Duration::from_secs(60);
-const SESSION_KEY_TTL: Duration = Duration::from_secs(30);
+const JOINER_SESSION_TTL: Duration = Duration::from_secs(300);
+const VERIFIER_SESSION_TTL: Duration = Duration::from_secs(300);
+const SESSION_KEY_TTL: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnrollmentBinding {
