@@ -30,10 +30,9 @@ pub const MEMBERSHIP_CAPABILITY_BOOKING_CONFLICTS: u64 = 1 << 1;
 /// Device understands atomic purchase-order and stock events.
 pub const MEMBERSHIP_CAPABILITY_STOCK_EVENTS: u64 = 1 << 2;
 /// Capability bits recognized by membership protocol v1.
-pub const MEMBERSHIP_SUPPORTED_CAPABILITIES: u64 =
-    MEMBERSHIP_CAPABILITY_P2P_EVENTS
-        | MEMBERSHIP_CAPABILITY_BOOKING_CONFLICTS
-        | MEMBERSHIP_CAPABILITY_STOCK_EVENTS;
+pub const MEMBERSHIP_SUPPORTED_CAPABILITIES: u64 = MEMBERSHIP_CAPABILITY_P2P_EVENTS
+    | MEMBERSHIP_CAPABILITY_BOOKING_CONFLICTS
+    | MEMBERSHIP_CAPABILITY_STOCK_EVENTS;
 
 const MEMBERSHIP_MAGIC: &[u8; 8] = b"APPMEMB1";
 
@@ -974,7 +973,8 @@ mod tests {
         };
         let event = MembershipEvent::from_draft(draft).unwrap();
         let target_signature: Signature = target_key.sign(&event.signing_bytes().unwrap());
-        let target_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = target_signature.to_bytes().into();
+        let target_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            target_signature.to_bytes().into();
         let target_signed = event
             .clone()
             .with_signature(b"admin-b".to_vec(), target_signature)
