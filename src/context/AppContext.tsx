@@ -78,6 +78,7 @@ import {
   saveTask as remoteSaveTask,
 } from '../services/supabase/pmsRepository';
 import { planBackfill, stableEstablishmentId } from '../services/supabase/backfillPlanner';
+import { personalWorkspaceIdForUser } from '../services/supabase/workspaceSelection';
 import {
   deriveIdleSyncPhase,
   INITIAL_CLOUD_SYNC_STATUS,
@@ -828,6 +829,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return '';
   };
 
+  const canInitializeDeviceRegistry = useCallback(async (workspaceId: string): Promise<boolean> => {
+    if (!isSupabaseConfigured || !supabase) return false;
+    try {
+      const { data, error } = await supabase.auth.getSession();
+      if (error || !data.session?.user) return false;
+      const userId = data.session.user.id;
+      // The deterministic personal workspace remains verifiable from a cached
+      // auth session while offline. Shared workspaces require an online owner check.
+      if (workspaceId === personalWorkspaceIdForUser(userId)) return true;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+      const rows = await listWorkspaces();
+      return rows.some((row: any) =>
+        row.id === workspaceId
+        && row.owner_id === userId
+        && Array.isArray(row.workspace_members)
+        && row.workspace_members.some((member: any) => member.role === 'owner'),
+      );
+    } catch {
+      return false;
+    }
+  }, []);
+
   // Keep the readiness state declared above this callback: registry policy evaluation
   // must never observe an uninitialized hydration flag during the first render.
   const refreshDeviceMutationAvailability = useCallback(async (): Promise<void> => {
@@ -852,8 +875,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const localDeviceId = await indexedDb.getP2pNodeId();
       let registry = await indexedDb.getDeviceRegistry(workspaceId, establishmentId);
       if (!registry) {
-        // First install is local single-device by default. The IndexedDB CAS and
-        // initialization sentinel prevent a deleted registry from silently re-enrolling.
+        // Only the workspace owner may bootstrap the first local admin device.
+        // The IndexedDB CAS and initialization sentinel prevent silent re-enrollment.
+        if (!await canInitializeDeviceRegistry(workspaceId)) {
+          if (requestId !== deviceRegistryLoadSeqRef.current) return;
+          setDeviceRegistry(null);
+          setDeviceMutationAvailability({
+            state: 'READ_ONLY',
+            canMutate: false,
+            reason: 'registry_missing',
+          });
+          return;
+        }
         registry = await indexedDb.initializeSingleDeviceRegistry(
           workspaceId,
           establishmentId,
@@ -877,7 +910,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDeviceRegistry(null);
       setDeviceMutationAvailability({ state: 'READ_ONLY', canMutate: false, reason: 'registry_unverified' });
     }
-  }, [workspace.activeWorkspaceId, selectedEstablishmentId, establishmentProfile.id, establishmentProfile.name, isCoreDataHydrated]);
+  }, [workspace.activeWorkspaceId, selectedEstablishmentId, establishmentProfile.id, establishmentProfile.name, isCoreDataHydrated, canInitializeDeviceRegistry]);
 
   useEffect(() => {
     void refreshDeviceMutationAvailability();
@@ -892,6 +925,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const existing = await indexedDb.getDeviceRegistry(workspaceId, establishmentId);
     if (existing) throw new Error('Un registre existe déjà. Sa modification nécessite une procédure de transition authentifiée.');
+    if (!await canInitializeDeviceRegistry(workspaceId)) {
+      throw new Error('Seul le propriétaire authentifié du workspace peut initialiser le premier appareil.');
+    }
     const deviceId = await indexedDb.getP2pNodeId();
     const registry = await indexedDb.initializeSingleDeviceRegistry(
       workspaceId,
@@ -911,7 +947,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     logEvent({
       category: 'system', action: 'system.device_topology_initialized', severity: 'success',
       title: 'Installation mono-appareil configurée',
-      description: 'Le premier appareil a été enregistré localement comme unique appareil autorisé, sans dépendance à Supabase.',
+      description: 'Le propriétaire du workspace a initialisé le premier appareil localement; les opérations mono-poste ne nécessitent ensuite aucun aller-retour Supabase.',
       metadata: { deploymentMode: 'SINGLE_DEVICE', epoch: 1, deviceId, establishmentId },
     });
   };
