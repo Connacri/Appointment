@@ -459,8 +459,14 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishVerifie
         match session.finish(&confirm_p) {
             Ok(session_key) => {
                 invalidate_invite_locked(&mut registry, invite_handle);
-                insert_handle_locked(&mut registry, NativeHandle::SessionKey(session_key))
-                    .map_err(|error| map_bridge_error(env, error))
+                insert_handle_locked(
+                    &mut registry,
+                    NativeHandle::SessionKey {
+                        session_key,
+                        expires_at: native_handle_expiry(),
+                    },
+                )
+                .map_err(|error| map_bridge_error(env, error))
             }
             Err(error) => {
                 let remaining = match registry.get(&invite_handle) {
