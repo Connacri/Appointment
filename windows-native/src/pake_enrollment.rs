@@ -196,6 +196,9 @@ impl WindowsPakeEnrollment {
         match entry.session.finish(confirm_p) {
             Ok(session_key) => {
                 self.invites.remove(&entry.invite_id);
+                // A successful proof consumes the one-time invite. Invalidate
+                // every parallel verifier session derived from that invite.
+                self.verifiers.retain(|_, verifier| verifier.invite_id != entry.invite_id);
                 let session_key_id = Uuid::new_v4().to_string();
                 self.session_keys.insert(session_key_id.clone(), session_key);
                 Ok(session_key_id)
@@ -273,6 +276,43 @@ mod tests {
         let joiner_psk = joiner_key.derive_noise_psk().unwrap();
         let inviter_psk = inviter_key.derive_noise_psk().unwrap();
         assert_eq!(&*joiner_psk, &*inviter_psk);
+    }
+
+    #[test]
+    fn successful_verification_invalidates_parallel_sessions_for_the_invite() {
+        let pin = b"0123456789";
+        let mut inviter = WindowsPakeEnrollment::new();
+        let mut joiner = WindowsPakeEnrollment::new();
+        let offer = inviter
+            .create_invite(pin, "joiner", "inviter", &binding())
+            .unwrap();
+        let joiner_hello = joiner
+            .start_join(pin, &offer.context_wire, "joiner", "inviter", &binding())
+            .unwrap();
+        let first = inviter
+            .start_verifier(&offer.invite_id, &joiner_hello.share_p)
+            .unwrap();
+        let parallel = inviter
+            .start_verifier(&offer.invite_id, &joiner_hello.share_p)
+            .unwrap();
+
+        let confirmation = joiner
+            .finish_join(
+                &joiner_hello.session_id,
+                &first.share_v,
+                &first.confirm_v,
+            )
+            .unwrap();
+        inviter
+            .finish_verifier(&first.session_id, &confirmation.confirm_p)
+            .unwrap();
+
+        assert!(!inviter.release_verifier(&parallel.session_id));
+        assert!(
+            inviter
+                .start_verifier(&offer.invite_id, &joiner_hello.share_p)
+                .is_err()
+        );
     }
 
     #[test]
