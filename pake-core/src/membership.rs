@@ -353,9 +353,9 @@ impl MembershipEvent {
     }
 
     /// Verify attached signatures against the complete active administrator set
-    /// at the event's causal frontier and enforce the event-kind quorum. For an
-    /// administrator removal, active_admin_count excludes the target; trusted_keys
-    /// still contains the full pre-removal administrator set.
+    /// at the event's causal frontier and derive the event-kind quorum from
+    /// that set. For administrator removal, the target is excluded from the quorum
+    /// count while trusted_keys retains the full pre-removal administrator set.
     pub fn verify_signatures(
         &self,
         trusted_keys: &[TrustedMembershipKey],
