@@ -153,6 +153,12 @@ jobs:
           restore-keys: |
             windows-native-${{ runner.os }}-
 
+      - name: Resolve pending Windows lockfile changes (temporary)
+        shell: bash
+        run: |
+          cargo metadata --manifest-path windows-native/Cargo.toml --format-version 1 >/dev/null
+          git diff -- windows-native/Cargo.lock
+
       - name: Check native Rust formatting
         run: cargo fmt --manifest-path windows-native/Cargo.toml --all -- --check
 
@@ -172,6 +178,11 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Resolve pending PAKE core lockfile changes (temporary)
+        run: |
+          cargo metadata --manifest-path pake-core/Cargo.toml --format-version 1 >/dev/null
+          git diff -- pake-core/Cargo.lock
 
       - name: Check formatting
         run: cargo fmt --manifest-path pake-core/Cargo.toml --all -- --check
@@ -205,6 +216,11 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Resolve pending Android JNI lockfile changes (temporary)
+        run: |
+          cargo metadata --manifest-path pake-android-jni/Cargo.toml --format-version 1 >/dev/null
+          git diff -- pake-android-jni/Cargo.lock
 
       - name: Check formatting
         run: cargo fmt --manifest-path pake-android-jni/Cargo.toml --all -- --check
