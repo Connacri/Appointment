@@ -6,11 +6,12 @@
 
 ## 1. Current verified repository snapshot
 
-- Last published successful release: `v1.2.40` (workflow `46191332900`, completed successfully on 2026-11-28; signed Android APK/AAB, native Windows x64 EXE and GitHub Release published).
+- Last published successful release: `v1.2.41` (workflow `46191350451`, completed successfully on 2026-11-28; signed Android APK/AAB, native Windows x64 EXE and GitHub Release published).
 - PAKE research source baseline: `main` at `c8bd106252f0257187ed2d4c78d9588b47f66716` (`chore(release): v1.2.41`). The PAKE design documentation was then committed on `main`; this entry records the exact baseline used for the assessment.
-- Release workflow `46191350451` is still in progress; v1.2.41 is not yet verified as published.
+- Release workflow `46191350451` completed successfully and published `v1.2.41`.
 - Latest verified quality and Pages run: `46191362977` on `202f8b48f8ac6e41f6729c24fce1789255841512` completed successfully. Regression tests, i18n parity, typecheck, production build, data-contract validation, P2P mutation boundary and Web deployment all passed.
 - The PAKE research update is documentation-only. The PIN invite code remains at `3b672702c0959a7c089df53e39cf89db35f17bfa`; no PAKE implementation has been integrated.
+- The PAKE documentation commits are `eeb1c576beb36946966870de0ec8f14d8251157a`, `5a9df2ab62661d7c03b11f9901d9a99f83711fab` and the current status refresh. The Web deployment for these documentation-only commits is pending; the previous Web deployment `46191362977` passed.
 - Release `v1.2.40` was published successfully by workflow `46191332900`: all required quality gates, signed Android APK/AAB, native Windows EXE and GitHub Release publication passed.
 - Recent implementation includes the Rust overlap detector, deterministic cross-runtime conflict IDs, date parsing parity, SQLite schema v10 conflict snapshots and transactional supersession.
 - GitHub open issues: none returned by the repository query; issue #31 is closed but its cross-platform recovery acceptance criteria remain incomplete.
@@ -177,7 +178,7 @@ At the start of every new conversation or agent session:
 - Added `src/services/p2p/deviceEnrollment.ts`: Web Crypto CSPRNG, unbiased 10-digit PIN generation, 128-bit invite ID, five-minute TTL, five-attempt in-memory guard and single-use completion.
 - Added `tests/deviceEnrollment.test.ts` and included it in the explicit `npm test` command. Test coverage includes leading-zero PINs, rejection sampling, expiry boundary, attempt exhaustion, single-use and invalidation.
 - This is deliberately not PAKE or authenticated pairing. No PIN verification, identity exchange, durable membership, UI flow or transport is wired. Mutation gates remain unchanged and fail closed for multi-device.
-- Release workflow `46191332900` completed successfully and published `v1.2.40`; release workflow `46191350451` is building `v1.2.41`. Web deployment `46191362977` and all quality checks passed.
+- Release workflow `46191332900` published `v1.2.40`; workflow `46191350451` subsequently completed successfully and published `v1.2.41`. Web deployment `46191362977` and all quality checks passed for the preceding code head.
 - The initial OPAQUE-only preference was revised after a broader protocol/dependency review. `opaque-ke 4.0.1` is not adopted: the 2021 NCC Group audit does not cover that release, and the dependency graph must be checked against RUSTSEC-2026-0387. Upstream 5.0.0 is pre-release.
 - Preferred controlled-prototype candidate: SPAKE2+ RFC 9383 with `pakery-spake2plus`, `pakery-core` and `pakery-crypto` 0.6.2 using the RFC-vector-tested P-256 suite. The project documents extensive security tests but explicitly says it has not been independently audited. No crate has been added.
 - RFC 9383 requires a PBKDF for deriving `w0/w1`; the crate API expects those scalars and the application must implement the Argon2id profile, 80-byte P-256 derivation and canonical identity/context binding correctly. This is a critical review point, not a trivial glue layer.
