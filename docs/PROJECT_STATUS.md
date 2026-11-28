@@ -6,20 +6,20 @@
 
 ## 1. Current verified repository snapshot
 
-- Current reviewed `main` head: `7580189279da218ef47d4f5cbeb5168de589316d` (2026-11-28).
+- Reviewed `main` head immediately before this status refresh: `80d2c0b577135cb55f23a59cc886cf192dbc77f2` (2026-11-28).
 - Recent source commits:
   - `07aec666ca477dc8c3ef7cc191bf626e9b60b9c4`: derive administrator authorization from the registered device record instead of trusting a caller-supplied role; require at least two active devices in `MULTI_DEVICE`.
   - `d6035ff37d54f6fbfd0e3fdd0d5f3ecd2116050c`: regression tests for operator denial, unknown-device denial and multi-device cardinality.
   - `a8eb6ba5dbfc48e91c00608483be9049efcd2abf`: canonical bounded versioned binary encoding/decoding for public SPAKE2+ invite context, with round-trip and malformed-input tests.
   - `244ced27a4da0f3857e3a7a50d1d3e3d20f95bbe`: Rust formatting correction for the context wire codec.
 - Rust PAKE core workflow `46194379147` passed on `244ced`: formatting, core/RFC 9383 tests, Clippy and locked dependency audit. The preceding run `46194331715` failed only at formatting and is superseded by `244ced`.
-- Windows PAKE workflow for the previous codec commit `a8eb6ba` passed (`46194331649`). The Windows run for `244ced` (`46194379125`) remains in progress. Android cross-build for `a8eb6ba` (`46194331662`) was still in progress; the run for `244ced` (`46194379133`) was pending at handoff. Do not mark both platform builds green until verified.
+- Windows x64 PAKE test/build passed on the formatted codec commit in run `46194379125`; Android ABI cross-compilation passed in run `46194379133` for arm64-v8a, armeabi-v7a and x86_64. Earlier codec builds also passed in Windows `46194331649` and Android `46194331662`.
 - The codec is public metadata only. It rejects unknown versions, truncation, oversized lengths and trailing bytes; it does not authenticate the inviter or authorize membership. No C ABI, JNI wrapper, host integration or transport exists yet.
 - Registry correction is a local policy hardening only. The IndexedDB registry remains unsigned/local-only; a caller-modifiable registry is not a cryptographic trust anchor. No signed admission grant, persistent replicated membership, Windows SQLite membership table, revocation protocol or key rotation exists.
 - Documentation ownership was corrected without deleting implementation history:
   - `2f5bc17677f8142c6aa4c65710b6d3b662855b1a` moves the prior P2P architecture/topology/history into `docs/P2P_IMPLEMENTATION_PLAN.md`.
   - `a8a3e985a4013b95cfb3a87f4f9f696e8f503725` restores `docs/DATA_CONTRACT.md` to a normative business-data contract, retaining booking, archive, migration and persistence invariants.
-- A separate main-branch quality workflow was enabled in `7580189279da218ef47d4f5cbeb5168de589316d`. Run `46194492242` was in progress: data-contract and P2P mutation-boundary checks passed; typecheck, regression tests and production build were still running. Pages deploy `46194492311` was pending.
+- A separate main-branch quality workflow was enabled in `7580189279da218ef47d4f5cbeb5168de589316d`. Full Quality Checks run `46194492242` passed all six jobs: data contract, P2P mutation boundary, typecheck, regression tests, production build and summary. The same checks passed again on the subsequent status commit in run `46194559309`. Web Deploy `46194559321` for that status commit was still in progress.
 - Production release workflow `46194306042` failed its regression suite on the intermediate `07aec` commit because the test file still passed the removed caller-supplied role argument. The test correction landed in `d6035ff`; release/tag/sign/package steps were skipped. This is not a failed production artifact publication. The new standalone Quality Checks workflow is validating the corrected current main.
 - The latest confirmed Web Deploy success remains run `46194155897` for commit `8856759`. No new deploy is confirmed yet.
 - No production P2P activation, native app integration or physical Windows/Android pairing has been demonstrated.
@@ -98,7 +98,7 @@ Status vocabulary:
 | Cross-booking overlap detector | DONE as pure detector on Web/IndexedDB and Rust/native | Latest commits include native detector, fixtures, deterministic conflict ordering/ID and date parsing parity. This is detection logic, not durable native conflict lifecycle. |
 | IndexedDB booking-conflict persistence and resolution events | PARTIAL | Documented inbound IndexedDB transaction persists conflict snapshots and resolution events. User-facing resolution UI and full lifecycle verification remain open. |
 | SQLite durable booking-conflict registry | PARTIAL / CI-VERIFIED | Schema v10 `p2p_booking_conflicts` persists detector snapshots and supersession in the same inbound transaction as events/projections/cursor. Restart, supersession and rollback tests passed in release workflow `46189949698`. Native immutable resolution-event handling and cancellation parity remain OPEN. |
-| Authenticated pairing, PIN PAKE, workspace authorization, origin signatures, revocation/key rotation | PAKE CORE / CONTEXT CODEC / PLATFORM INTEGRATION OPEN / GATED | Rust SPAKE2+ RFC 9383 core and bounded versioned invite-context codec pass core CI `46194379147`. Windows codec build `46194331649` passed; Windows `244ced` and Android ABI runs still require final verification. No C ABI/JNI integration, signed device identity/admission grant, replicated durable membership, Noise transport or revocation exists. See [P2P_PAKE_CORE.md](P2P_PAKE_CORE.md). |
+| Authenticated pairing, PIN PAKE, workspace authorization, origin signatures, revocation/key rotation | CORE + CONTEXT CODEC + WINDOWS/ANDROID BUILDS VERIFIED / APP INTEGRATION OPEN / GATED | Core formatting, unit/RFC 9383 tests, Clippy and locked audit passed in `46194379147`; Windows x64 test/build passed in `46194379125`; Android arm64-v8a, armeabi-v7a and x86_64 cross-build passed in `46194379133`. No C ABI/JNI integration, signed device identity/admission grant, replicated durable membership, Noise transport or revocation exists. See [P2P_PAKE_CORE.md](P2P_PAKE_CORE.md). |
 | Live Windows ↔ Android secure event transport | OPEN / GATED | Bounded framing, authenticated encrypted channel, paginated exchange, durable ACK after commit, retries, reconnect and backpressure remain required. |
 | Anti-entropy, missing-range repair, checkpoints and safe compaction | OPEN / GATED | Tombstone/event compaction must remain disabled until trusted peer membership and checkpoint safety exist. |
 | Browser Web P2P participation | OPEN | Browser cannot open arbitrary UDP/TCP sockets. Need a browser-compatible WebRTC/WebSocket route or local companion; companion must not be a server/coordinator. |
@@ -233,3 +233,11 @@ At the start of every new conversation or agent session:
 - Added push triggers to `.github/workflows/quality-checks.yml` for main source, test, Rust, native, database, docs and CI changes. This makes quality validation independent from production release. Run `46194492242` was running; data-contract and P2P-boundary checks passed, while typecheck/tests/build were pending.
 - Intermediate release run `46194306042` failed because it tested commit `07aec` before the matching test update had landed; production packaging/tagging steps were skipped. The corrected test is on main at `d6035ff`; current quality workflow is the validation source.
 - Next exact action: inspect completion of quality run `46194492242` and PAKE Windows/Android runs; then implement native immutable booking-conflict resolution parity. Keep P2P production gated.
+
+
+### 2026-11-28 — PAKE platform verification and main quality gates green
+- Rechecked formatted PAKE codec commit `244ced27a4da0f3857e3a7a50d1d3e3d20f95bbe`: core CI `46194379147`, Windows x64 `46194379125` and Android NDK `46194379133` all completed successfully. Android artifacts cover arm64-v8a, armeabi-v7a and x86_64. These prove the shared Rust crate builds/tests, not JNI or application pairing.
+- Updated `docs/P2P_PAKE_CORE.md` in commit `80d2c0b577135cb55f23a59cc886cf192dbc77f2` with the exact bounded version-1 public invite-context wire format and its security boundary.
+- Quality Checks run `46194492242` passed all six required jobs on main; follow-up run `46194559309` also passed after the status update.
+- Web Deploy `46194559321` for the latest status commit was still running at handoff; do not mark deployed until the run completes.
+- Next exact action remains native booking-conflict resolution parity: port IndexedDB's immutable decision-event validation, cancellation frontier prerequisites, idempotent replay and pending-until-prerequisites behavior into Windows SQLite. Preserve one SQLite transaction across the inbound events, conflict snapshot update and peer cursor.
