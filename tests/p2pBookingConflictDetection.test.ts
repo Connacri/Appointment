@@ -161,8 +161,14 @@ test('reconstructs a missing conflict from immutable source events named by a de
     },
     clock: { 'node-A': 1, 'node-B': 1, 'node-C': 2 },
   };
+  const reconstructed = reconstructP2pBookingConflictFromDecision(
+    [originalA, originalB],
+    decision,
+  );
+  assert.ok(reconstructed);
+  assert.equal(reconstructed.detectedAt, decision.createdAt);
   assert.deepEqual(
-    reconstructP2pBookingConflictFromDecision([originalA, originalB], decision),
+    { ...reconstructed, detectedAt: conflict.detectedAt },
     conflict,
   );
   assert.equal(reconstructP2pBookingConflictFromDecision([originalA], decision), null);

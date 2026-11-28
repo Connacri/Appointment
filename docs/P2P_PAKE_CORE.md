@@ -261,3 +261,51 @@ Verification evidence:
 - Android ABI cross-compilation passed for the codec commit in
   [run 46194331662](https://github.com/Connacri/Appointment/actions/runs/46194331662);
   the formatted follow-up run must be checked before claiming parity.
+
+
+## 12. Android JNI and Capacitor bridge (2026-11-28)
+
+The Rust core now has an Android JNI adapter in `pake-android-jni`. The Android
+application adds `PakeCoreNative.java` for JNI declarations and
+`PakeCorePlugin.java` as a Capacitor plugin registered by `MainActivity`.
+The Gradle task `buildAppointmentPakeJni` compiles the adapter into the APK
+using `cargo-ndk` and the pinned Android NDK `27.2.12479018` for
+`arm64-v8a` and `armeabi-v7a`.
+
+The bridge exposes bounded byte-oriented operations and opaque native handles
+for invite, joiner, verifier and session-key state. JavaScript receives opaque
+handles and public protocol messages; the derived session key bytes are not
+returned to JavaScript. The Java plugin wipes its temporary PIN byte array after
+the JNI call, while the Rust core uses zeroizing secret containers. The original
+PIN string in the WebView remains an immutable JavaScript string until garbage
+collection and must not be logged or persisted.
+
+The dedicated Android PAKE ABI cross-build passed in run
+`46195634461`. This proves the Rust JNI crate compiles for the tested Android
+ABIs; it does not prove a signed APK/AAB can be packaged. The release workflow
+now provisions the pinned NDK and `cargo-ndk` in the Android packaging job
+(commit `dc2488f49b90ec96e55b20ce4d3ca763d67bdb34`); that Gradle release path
+must still pass before claiming APK/AAB integration is verified.
+
+**The bridge is not an end-to-end pairing flow.** The application still lacks a
+TypeScript service that orchestrates the plugin, inviter/joiner UI, discovery
+handoff, signed admission grant, durable membership registry and authenticated
+Noise transport. Windows still has no audited opaque C ABI adapter to the same
+PAKE core.
+
+Before production use, close these FFI risks:
+
+- catch and translate Rust panics at every `extern "system"` boundary;
+- bound the native handle registry and test stale, wrong-type and double-release
+  handles, concurrent finish/cancel and invite expiry;
+- cap Base64/Java input sizes before allocation and enforce exact frame lengths;
+- bind the decoded invite to the expected inviter, joining device, workspace,
+  establishment and membership epoch before accepting key confirmation;
+- define cross-platform key-handle consumption by the authenticated transport;
+- complete independent cryptographic review and mixed-version capability
+  negotiation.
+
+The older statement in the FFI-adapter section that no JNI wrapper exists is
+historical and is superseded by this section. It remains correct that Windows
+C ABI integration, panic containment, full host lifecycle integration and
+production membership admission are not implemented.

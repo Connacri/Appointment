@@ -206,3 +206,58 @@ for purchase-order and stock-item mutation. It does not create global stock cons
 disconnected devices; offline local state remains provisional until reconciliation.
 The source migration filename is `20261127183249_apply_purchase_order_receipt_atomically.sql`,
 matching the migration version recorded by the production Supabase project.
+
+
+## P2P booking-conflict resolution invariants (2026-11-28)
+
+A booking overlap is a durable conflict record derived from two immutable booking
+source events. Resolving it is a separate immutable P2P command; a booking
+cancellation by itself is not proof that the conflict was resolved.
+
+The following invariants apply to both IndexedDB and native SQLite:
+
+1. A resolution decision is a `booking_conflict` upsert event. Its payload must
+   identify the conflict, both exact source event IDs, the actor node, a non-empty
+   reason, the decision (`keep_booking` or `reject_both`), the selected booking
+   when applicable, the cancellation event IDs and the corresponding cancelled
+   booking IDs.
+2. Every cancellation event created for the decision carries
+   `p2pConflictResolutionId` in the immutable P2P event payload. This marker is
+   transport metadata only. It must be removed before writing the business
+   booking projection or the Supabase Outbox payload.
+3. A receiver must keep the conflict `pending` when it sees a cancellation
+   carrying the matching marker, even if the decision event has not arrived yet.
+   Transport pages may split the cancellation events from the decision event.
+   The receiver must not infer a terminal conflict state from those cancellations.
+4. The decision is applied only after both source events are present and match the
+   conflict, the actor node matches the decision event author, the decision and
+   cancellation lists are structurally valid, the decision vector clock includes
+   every source and cancellation event, each cancellation is the resolved
+   frontier for its booking, and the materialized booking projection is cancelled.
+5. If the current booking frontiers no longer expose the original overlap, a
+   receiver may reconstruct the missing conflict snapshot only from the two
+   immutable source events named by the decision. The reconstructed conflict ID
+   must match the decision event's entity ID.
+6. Local resolution is one SQLite/IndexedDB transaction over cancellation
+   projections, Outbox records, cancellation events, decision event and terminal
+   conflict snapshot. Inbound application is one transaction over received
+   events, projections, conflict snapshot and peer cursor. A failed write must
+   roll back the transaction and must not advance the cursor.
+
+A missing, malformed, concurrent or causally incomplete decision remains pending;
+it is never promoted to `resolved` or `rejected` by inference. An unrelated
+cancellation may supersede a conflict only when it has no matching resolution
+marker and no corresponding decision event.
+
+The marker is not an authorization credential. Matching `actorNodeId` to the
+event author is an integrity check, not cryptographic authentication. Signed,
+establishment-scoped membership, administrator authorization, revocation and
+protocol capability/version negotiation remain separate prerequisites. Mixed
+client versions that do not understand the resolution marker are not safe peers
+for production multi-device replication.
+
+Current implementation alignment: TypeScript IndexedDB and Rust SQLite contain
+the local/inbound resolution paths and split-page marker handling. The latest
+source changes still require a clean quality run and native Windows build/test
+after this invariant update. Do not enable production P2P replication based on
+this contract alone.
