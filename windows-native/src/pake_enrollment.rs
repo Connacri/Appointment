@@ -166,6 +166,7 @@ impl WindowsPakeEnrollment {
     pub fn reap_expired_handles(&mut self) {
         self.prune_expired_handles();
     }
+}
 
 impl WindowsPakeEnrollment {
     pub fn new() -> Self {
