@@ -996,11 +996,9 @@ mod tests {
         let recovery_key = signing_key(8);
         let admin_public_key = public_key(&key);
         let recovery_public_key = public_key(&recovery_key);
-        let event = MembershipEvent::from_draft(genesis_draft(
-            admin_public_key,
-            recovery_public_key,
-        ))
-        .unwrap();
+        let event =
+            MembershipEvent::from_draft(genesis_draft(admin_public_key, recovery_public_key))
+                .unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let event = event
@@ -1025,11 +1023,9 @@ mod tests {
         let recovery_key = signing_key(10);
         let admin_public_key = public_key(&key);
         let recovery_public_key = public_key(&recovery_key);
-        let event = MembershipEvent::from_draft(genesis_draft(
-            admin_public_key,
-            recovery_public_key,
-        ))
-        .unwrap();
+        let event =
+            MembershipEvent::from_draft(genesis_draft(admin_public_key, recovery_public_key))
+                .unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let event = event
