@@ -6,29 +6,28 @@
 
 ## 1. Current verified repository snapshot
 
-- Last published successful release: `v1.2.41` (workflow `46191350451`, completed successfully on 2026-11-28; signed Android APK/AAB, native Windows x64 EXE and GitHub Release published).
-- PAKE research source baseline: `main` at `c8bd106252f0257187ed2d4c78d9588b47f66716` (`chore(release): v1.2.41`). The PAKE design documentation was then committed on `main`; this entry records the exact baseline used for the assessment.
-- Release workflow `46191350451` completed successfully and published `v1.2.41`.
-- Latest verified quality and Pages run: `46191362977` on `202f8b48f8ac6e41f6729c24fce1789255841512` completed successfully. Regression tests, i18n parity, typecheck, production build, data-contract validation, P2P mutation boundary and Web deployment all passed.
-- The original TypeScript PIN invite primitive remains at `3b672702c0959a7c089df53e39cf89db35f17bfa`; the Rust PAKE core is a separate unintegrated layer.
-- The PAKE documentation commits are `eeb1c576beb36946966870de0ec8f14d8251157a`, `5a9df2ab62661d7c03b11f9901d9a99f83711fab` and the current status refresh. The Web deployment for these documentation-only commits is pending; the previous Web deployment `46191362977` passed.
-- Release `v1.2.40` was published successfully by workflow `46191332900`: all required quality gates, signed Android APK/AAB, native Windows EXE and GitHub Release publication passed.
-- Recent implementation includes the Rust overlap detector, deterministic cross-runtime conflict IDs, date parsing parity, SQLite schema v10 conflict snapshots and transactional supersession.
-- GitHub open issues: none returned by the repository query; issue #31 is closed but its cross-platform recovery acceptance criteria remain incomplete.
-- GitHub open pull requests: none returned by the repository query. Historical PRs #27–#29 were closed without merge; do not count them as implementation evidence.
-- Quality checks and the complete production release workflow `46187882672` passed for the Clippy correction; Android signed APK/AAB, native Windows x64 package and GitHub Release `v1.2.31` were published successfully.
-- Release run: https://github.com/Connacri/Appointment/actions/runs/46187882672
-- GitHub Pages deployment run `46187471663` for `210e22c` completed successfully.
-- The former Clippy and Rust formatting blockers are closed. SQLite schema-v10 conflict persistence, restart, supersession and rollback tests passed in workflow `46189949698`; native immutable resolution-event handling and cancellation parity remain OPEN.
-- Device topology target: automatic `SINGLE_DEVICE`; discovery of a second compatible installation should enter `MULTI_DEVICE_PENDING` without granting access. Enrollment UX target: the authenticated existing device displays a fresh 10-digit one-time PIN; the new installation enters it. Pairing requires PAKE, five-minute expiry, single-use, max five failed attempts, inviter fingerprint confirmation and a signed membership grant. PIN is never broadcast/logged/persisted as plaintext or used as a transport key. Current implementation is only PIN generation/invite lifecycle bookkeeping; topology, UI and authenticated pairing remain open.
-- Repository default branch is `main`; work must remain directly on `main`, with no branches or PRs unless the owner explicitly changes this rule.
+- Current reviewed `main` head before this continuity update: `1c378316ab53ca94d5a541330fd0d238753ffc61` (`docs(p2p): restore implementation roadmap`).
+- Previous main commits on 2026-11-28 added the Rust PAKE core, hardening, Windows x64 test/build workflow and Android NDK cross-compilation workflow. Latest observed successful platform runs: Windows PAKE run `46193615177`; Android cross-compile run `46193741324`. Both completed successfully. These prove build/test artifacts for the Rust core, not integration into either application.
+- PAKE core run `46193411814` completed successfully: formatting, Rust/RFC 9383 tests, Clippy and locked dependency audit all passed. The earlier run `46193370560` failed at formatting and was superseded by the successful run.
+- Latest Web Deploy for the previous main head `be554b1d1d58e552f96837e8ed3ca59eceb7c6a1` completed successfully in run `46193741435`. A new Web Deploy for this documentation commit is queued as run `46193973414` at handoff time; do not mark it passed until completed.
+- A documentation correction was committed directly to `main`: `1c378316ab53ca94d5a541330fd0d238753ffc61`. It restores `docs/P2P_IMPLEMENTATION_PLAN.md`, which previously contained Rust source code instead of a roadmap.
+- Repository tree and source audit confirms: `pake-core` has RFC 9383 P-256 tests and builds for Windows x64 plus Android arm64-v8a, armeabi-v7a and x86_64. It has no JNI/FFI enrollment adapter wired into the app. No signed admission-grant or persistent cross-platform membership implementation was found.
+- `src/services/p2p/deviceEnrollment.ts` remains an in-memory TypeScript PIN generator/guard. It is not cryptographic authentication and is not connected to the Rust core.
+- `src/services/p2p/deviceTopology.ts` and IndexedDB `getDeviceRegistry/putDeviceRegistry` provide a local registry contract and epoch CAS, but this is not a replicated, signed membership registry. Windows SQLite has P2P event/cursor/frontier and booking-conflict tables, but no device-membership table was found.
+- Important architectural blocker: `evaluateMutationAvailability` currently blocks every business mutation in `MULTI_DEVICE` when `coordinationAuthority === 'none'`; AppContext currently always supplies `none`. This is fail-closed but contradicts the intended coordinator-free offline-first model. Do not simply flip the boolean globally: split ordinary durable local writes from domain operations that require provisional status, escrow rights or peer reconciliation.
+- `docs/DATA_CONTRACT.md` currently begins with the title “Appointment P2P implementation plan” and contains the long implementation plan/history. Its filename and content ownership are inconsistent. Do not overwrite or rename it blindly: first split the normative data contract from implementation history, update references and preserve all existing contract details.
+- Latest published successful release known from the prior register: `v1.2.41` (run `46191350451`). No newer release was verified in this session.
+- All work remains directly on `main`; no branches or PRs.
 
 Useful links:
 - Repository: https://github.com/Connacri/Appointment
-- Code/release baseline: https://github.com/Connacri/Appointment/commit/5a6f0456089ddbfc946899915fdc2007d2cd95f3
-- Latest continuity-register commit: https://github.com/Connacri/Appointment/commit/4efc8496970cf5f0cdb87fbad99f7f66d7c8648e
+- Current continuity commit: https://github.com/Connacri/Appointment/commit/1c378316ab53ca94d5a541330fd0d238753ffc61
+- Windows PAKE CI: https://github.com/Connacri/Appointment/actions/runs/46193615177
+- Android PAKE cross-compile CI: https://github.com/Connacri/Appointment/actions/runs/46193741324
+- PAKE core verification: https://github.com/Connacri/Appointment/actions/runs/46193411814
 - Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
-- Data contract / active P2P plan: [DATA_CONTRACT.md](DATA_CONTRACT.md)
+- Data contract (content currently requires ownership cleanup): [DATA_CONTRACT.md](DATA_CONTRACT.md)
+- P2P implementation roadmap: [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md)
 - Agent rules: [../AGENTS.md](../AGENTS.md)
 
 ## 2. Product and architecture decisions — do not silently change
@@ -89,7 +88,7 @@ Status vocabulary:
 | Cross-booking overlap detector | DONE as pure detector on Web/IndexedDB and Rust/native | Latest commits include native detector, fixtures, deterministic conflict ordering/ID and date parsing parity. This is detection logic, not durable native conflict lifecycle. |
 | IndexedDB booking-conflict persistence and resolution events | PARTIAL | Documented inbound IndexedDB transaction persists conflict snapshots and resolution events. User-facing resolution UI and full lifecycle verification remain open. |
 | SQLite durable booking-conflict registry | PARTIAL / CI-VERIFIED | Schema v10 `p2p_booking_conflicts` persists detector snapshots and supersession in the same inbound transaction as events/projections/cursor. Restart, supersession and rollback tests passed in release workflow `46189949698`. Native immutable resolution-event handling and cancellation parity remain OPEN. |
-| Authenticated pairing, PIN PAKE, workspace authorization, origin signatures, revocation/key rotation | PAKE CORE PROTOTYPE / PLATFORM INTEGRATION OPEN / GATED | A Rust `pake-core` crate uses SPAKE2+ RFC 9383 / P-256, Argon2id with fresh per-invite salt, exact message bounds and a scoped HKDF Noise-PSK derivation. RFC 9383 Appendix C.1 vector and core tests passed in run `46192765685`; the latest hardening/audit run `46192857844` is pending. No JNI, Windows host link, signed device identity/admission grant, durable registry, Noise transport or revocation exists. See [P2P_PAKE_CORE.md](P2P_PAKE_CORE.md). |
+| Authenticated pairing, PIN PAKE, workspace authorization, origin signatures, revocation/key rotation | PAKE CORE / WINDOWS+ANDROID BUILD VERIFIED / APP INTEGRATION OPEN / GATED | Rust SPAKE2+ RFC 9383 P-256 core passes RFC vector/tests, formatting, Clippy and locked audit in run `46193411814`; Windows x64 build/test passes `46193615177`; Android arm64-v8a, armeabi-v7a and x86_64 cross-build passes `46193741324`. These are build-level proofs only. No JNI/FFI adapter, Windows host integration, signed device identity/admission grant, replicated durable membership, Noise transport or revocation exists. See [P2P_PAKE_CORE.md](P2P_PAKE_CORE.md). |
 | Live Windows ↔ Android secure event transport | OPEN / GATED | Bounded framing, authenticated encrypted channel, paginated exchange, durable ACK after commit, retries, reconnect and backpressure remain required. |
 | Anti-entropy, missing-range repair, checkpoints and safe compaction | OPEN / GATED | Tombstone/event compaction must remain disabled until trusted peer membership and checkpoint safety exist. |
 | Browser Web P2P participation | OPEN | Browser cannot open arbitrary UDP/TCP sockets. Need a browser-compatible WebRTC/WebSocket route or local companion; companion must not be a server/coordinator. |
@@ -188,3 +187,14 @@ At the start of every new conversation or agent session:
 ---
 
 **Rule:** This file is a living engineering register, not a marketing roadmap. Update it from repository evidence at every session boundary and after every completed or materially changed workstream.
+
+
+### 2026-11-28 — PAKE cross-platform build and P2P roadmap repair
+- Re-read current `main`, inspected PAKE source, Windows native P2P persistence, IndexedDB device-registry methods, AppContext mutation gating, tests and Actions runs.
+- Verified successful Rust PAKE core workflow `46193411814`: formatting, RFC 9383/core tests, Clippy and `cargo audit` passed.
+- Verified Windows x64 PAKE test/build workflow `46193615177` and Android NDK cross-build workflow `46193741324` for arm64-v8a, armeabi-v7a and x86_64. These do not prove JNI/FFI or application integration.
+- Commit `1c378316ab53ca94d5a541330fd0d238753ffc61` restores `docs/P2P_IMPLEMENTATION_PLAN.md` as a real implementation roadmap; the file had contained a Rust P2P event implementation instead.
+- Newly confirmed blockers: local IndexedDB registry is not a signed/replicated membership registry; no native SQLite membership table was found; AppContext forces `coordinationAuthority: 'none'`, causing all MULTI_DEVICE business mutations to be blocked. This must be redesigned per operation/domain, not bypassed with a global writable flag.
+- Documentation ownership defect: `docs/DATA_CONTRACT.md` contains the implementation plan/history rather than a clean normative data contract. Preserve its content and perform a deliberate split with reference updates; no destructive cleanup performed.
+- Current commit has a Web Deploy queued (`46193973414`); result not yet verified at handoff.
+- Next action: define a canonical, signed, establishment-scoped membership event/grant contract and persist it in both IndexedDB and SQLite with epoch/CAS, revocation and recovery tests. Then add a narrow opaque PAKE FFI/JNI boundary. Do not enable MULTI_DEVICE writes or live replication until per-domain offline safety and membership convergence are proven.
