@@ -1170,7 +1170,8 @@ impl PmsDatabase {
                 .ok_or_else(|| format!("Booking {booking_id} version overflow."))?;
             payload["status"] = serde_json::Value::String("cancelled".into());
             payload["syncVersion"] = serde_json::json!(version);
-            payload["p2pConflictResolutionId"] = serde_json::json!(conflict_id);
+            let mut event_payload = payload.clone();
+            event_payload["p2pConflictResolutionId"] = serde_json::json!(conflict_id);
             let cancelled_payload =
                 serde_json::to_string(&payload).map_err(|error| error.to_string())?;
             tx.execute(
@@ -1203,7 +1204,7 @@ impl PmsDatabase {
                     entity: "booking",
                     entity_id: booking_id,
                     operation: P2pOperation::Upsert,
-                    payload: Some(payload),
+                    payload: Some(event_payload),
                     created_at: resolved_at,
                 },
             )?;
@@ -2504,6 +2505,9 @@ fn apply_p2p_event_projection(tx: &Transaction<'_>, event: &P2pEvent) -> Result<
                     .ok_or("booking upsert has no payload")?;
                 let mut booking: Booking =
                     serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+                // Conflict-resolution markers belong to the immutable P2P event,
+                // not to the business booking projection or its Supabase payload.
+                booking.extra_fields.remove("p2pConflictResolutionId");
                 if booking.id != entity_id {
                     return Err("P2P booking payload ID does not match event entity ID".into());
                 }
