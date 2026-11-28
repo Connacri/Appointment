@@ -6,17 +6,19 @@
 
 ## 1. Current verified repository snapshot
 
-- Latest observed commit: `5a6f0456089ddbfc946899915fdc2007d2cd95f3` — `chore(release): v1.2.30` (2026-11-27 21:35 UTC).
+- Code/release baseline before the continuity-register changes: `5a6f0456089ddbfc946899915fdc2007d2cd95f3` — `chore(release): v1.2.30` (2026-11-27 21:35 UTC).
+- Latest `main` HEAD after creating this register: `4efc8496970cf5f0cdb87fbad99f7f66d7c8648e` — `docs(agents): add mandatory Appointment session handoff` (2026-11-28 20:38 UTC).
 - Immediately preceding work includes native P2P booking-conflict detection, deterministic cross-runtime conflict ordering, native booking-date parsing parity, and Rust formatting.
 - Latest observed release marker: `v1.2.30`.
 - GitHub open issues: none returned by the repository query.
 - GitHub open pull requests: none returned by the repository query.
-- Latest commit combined status query returned no status entries. **This is not evidence that CI passed.** Inspect the actual Actions run/checks before declaring the build green.
+- Combined status query for the latest continuity-register commit returned no status entries. **This is not evidence that CI passed.** Inspect the actual Actions run/checks before declaring the build green.
 - Repository default branch is `main`; work must remain directly on `main`, with no branches or PRs unless the owner explicitly changes this rule.
 
 Useful links:
 - Repository: https://github.com/Connacri/Appointment
-- Latest observed commit: https://github.com/Connacri/Appointment/commit/5a6f0456089ddbfc946899915fdc2007d2cd95f3
+- Code/release baseline: https://github.com/Connacri/Appointment/commit/5a6f0456089ddbfc946899915fdc2007d2cd95f3
+- Latest continuity-register commit: https://github.com/Connacri/Appointment/commit/4efc8496970cf5f0cdb87fbad99f7f66d7c8648e
 - Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
 - Data contract / active P2P plan: [DATA_CONTRACT.md](DATA_CONTRACT.md)
 - Agent rules: [../AGENTS.md](../AGENTS.md)
@@ -134,7 +136,7 @@ At the start of every new conversation or agent session:
 
 ### 2026-11-28 — continuity baseline reconstructed
 - Revalidated repository metadata: default branch `main`.
-- Latest observed commit: `5a6f0456089ddbfc946899915fdc2007d2cd95f3` (`v1.2.30`).
+- Code/release baseline: `5a6f0456089ddbfc946899915fdc2007d2cd95f3` (`v1.2.30`); continuity documentation now advances `main` to `4efc8496970cf5f0cdb87fbad99f7f66d7c8648e`.
 - Recent verified commit subjects: native booking conflict detector; fixture corrections; deterministic cross-runtime conflict ordering and ID; native booking-date parsing parity; Rust formatting; release v1.2.30.
 - PR #32 (HackTube/bubble removal) and PR #30 (Windows installer fallback/ARM64 compatibility) are merged.
 - No open issues or PRs were returned by the repository queries. Issue #31's cross-platform recovery scope remains incomplete according to its own acceptance criteria and the architecture/data-contract docs.
