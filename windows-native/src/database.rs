@@ -1149,6 +1149,12 @@ impl PmsDatabase {
                             .and_then(|value| value.get("status"))
                             .and_then(serde_json::Value::as_str)
                             == Some("cancelled")
+                        && event
+                            .payload
+                            .as_ref()
+                            .and_then(|value| value.get("p2pConflictResolutionId"))
+                            .and_then(serde_json::Value::as_str)
+                            == Some(conflict_id)
                 });
                 let Some(existing) = existing else {
                     return Err(format!(
@@ -1164,6 +1170,7 @@ impl PmsDatabase {
                 .ok_or_else(|| format!("Booking {booking_id} version overflow."))?;
             payload["status"] = serde_json::Value::String("cancelled".into());
             payload["syncVersion"] = serde_json::json!(version);
+            payload["p2pConflictResolutionId"] = serde_json::json!(conflict_id);
             let cancelled_payload =
                 serde_json::to_string(&payload).map_err(|error| error.to_string())?;
             tx.execute(
@@ -1808,7 +1815,25 @@ fn reconcile_booking_conflicts_in_transaction(
                 |row| row.get(0),
             )
             .map_err(|error| error.to_string())?;
-        if has_resolution_event {
+        let has_resolution_marker: bool = tx
+            .query_row(
+                "SELECT EXISTS(
+                   SELECT 1 FROM p2p_events
+                   WHERE workspace_id=?1 AND entity='booking'
+                     AND entity_id IN (?2,?3)
+                     AND operation='upsert'
+                     AND json_extract(event_json,'$.payload.p2pConflictResolutionId')=?4
+                 )",
+                params![
+                    workspace_id,
+                    conflict.first_booking_id,
+                    conflict.second_booking_id,
+                    conflict.id
+                ],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if has_resolution_event || has_resolution_marker {
             continue;
         }
         let mut pair_events =
@@ -2259,6 +2284,12 @@ fn apply_booking_conflict_resolutions_in_transaction(
                     .and_then(|value| value.get("status"))
                     .and_then(serde_json::Value::as_str)
                     != Some("cancelled")
+                || cancellation
+                    .payload
+                    .as_ref()
+                    .and_then(|value| value.get("p2pConflictResolutionId"))
+                    .and_then(serde_json::Value::as_str)
+                    != Some(conflict.id.as_str())
             {
                 prerequisites_ready = false;
                 break;
@@ -3857,7 +3888,7 @@ mod tests {
     }
 
     #[test]
-    fn inbound_conflict_resolution_waits_for_cancellation_and_commits_atomically() {
+    fn inbound_conflict_resolution_waits_for_decision_when_cancellation_page_arrives_first() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory
             .path()
@@ -3900,8 +3931,10 @@ mod tests {
                 .unwrap()
                 .remove(0);
 
-            let mut cancelled = second.clone();
-            cancelled.status = BookingStatus::Cancelled;
+            let mut cancellation_payload = serde_json::to_value(&second).unwrap();
+            cancellation_payload["status"] = serde_json::json!("cancelled");
+            cancellation_payload["p2pConflictResolutionId"] =
+                serde_json::json!(conflict.id);
             let cancellation = remote_event(
                 "node-c",
                 1,
@@ -3909,7 +3942,7 @@ mod tests {
                 "booking",
                 &second.id,
                 P2pOperation::Upsert,
-                Some(serde_json::to_value(&cancelled).unwrap()),
+                Some(cancellation_payload),
             );
             let decision = remote_event(
                 "node-c",
@@ -3934,8 +3967,9 @@ mod tests {
             (conflict.id, first.id, second.id, decision, cancellation)
         };
 
-        // The decision arrives first. Missing cancellation/frontier prerequisites
-        // must leave the conflict pending and must not partially cancel a booking.
+        // The transport may split the local event log between cancellation and
+        // decision. The marker must prevent the first page from superseding the
+        // conflict while the immutable decision event is still in flight.
         {
             let mut db = PmsDatabase::open(&path).unwrap();
             db.apply_received_p2p_batch(P2pInboundBatch {
@@ -3943,7 +3977,7 @@ mod tests {
                 peer_id: "node-c",
                 expected_cursor: 0,
                 next_cursor: 1,
-                events: std::slice::from_ref(&decision),
+                events: std::slice::from_ref(&cancellation),
             })
             .unwrap();
             let pending = db
@@ -3951,6 +3985,10 @@ mod tests {
                 .unwrap();
             assert_eq!(pending.len(), 1);
             assert_eq!(pending[0].id, conflict_id);
+            assert_eq!(
+                db.get_booking("w-1", &second_id).unwrap().unwrap().status,
+                BookingStatus::Cancelled
+            );
 
             db.connection
                 .execute_batch(
@@ -3965,7 +4003,7 @@ mod tests {
                 peer_id: "node-c",
                 expected_cursor: 1,
                 next_cursor: 2,
-                events: std::slice::from_ref(&cancellation),
+                events: std::slice::from_ref(&decision),
             });
             assert!(failed.is_err());
             let cursor: i64 = db.connection.query_row(
@@ -3973,9 +4011,10 @@ mod tests {
                 [], |row| row.get(0)
             ).unwrap();
             assert_eq!(cursor, 1);
+            assert_eq!(db.p2p_event_count("w-1").unwrap(), 3);
             assert_eq!(
                 db.get_booking("w-1", &second_id).unwrap().unwrap().status,
-                BookingStatus::Confirmed
+                BookingStatus::Cancelled
             );
             assert_eq!(
                 db.list_p2p_booking_conflicts("w-1", Some("pending"), 10)
@@ -3987,14 +4026,14 @@ mod tests {
                 .execute_batch("DROP TRIGGER fail_conflict_resolution;")
                 .unwrap();
 
-            // Retry the exact page: cancellation projection, resolution snapshot
-            // and peer cursor must commit together.
+            // Retry the decision page: the already committed cancellation,
+            // decision snapshot and cursor converge without replaying mutations.
             db.apply_received_p2p_batch(P2pInboundBatch {
                 workspace_id: "w-1",
                 peer_id: "node-c",
                 expected_cursor: 1,
                 next_cursor: 2,
-                events: std::slice::from_ref(&cancellation),
+                events: std::slice::from_ref(&decision),
             })
             .unwrap();
             let resolved = db
@@ -4014,8 +4053,7 @@ mod tests {
                 BookingStatus::Cancelled
             );
 
-            // Exact event replay is idempotent and does not duplicate the event log.
-            let replay = [decision.clone(), cancellation.clone()];
+            let replay = [cancellation.clone(), decision.clone()];
             let report = db
                 .apply_received_p2p_batch(P2pInboundBatch {
                     workspace_id: "w-1",
@@ -4034,7 +4072,6 @@ mod tests {
             );
         }
 
-        // Terminal decision metadata and source history survive a real reopen.
         let reopened = PmsDatabase::open(&path).unwrap();
         let resolved = reopened
             .list_p2p_booking_conflicts("w-1", Some("resolved"), 10)
