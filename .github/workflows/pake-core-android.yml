@@ -43,6 +43,9 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked --version 4.1.2
 
+      - name: Resolve JNI dependency lockfile
+        run: cargo metadata --manifest-path pake-android-jni/Cargo.toml --format-version 1 > /dev/null
+
       - name: Generate JNI lockfile on first run
         working-directory: pake-android-jni
         run: |
