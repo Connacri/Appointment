@@ -5,8 +5,8 @@
 //!
 //! This crate implements only the PIN-to-SPAKE2+ protocol layer. It does not
 //! authorize a device, persist membership, provide a transport, or enable PMS
-//! mutations. Callers must enforce invite expiry, one-time use, attempt limits,
-//! inviter approval, signed admission and durable membership before activation.
+//! mutations. Callers must still enforce inviter approval, signed admission
+//! and durable membership before activation.
 
 use alloc::vec::Vec;
 use argon2::{Algorithm, Argon2, Block, Params, Version};
@@ -15,6 +15,7 @@ use pakery_core::SharedSecret;
 use pakery_crypto::{HkdfSha256, P256Group, Sha256Hash, Spake2PlusP256};
 use pakery_spake2plus::{compute_verifier, Prover, ProverState, Verifier, VerifierState};
 use rand_core::CryptoRng;
+use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
 extern crate alloc;
@@ -23,6 +24,8 @@ const PIN_LENGTH: usize = 10;
 const P256_POINT_LENGTH: usize = 65;
 const CONFIRMATION_LENGTH: usize = 32;
 const SALT_LENGTH: usize = 16;
+const MAX_FAILED_ATTEMPTS: u8 = 5;
+const INVITE_LIFETIME: Duration = Duration::from_secs(300);
 const INVITE_ID_LENGTH: usize = 16;
 const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
 const ARGON2_ITERATIONS: u32 = 3;
@@ -49,6 +52,12 @@ pub enum PakeCoreError {
     KdfFailure,
     /// An externally supplied PAKE message has an invalid length.
     InvalidMessage,
+    /// The five-attempt invite budget has been exhausted.
+    InviteLocked,
+    /// The invite has already been consumed or invalidated.
+    InviteConsumed,
+    /// The five-minute invite lifetime has elapsed.
+    InviteExpired,
     /// SPAKE2+ rejected a point, confirmation or state transition.
     ProtocolFailure,
 }
@@ -166,58 +175,130 @@ impl PakeContext {
 
 /// Inviter-side SPAKE2+ verifier record, held in memory for one invite.
 ///
-/// It retains only w0 and L = w1*G, not the plaintext PIN or w1.
+/// It retains only w0 and L = w1*G, not the plaintext PIN or w1. The invite
+/// enforces a five-minute lifetime, a five-attempt budget and one-time use.
 pub struct PakeInvite {
-    w0: SecretScalar,
-    verifier_point: Vec<u8>,
+    w0: Option<SecretScalar>,
+    verifier_point: Option<Vec<u8>>,
     context: PakeContext,
+    expires_at: Instant,
+    failed_attempts: u8,
+    consumed: bool,
 }
 
 impl PakeInvite {
     /// Derive an augmented SPAKE2+ verifier from a ten-digit PIN.
     ///
-    /// The caller must enforce a five-minute lifetime, a five-failure limit,
-    /// one-time invite consumption and explicit inviter approval.
+    /// The inviter must already have approved the joining device fingerprint.
+    /// The invite is memory-only, expires after five minutes and permits at
+    /// most five attempts, including malformed or abandoned attempts.
     pub fn create(pin: &[u8], context: PakeContext) -> Result<Self, PakeCoreError> {
+        Self::create_with_lifetime(pin, context, INVITE_LIFETIME)
+    }
+
+    fn create_with_lifetime(
+        pin: &[u8],
+        context: PakeContext,
+        lifetime: Duration,
+    ) -> Result<Self, PakeCoreError> {
         let (w0, w1) = derive_pin_scalars(pin, &context)?;
         let verifier_point = compute_verifier::<Spake2PlusP256>(&w1);
+        let expires_at = Instant::now()
+            .checked_add(lifetime)
+            .ok_or(PakeCoreError::InvalidContext)?;
         Ok(Self {
-            w0,
-            verifier_point,
+            w0: Some(w0),
+            verifier_point: Some(verifier_point),
             context,
+            expires_at,
+            failed_attempts: 0,
+            consumed: false,
         })
+    }
+
+    /// Return the number of remaining PAKE attempts.
+    pub fn remaining_attempts(&self) -> u8 {
+        if self.consumed || self.is_expired() {
+            0
+        } else {
+            MAX_FAILED_ATTEMPTS.saturating_sub(self.failed_attempts)
+        }
+    }
+
+    /// Return the monotonic time remaining before this invite expires.
+    pub fn remaining_lifetime(&self) -> Duration {
+        if self.consumed {
+            Duration::ZERO
+        } else {
+            self.expires_at.saturating_duration_since(Instant::now())
+        }
+    }
+
+    /// Return whether the five-minute invite lifetime has elapsed.
+    pub fn is_expired(&self) -> bool {
+        Instant::now() >= self.expires_at
     }
 
     /// Process the joiner's first SPAKE2+ message using the OS CSPRNG.
     pub fn start(
-        &self,
+        &mut self,
         share_p: &[u8],
-    ) -> Result<(Vec<u8>, Vec<u8>, PakeVerifierSession), PakeCoreError> {
+    ) -> Result<(Vec<u8>, Vec<u8>, PakeVerifierSession<'_>), PakeCoreError> {
         let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
         self.start_with_rng(share_p, &mut rng)
     }
 
     /// Deterministic-RNG entry point for cross-platform protocol tests.
-    pub fn start_with_rng(
-        &self,
+    ///
+    /// The mutable borrow prevents concurrent attempts against one invite.
+    /// Every call consumes one attempt, including malformed input or a dropped
+    /// session, so abandoned attempts cannot bypass the five-attempt limit.
+    pub fn start_with_rng<'a>(
+        &'a mut self,
         share_p: &[u8],
         rng: &mut impl CryptoRng,
-    ) -> Result<(Vec<u8>, Vec<u8>, PakeVerifierSession), PakeCoreError> {
+    ) -> Result<(Vec<u8>, Vec<u8>, PakeVerifierSession<'a>), PakeCoreError> {
+        if self.is_expired() {
+            self.invalidate();
+            return Err(PakeCoreError::InviteExpired);
+        }
+        if self.failed_attempts >= MAX_FAILED_ATTEMPTS {
+            self.invalidate();
+            return Err(PakeCoreError::InviteLocked);
+        }
+        if self.consumed {
+            return Err(PakeCoreError::InviteConsumed);
+        }
+
+        self.failed_attempts += 1;
         if share_p.len() != P256_POINT_LENGTH {
+            self.lock_if_exhausted();
             return Err(PakeCoreError::InvalidMessage);
         }
+
         let context = self.context.transcript_context()?;
         let context_hash = context_hash(&context)?;
-        let (share_v, confirm_v, state) = Verifier::<Spake2PlusP256>::start(
+        let w0 = self.w0.as_ref().ok_or(PakeCoreError::InviteConsumed)?;
+        let verifier_point = self
+            .verifier_point
+            .as_ref()
+            .ok_or(PakeCoreError::InviteConsumed)?;
+
+        let (share_v, confirm_v, state) = match Verifier::<Spake2PlusP256>::start(
             share_p,
-            &self.w0,
-            &self.verifier_point,
+            w0,
+            verifier_point,
             &context,
             &self.context.id_prover,
             &self.context.id_verifier,
             rng,
-        )
-        .map_err(|_| PakeCoreError::ProtocolFailure)?;
+        ) {
+            Ok(result) => result,
+            Err(_) => {
+                self.lock_if_exhausted();
+                return Err(PakeCoreError::ProtocolFailure);
+            }
+        };
 
         Ok((
             share_v,
@@ -225,8 +306,22 @@ impl PakeInvite {
             PakeVerifierSession {
                 state: Some(state),
                 context_hash,
+                invite: self,
+                completed: false,
             },
         ))
+    }
+
+    fn lock_if_exhausted(&mut self) {
+        if self.failed_attempts >= MAX_FAILED_ATTEMPTS {
+            self.invalidate();
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.w0.take();
+        self.verifier_point.take();
+        self.consumed = true;
     }
 }
 
@@ -300,28 +395,59 @@ impl PakeJoinerSession {
 }
 
 /// Inviter-side SPAKE2+ state awaiting the joiner's key confirmation.
-pub struct PakeVerifierSession {
+pub struct PakeVerifierSession<'a> {
     state: Option<VerifierState>,
     context_hash: [u8; 32],
+    invite: &'a mut PakeInvite,
+    completed: bool,
 }
 
-impl PakeVerifierSession {
+impl PakeVerifierSession<'_> {
     /// Verify the joiner's confirmation and return the established shared secret.
     ///
-    /// This consumes the session; application data must not be sent before this
-    /// method succeeds.
+    /// This consumes the session. A successful confirmation invalidates the
+    /// invite and wipes its verifier scalar. A failed or abandoned attempt
+    /// consumes one attempt from the invite's five-attempt budget.
     pub fn finish(mut self, confirm_p: &[u8]) -> Result<SessionKey, PakeCoreError> {
+        if self.invite.is_expired() {
+            self.invite.invalidate();
+            self.completed = true;
+            return Err(PakeCoreError::InviteExpired);
+        }
+        if self.invite.consumed {
+            self.completed = true;
+            return Err(PakeCoreError::InviteConsumed);
+        }
         if confirm_p.len() != CONFIRMATION_LENGTH {
+            self.invite.lock_if_exhausted();
+            self.completed = true;
             return Err(PakeCoreError::InvalidMessage);
         }
+
         let state = self.state.take().ok_or(PakeCoreError::ProtocolFailure)?;
-        let output = state
-            .finish(confirm_p)
-            .map_err(|_| PakeCoreError::ProtocolFailure)?;
-        Ok(SessionKey {
-            secret: output.into_session_key(),
-            context_hash: self.context_hash,
-        })
+        match state.finish(confirm_p) {
+            Ok(output) => {
+                self.invite.invalidate();
+                self.completed = true;
+                Ok(SessionKey {
+                    secret: output.into_session_key(),
+                    context_hash: self.context_hash,
+                })
+            }
+            Err(_) => {
+                self.invite.lock_if_exhausted();
+                self.completed = true;
+                Err(PakeCoreError::ProtocolFailure)
+            }
+        }
+    }
+}
+
+impl Drop for PakeVerifierSession<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.invite.lock_if_exhausted();
+        }
     }
 }
 
@@ -487,7 +613,7 @@ mod tests {
     #[test]
     fn honest_enrollment_derives_identical_session_secrets() {
         let ctx = context();
-        let invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
+        let mut invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
         let mut joiner_rng = deterministic_rng(1);
         let mut inviter_rng = deterministic_rng(2);
 
@@ -502,12 +628,17 @@ mod tests {
         let inviter_psk = inviter_key.derive_noise_psk().unwrap();
         assert_eq!(&*joiner_psk, &*inviter_psk);
         assert_eq!(joiner_psk.len(), 32);
+        assert_eq!(invite.remaining_attempts(), 0);
+        assert_eq!(
+            invite.start(&share_p).err(),
+            Some(PakeCoreError::InviteConsumed)
+        );
     }
 
     #[test]
     fn wrong_pin_fails_key_confirmation() {
         let ctx = context();
-        let invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
+        let mut invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
         let mut joiner_rng = deterministic_rng(3);
         let mut inviter_rng = deterministic_rng(4);
 
@@ -533,7 +664,7 @@ mod tests {
             b"different-establishment-digest",
         )
         .unwrap();
-        let invite = PakeInvite::create(PIN, inviter_context).unwrap();
+        let mut invite = PakeInvite::create(PIN, inviter_context).unwrap();
         let mut joiner_rng = deterministic_rng(5);
         let mut inviter_rng = deterministic_rng(6);
 
@@ -551,7 +682,7 @@ mod tests {
     #[test]
     fn malformed_pake_message_lengths_are_rejected_before_crypto_parsing() {
         let ctx = context();
-        let invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
+        let mut invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
         assert_eq!(
             invite.start(&[0u8; P256_POINT_LENGTH - 1]).err(),
             Some(PakeCoreError::InvalidMessage)
@@ -574,6 +705,63 @@ mod tests {
             verifier.finish(&[0u8; CONFIRMATION_LENGTH - 1]).err(),
             Some(PakeCoreError::InvalidMessage)
         );
+    }
+
+    #[test]
+    fn five_failed_attempts_lock_and_invalidate_the_invite() {
+        let ctx = context();
+        let mut invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
+        let mut joiner_rng = deterministic_rng(31);
+        let (share_p, _joiner) =
+            PakeJoinerSession::start_with_rng(PIN, &ctx, &mut joiner_rng).unwrap();
+
+        for attempt in 0..MAX_FAILED_ATTEMPTS {
+            let mut verifier_rng = deterministic_rng(40 + attempt);
+            let (_, _, verifier) = invite
+                .start_with_rng(&share_p, &mut verifier_rng)
+                .unwrap();
+            assert_eq!(
+                verifier.finish(&[0u8; CONFIRMATION_LENGTH]).err(),
+                Some(PakeCoreError::ProtocolFailure)
+            );
+        }
+
+        assert_eq!(invite.remaining_attempts(), 0);
+        let mut retry_rng = deterministic_rng(50);
+        assert_eq!(
+            invite.start_with_rng(&share_p, &mut retry_rng).err(),
+            Some(PakeCoreError::InviteLocked)
+        );
+    }
+
+    #[test]
+    fn invite_expiry_is_enforced_before_processing_a_message() {
+        let mut invite = PakeInvite::create_with_lifetime(
+            PIN,
+            context(),
+            Duration::from_secs(0),
+        )
+        .unwrap();
+        assert!(invite.is_expired());
+        assert_eq!(
+            invite.start(&[0u8; P256_POINT_LENGTH]).err(),
+            Some(PakeCoreError::InviteExpired)
+        );
+    }
+
+    #[test]
+    fn dropping_an_unfinished_attempt_consumes_attempt_budget() {
+        let ctx = context();
+        let mut invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
+        let mut joiner_rng = deterministic_rng(51);
+        let mut verifier_rng = deterministic_rng(52);
+        let (share_p, _joiner) =
+            PakeJoinerSession::start_with_rng(PIN, &ctx, &mut joiner_rng).unwrap();
+        let (_, _, verifier) = invite
+            .start_with_rng(&share_p, &mut verifier_rng)
+            .unwrap();
+        drop(verifier);
+        assert_eq!(invite.remaining_attempts(), MAX_FAILED_ATTEMPTS - 1);
     }
 
     #[test]

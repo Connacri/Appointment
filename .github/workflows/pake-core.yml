@@ -41,9 +41,17 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --manifest-path pake-core/Cargo.toml --all-targets --locked -- -D warnings
 
+      - name: Cache cargo-audit
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+
       - name: Audit locked Rust dependencies
         run: |
-          cargo install cargo-audit --locked
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
           cargo audit --file pake-core/Cargo.lock
 
       - name: Commit generated lockfile after successful verification
