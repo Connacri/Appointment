@@ -1,0 +1,17 @@
+[package]
+name = "appointment-pake-android-jni"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Narrow JNI bridge for the shared Appointment PAKE core"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+appointment-pake-core = { path = "../pake-core" }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+jni = { version = "=0.22.4", default-features = false }
+zeroize = "=1.9.1"
