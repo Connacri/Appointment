@@ -49,6 +49,12 @@ jobs:
         with:
           workspaces: windows-native -> target
 
+      - name: Resolve native dependency lockfile (temporary)
+        shell: bash
+        run: |
+          cargo metadata --format-version 1 >/dev/null
+          git diff -- Cargo.lock
+
       - name: Verify Rust formatting
         run: cargo fmt --all -- --check
 
