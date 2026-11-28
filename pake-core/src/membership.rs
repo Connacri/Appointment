@@ -938,9 +938,12 @@ mod tests {
             workspace_id: b"workspace-1".to_vec(),
             establishment_id: b"establishment-1".to_vec(),
             actor_device_id: b"admin-a".to_vec(),
-            actor_sequence: 1,
-            previous_actor_event_id: None,
-            causal_frontier: Vec::new(),
+            actor_sequence: 2,
+            previous_actor_event_id: Some([8; 32]),
+            causal_frontier: vec![MembershipFrontierEntry {
+                device_id: b"admin-a".to_vec(),
+                sequence: 1,
+            }],
             admin_set_digest: membership_admin_set_digest(&trusted).unwrap(),
             target_device_id: b"admin-b".to_vec(),
             target_public_key: None,
@@ -975,7 +978,12 @@ mod tests {
         let key = signing_key(17);
         let mut draft = genesis_draft(public_key(&key));
         draft.kind = MembershipEventKind::AdmitDevice;
-        draft.actor_sequence = 1;
+        draft.actor_sequence = 2;
+        draft.previous_actor_event_id = Some([2; 32]);
+        draft.causal_frontier = vec![MembershipFrontierEntry {
+            device_id: b"device-root".to_vec(),
+            sequence: 1,
+        }];
         draft.target_device_id = b"device-new".to_vec();
         draft.target_public_key = Some(public_key(&key));
         draft.role = Some(MembershipRole::Administrator);
