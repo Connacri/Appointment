@@ -665,3 +665,10 @@ The earlier baseline and phase plan above remain historical context. The followi
 - **Windows PAKE remains open:** the Windows native crate does not yet link `pake-core` and has no audited opaque C ABI. Keep Windows↔Android pairing blocked until both platforms use the same PAKE state machine and test vectors.
 - **Topology rule clarification:** a discovered peer is untrusted metadata. Its presence should prompt the already-authorized installation to offer an explicit invite; it must not by itself switch mutation policy to `MULTI_DEVICE`. The ten-digit PIN is displayed only by the inviter and entered on the joining installation. The transition is eligible only after mutual PAKE confirmation, explicit inviter approval and durable signed membership admission.
 - **Revised immediate work:** first define the signed establishment-scoped membership/admission event and durable registry contract (epoch/CAS, revocation, recovery and concurrent-admin governance); in parallel prepare the Windows opaque C ABI. Then connect Android UI orchestration and Windows PAKE integration. No business replication before signed membership and authenticated transport are operational.
+
+
+## 2026-11-28 — PAKE bridge lifecycle hardening
+
+The Android JNI bridge had a handle-lifecycle gap: an inviter could cancel or release an invitation while a verifier handle created from that invitation remained in the native registry. The bridge now invalidates the invitation and all linked in-flight verifier handles together on cancellation, invite-handle release, successful completion and attempt exhaustion. A regression test constructs an actual SPAKE2+ verifier session and asserts that invalidating its invitation removes both handles (commits `3e9a837`, `8f6c6ca`). CI is pending verification; do not treat source/test presence as a green build.
+
+Next: verify the Android PAKE workflow, then complete the equivalent Windows opaque C ABI and durable signed membership contract before UI orchestration or transport.
