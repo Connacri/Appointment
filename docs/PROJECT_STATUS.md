@@ -16,7 +16,7 @@
 - Release run: https://github.com/Connacri/Appointment/actions/runs/46187882672
 - GitHub Pages deployment run `46187471663` for `210e22c` completed successfully.
 - The former Clippy and Rust formatting blockers are closed. SQLite schema-v10 conflict persistence, restart, supersession and rollback tests passed in workflow `46189949698`; native immutable resolution-event handling and cancellation parity remain OPEN.
-- Device topology requirement updated: default is automatic `SINGLE_DEVICE`; detection of a second compatible installation enters `MULTI_DEVICE_PENDING`, pauses shared mutations and starts authenticated pairing. Only successful mutual authentication and registry commit activate `MULTI_DEVICE` P2P. Peer disappearance never auto-downgrades a paired multi-device registry. The current UI still exposes manual mode choices and discovery is not wired into AppContext; UX/code must be refactored to this automatic state machine.
+- Device topology: automatic `SINGLE_DEVICE`; discovery of a second compatible installation enters `MULTI_DEVICE_PENDING`. Enrollment UX requirement: the authenticated existing device displays a fresh 10-digit one-time PIN; the new installation must enter it. Pairing must use PAKE, 5-minute expiry, single-use, max 5 failed attempts, inviter fingerprint confirmation and signed membership grant. PIN is never broadcast/logged/persisted as plaintext or used as transport key. This is specification only; no PIN pairing is implemented.
 - Repository default branch is `main`; work must remain directly on `main`, with no branches or PRs unless the owner explicitly changes this rule.
 
 Useful links:
@@ -76,7 +76,7 @@ Status vocabulary:
 
 ### C. P2P replication
 
-| Automatic device topology | SPEC UPDATED / IMPLEMENTATION OPEN | Default `SINGLE_DEVICE`; second compatible installation detection enters `MULTI_DEVICE_PENDING`, pauses shared writes and triggers authenticated pairing. Only successful pairing + registry epoch commit activates P2P. Current UI still has manual topology choices; discovery-to-AppContext integration and automatic pairing UX are not implemented. No auto-downgrade on peer absence. |
+| Automatic topology + 10-digit PIN enrollment | SPEC UPDATED / IMPLEMENTATION OPEN | Default `SINGLE_DEVICE`; second installation enters `MULTI_DEVICE_PENDING`. Existing authenticated device displays a one-time 10-digit PIN; joining device enters it. PAKE, 5-minute expiry, single-use, 5-attempt limit, fingerprint confirmation, signed grant and durable registry commit required. No implementation yet; current UI still has manual choices and discovery is not wired to AppContext. |
 | Work item | Status | Evidence / remaining work |
 |---|---|---|
 | Transport-neutral event schema, node identity, vector clocks, event log and causal frontiers | PARTIAL / foundation exists | See [ARCHITECTURE.md](ARCHITECTURE.md). Verify current implementation before extending. |
@@ -85,7 +85,7 @@ Status vocabulary:
 | Cross-booking overlap detector | DONE as pure detector on Web/IndexedDB and Rust/native | Latest commits include native detector, fixtures, deterministic conflict ordering/ID and date parsing parity. This is detection logic, not durable native conflict lifecycle. |
 | IndexedDB booking-conflict persistence and resolution events | PARTIAL | Documented inbound IndexedDB transaction persists conflict snapshots and resolution events. User-facing resolution UI and full lifecycle verification remain open. |
 | SQLite durable booking-conflict registry | PARTIAL / CI-VERIFIED | Schema v10 `p2p_booking_conflicts` persists detector snapshots and supersession in the same inbound transaction as events/projections/cursor. Restart, supersession and rollback tests passed in release workflow `46189949698`. Native immutable resolution-event handling and cancellation parity remain OPEN. |
-| Authenticated pairing, workspace authorization, origin signatures, revocation/key rotation | OPEN / GATED | Required before accepting business events from peers. |
+| Authenticated pairing, 10-digit PIN enrollment, workspace authorization, origin signatures, revocation/key rotation | SPECIFIED / OPEN / GATED | PIN + reviewed PAKE, invite TTL 5 min, max 5 attempts, single-use, inviter confirmation, signed enrollment grant and durable registry commit. Not implemented. Membership governance/merge under partitions still needs a deterministic protocol. |
 | Live Windows ↔ Android secure event transport | OPEN / GATED | Bounded framing, authenticated encrypted channel, paginated exchange, durable ACK after commit, retries, reconnect and backpressure remain required. |
 | Anti-entropy, missing-range repair, checkpoints and safe compaction | OPEN / GATED | Tombstone/event compaction must remain disabled until trusted peer membership and checkpoint safety exist. |
 | Browser Web P2P participation | OPEN | Browser cannot open arbitrary UDP/TCP sockets. Need a browser-compatible WebRTC/WebSocket route or local companion; companion must not be a server/coordinator. |

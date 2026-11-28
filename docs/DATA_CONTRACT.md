@@ -290,9 +290,16 @@ from continuing as independent single-device authorities.
 
 After successful mutual authentication, establishment/workspace verification and explicit
 pairing approval, the versioned registry advances to `MULTI_DEVICE` and P2P replication is
-enabled for the authorized peers. If the candidate is rejected or proven unrelated, the
-runtime may return to `LOCAL_SINGLE_DEVICE` only after the rejection is durably recorded and
-the current installation's single-device registry is revalidated.
+enabled for the authorized peers. The joining user enters a cryptographically random,
+one-time 10-digit PIN displayed by the already authenticated inviter. The PIN is scoped to
+the pending invite, expires after 5 minutes by default, is invalidated after success/cancel/
+expiry or 5 failed attempts, and is never broadcast or stored in plaintext. Pairing must use
+a reviewed PAKE (SPAKE2+ / OPAQUE) plus device-key proof; the PIN is not a transport key or
+long-term credential. The inviter must confirm the displayed joining-device fingerprint
+before signing an enrollment grant. Registry membership is persisted atomically before
+success is shown and before P2P replication starts. If the candidate is rejected or proven
+unrelated, the runtime may return to `LOCAL_SINGLE_DEVICE` only after the rejection is
+durably recorded and the current installation's single-device registry is revalidated.
 
 Peer disappearance, heartbeat timeout, Wi-Fi isolation or a failed LAN scan must never
 automatically downgrade a paired `MULTI_DEVICE` registry to `SINGLE_DEVICE`. Returning to
@@ -388,6 +395,14 @@ Key rotation and re-pairing are required.
   network-interface count, Wi-Fi isolation or timeout.
 - Discovery of a compatible second installation must raise `MULTI_DEVICE_PENDING` and
   initiate pairing; discovery alone must not authorize the peer or enable replication.
+- The authenticated inviter must display a fresh 10-digit one-time PIN; the joining
+  installation must require that PIN. Expiry, single-use semantics, five-attempt limit,
+  PAKE proof, inviter confirmation of the joining key fingerprint and signed enrollment
+  grant are mandatory.
+- PINs must not appear in LAN announcements, logs, telemetry, persisted plaintext or
+  diagnostics; PIN-only knowledge must not survive as a reusable device credential.
+- No pairing success or P2P sync indicator may appear before the signed membership event
+  and registry update are durably committed on the required peers.
 - Keep CardLock credentials and hardware secrets outside the replicated device registry.
 
 ### Required verification

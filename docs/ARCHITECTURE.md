@@ -131,6 +131,52 @@ events; it never shares database files.
   announcement {protocolVersion, peerId}. Discovery shares only a persisted
   installation UUID, not workspace IDs, user identities, credentials or business data.
   It provides presence only: a discovered address is untrusted and is not a connection.
+
+### New-installation enrollment by one-time PIN
+
+When an already authenticated and authorized installation discovers a new compatible
+Appointment installation, the existing installation is the pairing inviter. It displays
+a cryptographically random, decimal 10-digit one-time PIN. The new installation displays
+a PIN-entry screen; the user enters the value shown by the inviter. The PIN is never
+broadcast in UDP presence announcements, written to logs, persisted in plaintext, or used
+directly as a transport encryption key.
+
+Pairing protocol requirements:
+- The invite is scoped to the exact establishment/workspace, inviter device public-key
+  fingerprint, protocol version and current registry membership version.
+- PIN validity is short-lived (default 5 minutes), single-use, and bound to one pending
+  enrollment attempt. Expiry, cancellation, success or attempt exhaustion invalidates it.
+- Enforce a strict online attempt budget (maximum 5 failed attempts per invite), cooldown
+  and fresh PIN generation. Do not reveal whether a PIN is close/correct or whether a
+  workspace exists. Never accept PINs from unauthenticated LAN announcements.
+- Use a reviewed PAKE protocol (e.g. SPAKE2+ or OPAQUE, with a vetted implementation) to
+  prove knowledge of the low-entropy PIN without sending it to the peer. Do not invent a
+  custom challenge-response or use a plain PIN hash as proof. The 10-digit PIN has only
+  about 33 bits of entropy, so expiry and online throttling are mandatory.
+- The joining installation generates its own non-exportable device key pair where the
+  platform permits. Both sides authenticate the PAKE transcript, exchange public-key
+  fingerprints and prove possession of their device keys. The inviter shows the joining
+  device identity and requires explicit local confirmation before issuing admission.
+- The inviter signs a scoped, expiring enrollment grant / immutable membership event.
+  The joining device verifies the inviter's authority, establishment scope, registry
+  version and grant signature before persisting membership. The PIN alone is never a
+  durable credential and cannot be replayed to rejoin after revocation.
+- Persist the new membership event and device registry atomically before reporting
+  success. Only after durable commit may the inviter acknowledge admission and both
+  peers start authenticated encrypted P2P transport. Business-event ACKs likewise follow
+  durable receiver commit.
+- Clear PIN material from memory as soon as the attempt ends; redact it from telemetry,
+  crash reports and diagnostics. Rate-limit by invite and peer identity, not only IP address.
+
+The inviter is a temporary enrollment sponsor, not a permanent network coordinator or
+database server. After admission, peers exchange signed membership events and replicate
+directly. Because LAN P2P has no central consensus service, simultaneous membership
+changes, competing administrator grants and partitioned registry histories need a
+deterministic governance/merge protocol; a 10-digit PIN does not solve registry consensus.
+No implementation may claim globally consistent membership until this protocol is
+specified and tested. Browser-only installations require the approved native companion or
+browser-compatible transport; the companion must not become a coordinator.
+
 - Browser-only deployments cannot open arbitrary UDP sockets. They require a native
   companion or a separate browser-compatible signaling/transport path; a companion
   must never become a database server or coordinator.
