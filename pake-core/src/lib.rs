@@ -226,10 +226,7 @@ pub struct PakeJoinerSession {
 
 impl PakeJoinerSession {
     /// Start SPAKE2+ using the OS CSPRNG.
-    pub fn start(
-        pin: &[u8],
-        context: &PakeContext,
-    ) -> Result<(Vec<u8>, Self), PakeCoreError> {
+    pub fn start(pin: &[u8], context: &PakeContext) -> Result<(Vec<u8>, Self), PakeCoreError> {
         let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
         Self::start_with_rng(pin, context, &mut rng)
     }
