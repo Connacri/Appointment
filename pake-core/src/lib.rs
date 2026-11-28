@@ -717,9 +717,7 @@ mod tests {
 
         for attempt in 0..MAX_FAILED_ATTEMPTS {
             let mut verifier_rng = deterministic_rng(40 + attempt);
-            let (_, _, verifier) = invite
-                .start_with_rng(&share_p, &mut verifier_rng)
-                .unwrap();
+            let (_, _, verifier) = invite.start_with_rng(&share_p, &mut verifier_rng).unwrap();
             assert_eq!(
                 verifier.finish(&[0u8; CONFIRMATION_LENGTH]).err(),
                 Some(PakeCoreError::ProtocolFailure)
@@ -736,12 +734,8 @@ mod tests {
 
     #[test]
     fn invite_expiry_is_enforced_before_processing_a_message() {
-        let mut invite = PakeInvite::create_with_lifetime(
-            PIN,
-            context(),
-            Duration::from_secs(0),
-        )
-        .unwrap();
+        let mut invite =
+            PakeInvite::create_with_lifetime(PIN, context(), Duration::from_secs(0)).unwrap();
         assert!(invite.is_expired());
         assert_eq!(
             invite.start(&[0u8; P256_POINT_LENGTH]).err(),
@@ -757,9 +751,7 @@ mod tests {
         let mut verifier_rng = deterministic_rng(52);
         let (share_p, _joiner) =
             PakeJoinerSession::start_with_rng(PIN, &ctx, &mut joiner_rng).unwrap();
-        let (_, _, verifier) = invite
-            .start_with_rng(&share_p, &mut verifier_rng)
-            .unwrap();
+        let (_, _, verifier) = invite.start_with_rng(&share_p, &mut verifier_rng).unwrap();
         drop(verifier);
         assert_eq!(invite.remaining_attempts(), MAX_FAILED_ATTEMPTS - 1);
     }
