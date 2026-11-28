@@ -7,7 +7,8 @@
 ## 1. Current verified repository snapshot
 
 - Last published successful release: `v1.2.40` (workflow `46191332900`, completed successfully on 2026-11-28; signed Android APK/AAB, native Windows x64 EXE and GitHub Release published).
-- Current `main` HEAD: `c8bd106252f0257187ed2d4c78d9588b47f66716` — `chore(release): v1.2.41`, automatically created by release workflow `46191350451`. That run is still in progress; v1.2.41 is not yet verified as published.
+- PAKE research source baseline: `main` at `c8bd106252f0257187ed2d4c78d9588b47f66716` (`chore(release): v1.2.41`). The PAKE design documentation was then committed on `main`; this entry records the exact baseline used for the assessment.
+- Release workflow `46191350451` is still in progress; v1.2.41 is not yet verified as published.
 - Latest verified quality and Pages run: `46191362977` on `202f8b48f8ac6e41f6729c24fce1789255841512` completed successfully. Regression tests, i18n parity, typecheck, production build, data-contract validation, P2P mutation boundary and Web deployment all passed.
 - The PAKE research update is documentation-only. The PIN invite code remains at `3b672702c0959a7c089df53e39cf89db35f17bfa`; no PAKE implementation has been integrated.
 - Release `v1.2.40` was published successfully by workflow `46191332900`: all required quality gates, signed Android APK/AAB, native Windows EXE and GitHub Release publication passed.

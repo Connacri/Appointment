@@ -7,11 +7,16 @@ Review date: 2026-11-28. Scope: first-time Windows ↔ Android device enrollment
 
 The first implementation candidate for a controlled prototype is **SPAKE2+ (RFC 9383), using the P-256 / SHA-256 / HKDF-SHA-256 / HMAC-SHA-256 ciphersuite**.
 
-Candidate Rust crates, all pinned to the same release line:
+Candidate Rust crates, pinned exactly (not with floating minor-version ranges):
 
-- `pakery-spake2plus = 0.6.2`
-- `pakery-core = 0.6.2`
-- `pakery-crypto = 0.6.2`, with only the `p256` and `spake2plus` features required.
+```toml
+[dependencies]
+pakery-spake2plus = "=0.6.2"
+pakery-core = "=0.6.2"
+pakery-crypto = { version = "=0.6.2", default-features = false, features = ["std", "p256", "spake2plus"] }
+```
+
+Disabling default features on `pakery-crypto` avoids pulling its default Ristretto255 suite into this P-256-only prototype. Commit the resolved `Cargo.lock` and audit the full transitive graph before adoption.
 
 Reasons:
 - SPAKE2+ is an augmented PAKE: the inviter can retain a verifier derived from the PIN instead of retaining the PIN as a credential.
