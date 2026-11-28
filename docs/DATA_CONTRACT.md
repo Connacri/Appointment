@@ -277,9 +277,27 @@ Booking creation, editing, status transitions, QR check-in and payment confirmat
 
 ## Deployment topology and mutation availability policy
 
-The deployment mode is an explicit, versioned establishment setting. It is never inferred
-from the number of peers currently discovered, the number of active sessions, or a failed
-LAN scan.
+The default topology is automatic and starts in `SINGLE_DEVICE`. The first authenticated
+owner setup registers the current installation as the only active local device; it must not
+require the operator to choose a topology manually.
+
+When LAN discovery reports another Appointment installation, the runtime immediately enters
+`MULTI_DEVICE_PENDING` and starts authenticated peer identification/pairing. This is a
+runtime safety state, not yet a trusted registry transition: a UDP announcement alone must
+never add a device to the registry or grant it mutation rights. Shared business mutations
+pause while the candidate is verified and pairing is resolved, preventing two installations
+from continuing as independent single-device authorities.
+
+After successful mutual authentication, establishment/workspace verification and explicit
+pairing approval, the versioned registry advances to `MULTI_DEVICE` and P2P replication is
+enabled for the authorized peers. If the candidate is rejected or proven unrelated, the
+runtime may return to `LOCAL_SINGLE_DEVICE` only after the rejection is durably recorded and
+the current installation's single-device registry is revalidated.
+
+Peer disappearance, heartbeat timeout, Wi-Fi isolation or a failed LAN scan must never
+automatically downgrade a paired `MULTI_DEVICE` registry to `SINGLE_DEVICE`. Returning to
+single-device mode requires the authenticated administrator revocation/transition defined
+below.
 
 ### Deployment modes
 
@@ -288,27 +306,32 @@ LAN scan.
   unavailable. Mutations remain in the local durable event log/outbox and are synchronized
   when a remote path returns. No second device may be silently treated as a single-device
   installation merely because it is the only visible peer.
-- `MULTI_DEVICE`: more than one device is authorized for the establishment. Mutations
-  require a live coordination authority: Supabase transactional authorization or an
-  authenticated, trusted P2P authority under the agreed coordination protocol. If neither
-  is reachable, the entire application enters read-only mode for shared business data.
-  Local drafts may be retained only if clearly marked non-authoritative and cannot be
-  promoted to confirmed records while isolated.
+- `MULTI_DEVICE`: more than one device has completed authenticated pairing and is
+  authorized for the establishment. P2P replication runs directly between trusted peers;
+  Supabase remains an independent replica/backup, never a LAN coordinator. Local writes
+  while disconnected are permitted only under the accepted offline-first consistency policy:
+  ordinary changes are durable and explicitly provisional until peer reconciliation;
+  critical operations requiring global exclusivity/serial numbering remain blocked or use
+  preallocated escrow rights. No UI may imply global confirmation before reconciliation.
 
 ### Runtime states
 
+- `MULTI_DEVICE_PENDING`: a second compatible Appointment installation has been detected,
+  but mutual authentication, establishment/workspace proof and pairing approval are not
+  complete. Shared business mutations are paused; reads and navigation remain available.
 - `ONLINE`: a required coordination authority is reachable and has validated the current
   device membership/configuration epoch.
-- `LOCAL_SINGLE_DEVICE`: the establishment is explicitly configured as single-device,
-  the local device is the registered active device, and local integrity checks pass. Local
+- `LOCAL_SINGLE_DEVICE`: the establishment defaults to one registered local installation,
+  no unresolved compatible peer candidate exists, and local integrity checks pass. Local
   mutations are allowed without Supabase or P2P.
 - `RECONNECTING`: connectivity has returned, but membership/configuration refresh,
   anti-entropy, pending-event validation and conflict checks are not complete. Shared
   mutations remain disabled.
-- `READ_ONLY`: a multi-device installation has no reachable coordination authority, or
-  device trust/configuration cannot be verified. All shared-data mutations are rejected at
-  both UI and repository/domain-command boundaries. Reads of the last local snapshot remain
-  available.
+- `READ_ONLY`: device trust/configuration or local integrity cannot be verified. All
+  shared-data mutations are rejected at both UI and repository/domain-command boundaries.
+  Reads of the last local snapshot remain available. A paired multi-device installation
+  that is merely offline is not automatically downgraded; its safe offline operations follow
+  the provisional rules above.
 
 Browser/network online status and LAN discovery are hints only. A successful peer
 announcement is not an authenticated session; an authenticated session is not by itself a
@@ -339,10 +362,11 @@ device may still create local-only data on its own storage, but those events mus
 accepted as authorized shared mutations after its revocation is observed. Do not claim
 instantaneous remote erasure or instantaneous revocation across a network partition.
 
-Changing back to `MULTI_DEVICE` requires an explicit pairing/authorization flow for every
-new device. A revoked device must not regain trust by restoring an old database backup,
-reusing an installation ID, or replaying old credentials. Key rotation and re-pairing are
-required.
+Changing from `SINGLE_DEVICE` to `MULTI_DEVICE` is triggered automatically by discovery of
+another compatible installation, but becomes effective only after explicit authenticated
+pairing/authorization and a committed registry epoch. A revoked device must not regain trust
+by restoring an old database backup, reusing an installation ID, or replaying old credentials.
+Key rotation and re-pairing are required.
 
 ### Enforcement requirements
 
@@ -360,17 +384,23 @@ required.
 - On reconnect, stay in `RECONNECTING` until the registry epoch is refreshed, trusted peers
   are authenticated, missing events are repaired, inbound events are validated, and
   business conflicts are reconciled. Only then restore mutation capabilities.
-- Never infer `SINGLE_DEVICE` from peer absence, network-interface count, or a timeout.
+- Never downgrade a paired `MULTI_DEVICE` registry to `SINGLE_DEVICE` from peer absence,
+  network-interface count, Wi-Fi isolation or timeout.
+- Discovery of a compatible second installation must raise `MULTI_DEVICE_PENDING` and
+  initiate pairing; discovery alone must not authorize the peer or enable replication.
 - Keep CardLock credentials and hardware secrets outside the replicated device registry.
 
 ### Required verification
 
 - A genuine single-device installation can create and edit locally while both network paths
   are unavailable, then sync idempotently after reconnect.
-- A multi-device installation with all peers and Supabase unavailable becomes read-only,
-  even if only one device remains powered on.
-- A multi-device installation does not become single-device after peer discovery timeout,
-  Wi-Fi client isolation, VLAN separation, firewall filtering or a crashed peer.
+- A paired multi-device installation does not silently become single-device when peers
+  disappear; safe offline writes remain provisional and critical globally-exclusive actions
+  remain blocked.
+- A detected second installation enters `MULTI_DEVICE_PENDING`, pauses shared mutations,
+  and cannot join until mutual authentication and pairing approval succeed.
+- A paired multi-device installation does not become single-device after peer discovery
+  timeout, Wi-Fi client isolation, VLAN separation, firewall filtering or a crashed peer.
 - A revoked device cannot pair or submit accepted shared events after it observes the newer
   registry epoch; stale events from an older epoch are rejected by the authority.
 - A retained device cannot leave `RECONNECTING` before membership refresh, anti-entropy
@@ -409,10 +439,11 @@ is not registered or coordination is unavailable. The durable booking mutation p
 the policy before writing; this covers booking create/update/status/payment/check-in, while
 room reassignment and booking deletion have explicit guards for their direct atomic paths.
 
-A first-time `SINGLE_DEVICE` registry can be initialized only after Supabase Auth identifies
-the caller and a fresh workspace membership query confirms that the caller owns the active
-workspace. The owner must explicitly press the setup action; no mode is inferred from network
-or peer presence. This initial setup is establishment-scoped and local to this installation.
+A first-time `SINGLE_DEVICE` registry is initialized automatically after Supabase Auth
+identifies the caller and a fresh workspace membership query confirms that the caller owns
+the active workspace. No topology choice is required from the operator. This initial setup
+is establishment-scoped and local to this installation. Discovery of a second compatible
+installation must then enter `MULTI_DEVICE_PENDING`; it must not silently grant trust.
 
 Important limits: this is not yet a global read-only gate for tasks, stock, suppliers, purchase
 orders, staff, housekeeping, invoices, settings or every keyboard/context-menu action.

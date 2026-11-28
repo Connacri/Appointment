@@ -16,7 +16,7 @@
 - Release run: https://github.com/Connacri/Appointment/actions/runs/46187882672
 - GitHub Pages deployment run `46187471663` for `210e22c` completed successfully.
 - The former Clippy and Rust formatting blockers are closed. SQLite schema-v10 conflict persistence, restart, supersession and rollback tests passed in workflow `46189949698`; native immutable resolution-event handling and cancellation parity remain OPEN.
-- Device status UX commit `3299a23ece6151fbe2019275e30a2be7bb9fe496` reduces the persistent read-only notice to a compact mobile row and exposes explicit SINGLE_DEVICE / MULTI_DEVICE choices in a configuration dialog. MULTI_DEVICE is clearly marked unavailable; no fake pairing or mutation authority is created. Required quality gates passed in workflow `46190094324`; release packaging is still running.
+- Device topology requirement updated: default is automatic `SINGLE_DEVICE`; detection of a second compatible installation enters `MULTI_DEVICE_PENDING`, pauses shared mutations and starts authenticated pairing. Only successful mutual authentication and registry commit activate `MULTI_DEVICE` P2P. Peer disappearance never auto-downgrades a paired multi-device registry. The current UI still exposes manual mode choices and discovery is not wired into AppContext; UX/code must be refactored to this automatic state machine.
 - Repository default branch is `main`; work must remain directly on `main`, with no branches or PRs unless the owner explicitly changes this rule.
 
 Useful links:
@@ -76,7 +76,7 @@ Status vocabulary:
 
 ### C. P2P replication
 
-| Device topology safety UX | PARTIAL | Compact read-only status row and explicit mono-poste / multi-poste choice shipped in `3299a23`. Multi-poste remains visibly unavailable until authenticated pairing, shared trust registry, revocation/key rotation and encrypted durable transport exist. The UI must never imply that UDP presence discovery is authorization or that replication is live. |
+| Automatic device topology | SPEC UPDATED / IMPLEMENTATION OPEN | Default `SINGLE_DEVICE`; second compatible installation detection enters `MULTI_DEVICE_PENDING`, pauses shared writes and triggers authenticated pairing. Only successful pairing + registry epoch commit activates P2P. Current UI still has manual topology choices; discovery-to-AppContext integration and automatic pairing UX are not implemented. No auto-downgrade on peer absence. |
 | Work item | Status | Evidence / remaining work |
 |---|---|---|
 | Transport-neutral event schema, node identity, vector clocks, event log and causal frontiers | PARTIAL / foundation exists | See [ARCHITECTURE.md](ARCHITECTURE.md). Verify current implementation before extending. |
