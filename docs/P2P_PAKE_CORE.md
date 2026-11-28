@@ -16,7 +16,7 @@ pakery-core = "=0.6.2"
 pakery-crypto = { version = "=0.6.2", default-features = false, features = ["std", "p256", "spake2plus"] }
 ```
 
-Disabling default features on `pakery-crypto` avoids pulling its default Ristretto255 suite into this P-256-only prototype. Commit the resolved `Cargo.lock` and audit the full transitive graph before adoption.
+Disabling default features on `pakery-crypto` avoids pulling its default Ristretto255 suite into this P-256-only prototype. The `pakery-spake2plus` crate itself exposes only `std` and `test-utils`; the `p256` and `spake2plus` features belong to `pakery-crypto`. The release line requires **Rust 1.88** (not 1.85); the current Windows CI uses stable Rust, so it can satisfy this, but the minimum toolchain must be explicit in the new crate and Android NDK build. Commit the resolved `Cargo.lock` and audit the full transitive graph before adoption.
 
 Reasons:
 - SPAKE2+ is an augmented PAKE: the inviter can retain a verifier derived from the PIN instead of retaining the PIN as a credential.
@@ -47,21 +47,41 @@ The generic `spake2 0.4.0` crate is not an acceptable substitute: it implements 
 
 A ten-digit decimal PIN contains approximately 33.2 bits of entropy. It is a one-time pairing secret, not a device identity or a long-term password.
 
-The SPAKE2+ crate accepts the derived scalars `w0` and `w1`; it does not itself implement the application password-to-scalar derivation. This adapter is security-critical and must not be replaced with a plain SHA-256/SHA-512 hash.
+The SPAKE2+ crate accepts the derived scalars `w0` and `w1`; it does not derive them from the PIN. This adapter is security-critical and must not be replaced with a plain SHA-256/SHA-512 hash.
 
 Required derivation profile:
 1. Normalize the PIN as exactly ten ASCII digits, preserving leading zeroes. Reject all other input.
-2. Generate a fresh random salt of at least 128 bits for every invite.
-3. Use Argon2id as the password-based KDF. Include length-prefixed PIN bytes and the canonical Prover/Verifier identities in the KDF input. Bind the KDF parameters and salt into the protocol context.
-4. For P-256, derive at least 80 bytes as specified by RFC 9383 §3.2. Split into two 40-byte values and reduce each modulo the P-256 group order to obtain `w0` and `w1`. The 80-byte output gives the RFC's recommended minimum 64-bit reduction-bias margin.
-5. Use the exact same canonical identity encoding, salt, Argon2id parameters and scalar derivation on Windows and Android.
-6. Keep the verifier and derived scalars in memory only for the invite lifetime. Zeroize secret buffers on completion, failure, cancellation and expiry as far as the Rust types and platform APIs permit. Do not claim JavaScript strings can be reliably zeroized.
+2. Generate a fresh random 128-bit salt for every invite. The salt and KDF profile are public handshake metadata, not secrets.
+3. Construct the PBKDF input exactly as RFC 9383 §3.2 specifies: `len(pw) || pw || len(idProver) || idProver || len(idVerifier) || idVerifier`, with each length represented as an eight-byte little-endian integer. Use stable, canonical byte encodings for both device identities.
+4. Run Argon2id v1.3 over that input using the per-invite salt. Produce at least 80 bytes. The RFC's default Argon2id starting point is RFC 9106's second recommended profile: 64 MiB, three iterations, parallelism four. Benchmark this profile on the slowest supported Android hardware; record the final values and algorithm version in a versioned protocol profile.
+5. Split the 80-byte output into two 40-byte big-endian integers. Each half is 320 bits, satisfying the RFC's 64-bit reduction-bias margin for P-256. The current `pakery-crypto::P256Group::scalar_from_wide_bytes` API accepts **exactly 64 bytes**, not 40: left-pad each 40-byte half with 24 zero bytes, then pass the resulting 64-byte big-endian value to the group reduction API. Pin tests for the zero-padding and reduction behavior. Do not truncate the output or pass 40 bytes directly.
+6. Bind the salt, Argon2id parameters, KDF input profile, application protocol version, ciphersuite and identities into the SPAKE2+ context. Both platforms must reject any mismatch.
+7. Keep the PIN, KDF input, 80-byte output, padded halves and derived scalars in Rust-owned zeroizing buffers. Zeroize them on completion, failure, cancellation and expiry as far as the platform APIs permit. Do not claim JavaScript strings can be reliably zeroized.
 
-Argon2id parameters must be benchmarked on the slowest supported Android device and Windows hardware. The RFC 9106 profiles are the starting reference; do not weaken the KDF solely to optimize a high-end development phone. Record the chosen memory, iteration and parallelism parameters as a versioned protocol profile.
+**Do not reuse `pakery_crypto::Argon2idKsf` for this SPAKE2+ flow.** Source review of 0.6.2 shows that helper deliberately uses a fixed all-zero 16-byte salt for OPAQUE interoperability. SPAKE2+ invitations need a fresh random salt. The helper also produces a generic KSF output length; it is not the required per-invite PIN-to-two-scalars profile. Use the audited upstream Argon2 implementation with an application-specific random-salt adapter, while enabling the upstream zeroization features for Argon2 and BLAKE2 state. Do not fork or copy the upstream SPAKE2+ group arithmetic.
 
-The inviter's verifier is still susceptible to offline PIN guessing if an attacker extracts it. The per-invite salt and Argon2id increase the cost of each guess; short TTL, five-attempt online limit, memory-only verifier state and invite invalidation reduce exposure. They do not turn a 10-digit PIN into a high-entropy credential.
+The inviter derives `w0` and `w1` from the PIN, computes `L = w1 * G`, then retains only `w0`, `L`, salt and bounded invite metadata. The joining device derives `w0` and `w1` from the PIN. This matches the augmented SPAKE2+ API: the Verifier receives `w0` and `L`, while the Prover receives both scalars.
 
-## 4. Transcript and identity binding
+The verifier record is still sensitive. PAKE reduces password exposure but does not make a short PIN high entropy. Keep verifier records memory-only for the five-minute invite lifetime, enforce the five-failure limit, and invalidate on restart or completion.
+
+## 4. Source/API review and integration constraints
+
+The upstream 0.6.2 source was reviewed at the published crate API and the maintainer's repository. The P-256 suite is exposed by `pakery-crypto` as `Spake2PlusP256`; `pakery-spake2plus` exports `compute_verifier`, `Prover`, `Verifier`, their state types and output types. The expected protocol calls are:
+
+- Inviter: `compute_verifier::<Spake2PlusP256>(&w1)`, then `Verifier::<Spake2PlusP256>::start(share_p, &w0, &l_bytes, context, id_prover, id_verifier, rng)`.
+- Joiner: `Prover::<Spake2PlusP256>::start(&w0, &w1, context, id_prover, id_verifier, rng)`.
+- Joiner validates inviter confirmation with `ProverState::finish(share_v, confirm_v)`, then sends `confirm_p`.
+- Inviter validates joiner confirmation with `VerifierState::finish(confirm_p)`.
+
+The protocol outputs contain a `SharedSecret`; application code must keep it inside the Rust core and derive transport keys with a separately versioned Noise/AEAD design. TypeScript and Java must receive only bounded public protocol messages and opaque operation handles, never `w0`, `w1`, verifier material or session keys.
+
+The crate uses `rand_core 0.10`; its RNG contract is `CryptoRng`. The current upstream example adapts `getrandom::SysRng` with `rand_core::UnwrapErr`. Verify that the exact pinned getrandom build uses the OS CSPRNG on every supported Android ABI and Windows target. Do not silently fall back to time, UUIDs or non-cryptographic randomness.
+
+The source review found that the P-256 scalar conversion helper requires a 64-byte input. This is why the 80-byte RFC output must be split into two 40-byte integers and left-padded before calling it. The upstream P-256 suite includes RFC 9383 Appendix C.1 vectors, and the upstream repository has property tests, malformed-point tests, fuzzing, Valgrind-based constant-time checks and mutation testing. These are valuable implementation-level checks, not an independent audit.
+
+Source references: [pakery 0.6.2 changelog](https://github.com/djx-y-z/pakery/blob/6abbf8235e40d7bce975a44aaf423d0e3c436df6/CHANGELOG.md), [SPAKE2+ Prover API](https://github.com/djx-y-z/pakery/blob/6abbf8235e40d7bce975a44aaf423d0e3c436df6/pakery-spake2plus/src/prover.rs), [Verifier API](https://github.com/djx-y-z/pakery/blob/6abbf8235e40d7bce975a44aaf423d0e3c436df6/pakery-spake2plus/src/verifier.rs), [P-256 scalar conversion](https://github.com/djx-y-z/pakery/blob/6abbf8235e40d7bce975a44aaf423d0e3c436df6/pakery-crypto/src/p256_group.rs), [security testing](https://github.com/djx-y-z/pakery/blob/6abbf8235e40d7bce975a44aaf423d0e3c436df6/SECURITY_TESTING.md).
+
+## 5. Transcript and identity binding
 
 Both sides must use one canonical, versioned context. At minimum it binds:
 
@@ -76,18 +96,18 @@ Both sides must use one canonical, versioned context. At minimum it binds:
 
 The device public keys are generated before PAKE and exchanged as untrusted handshake metadata. The transcript binds them so that a PAKE session cannot be silently reused for a different device identity or scope. Both parties must reject unknown protocol versions, ciphersuite downgrades, mismatched identities, malformed encodings, invalid curve points, replayed invite IDs and mismatched context.
 
-PAKE authenticates knowledge of the PIN; it does **not** by itself establish the long-term authority of a device key, prove physical proximity, or authorize a workspace. The inviter must already be authorized by the local membership policy. The inviter must display the joining device fingerprint and require explicit local approval. The joining device must verify the inviter's signed admission grant against the trust material established by the PAKE exchange.
+PAKE authenticates knowledge of the PIN; it does **not** by itself establish the long-term authority of a device key, prove physical proximity, or authorize a workspace. The inviter must already be authorized by the local membership policy. The inviter must display the joining device fingerprint and require explicit local approval. The inviter must create the PIN verifier only after the joiner's stable device ID is known, so the RFC identity inputs are bound consistently. The joining device must verify the inviter's signed admission grant against the trust material established by the PAKE exchange.
 
 A LAN relay can proxy messages between two endpoints. Multicast discovery is not proof of proximity. The UI and protocol must not claim protection against physical/network relay unless an additional proximity or channel-binding mechanism is specified and tested.
 
-## 5. Enrollment state machine
+## 6. Enrollment state machine
 
 1. **Presence only:** multicast discovery reports an untrusted candidate. It does not change topology, membership or mutation permissions.
-2. **Invite creation:** an authorized inviter creates a random invite ID, ten-digit PIN, salt, expiry (five minutes), attempt budget (five failures) and a memory-only SPAKE2+ verifier. The PIN is displayed only on the inviter.
-3. **Join hello:** the new installation generates its own device signing key pair and sends protocol version, device ID, public key and nonce. It does not send the PIN.
-4. **Local approval:** the inviter displays the joining device name and fingerprint. An authorized user explicitly approves or rejects it.
+2. **Join hello:** the new installation generates its device signing key pair and sends protocol version, stable device ID, public key and nonce. This is untrusted metadata and does not authorize anything.
+3. **Local approval:** the inviter displays the joining device name and fingerprint. An already-authorized user explicitly approves or rejects it.
+4. **Invite creation:** only after the device ID is known and the inviter approves, create a random invite ID, ten-digit PIN, fresh salt, five-minute expiry, five-failure budget and memory-only SPAKE2+ verifier. Display the PIN only on the inviter.
 5. **PAKE:** the joiner enters the PIN and runs the Prover state machine. The inviter runs the Verifier state machine. Both verify the peer's confirmation message. Any failure consumes an attempt; the fifth failure locks and invalidates the invite.
-6. **Session keys:** derive directional transport keys from the PAKE session secret using a versioned HKDF context. Never use the raw PAKE output directly as an application encryption key. The exact transport framing/AEAD or Noise profile remains a separate decision.
+6. **Session keys:** establish the authenticated channel using a separately specified Noise profile with the PAKE secret as a PSK, or a reviewed equivalent. Do not invent custom framing or use the raw PAKE output directly as an application encryption key.
 7. **Admission grant:** the inviter signs an immutable, scoped grant containing grant ID, invite ID, joining public key/fingerprint, role, workspace/establishment scope, registry epoch/frontier, protocol version, issue time and expiry.
 8. **Durable admission:** use an idempotent two-sided admission protocol. The inviter persists the signed grant/admission intent before sending it. The joining device verifies and persists the grant before returning a durable-receipt ACK. The inviter records that ACK. Retries must be safe after crashes and lost ACKs.
 9. **Activation:** a device is not treated as an active member merely because PAKE succeeded. It becomes locally active only after validating and durably persisting the signed grant. Shared business mutations remain fail-closed until the membership governance and authenticated transport gates also pass.
@@ -95,7 +115,7 @@ A LAN relay can proxy messages between two endpoints. Multicast discovery is not
 
 There is no atomic transaction spanning two independent device databases. Admission must therefore be a replay-safe, idempotent state machine with pending/committed states and recovery—not a claim of cross-device ACID atomicity.
 
-## 6. Shared Rust core and platform integration
+## 7. Shared Rust core and platform integration
 
 Target layout:
 
@@ -113,7 +133,7 @@ The current repository is not ready for this integration:
 - Android discovery is a Java Capacitor plugin; the current Android workflow does not install an NDK toolchain or build a Rust JNI library.
 - A shared Rust crate, Android ABI matrix, JNI lifecycle tests and locked dependency graph must be added before the PAKE can be considered cross-platform.
 
-## 7. Required verification before adoption
+## 8. Required verification before adoption
 
 ### Protocol and cryptographic tests
 - RFC 9383 Appendix C.1 P-256 test vectors pass unchanged.
@@ -140,7 +160,7 @@ The current repository is not ready for this integration:
 - Define deterministic membership merge/governance for concurrent grants and revocations across partitions. PAKE does not solve this problem.
 - Keep production P2P disabled until the release gates in `docs/DATA_CONTRACT.md` pass.
 
-## 8. Open decisions — deliberately not hidden
+## 9. Open decisions — deliberately not hidden
 
 1. **Membership governance:** how multiple authorized administrators sign, merge and revoke membership events across partitions without a coordinator or quorum.
 2. **Transport:** whether the PAKE-derived secret feeds a Noise PSK handshake or a separately specified AEAD framing protocol.
