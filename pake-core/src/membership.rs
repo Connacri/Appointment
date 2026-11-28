@@ -729,16 +729,26 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         MembershipEventKind::AddAdmin => {
             if target_is_actor
                 || draft.target_public_key.is_none()
-                || draft.pake_transcript_hash.is_none()
+                || draft.pake_transcript_hash.is_some()
                 || draft.role != Some(MembershipRole::Administrator)
             {
                 return Err(MembershipError::InvalidEventShape);
             }
         }
-        MembershipEventKind::RevokeDevice | MembershipEventKind::RemoveAdmin => {
+        MembershipEventKind::RevokeDevice => {
             if target_is_actor
                 || draft.target_public_key.is_some()
                 || draft.role.is_some()
+                || draft.pake_transcript_hash.is_some()
+                || draft.reason.is_empty()
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
+        }
+        MembershipEventKind::RemoveAdmin => {
+            if target_is_actor
+                || draft.target_public_key.is_some()
+                || draft.role != Some(MembershipRole::Operator)
                 || draft.pake_transcript_hash.is_some()
                 || draft.reason.is_empty()
             {
