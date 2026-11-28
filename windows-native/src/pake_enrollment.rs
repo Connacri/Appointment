@@ -15,9 +15,9 @@ use uuid::Uuid;
 const BINDING_MAGIC: &[u8; 8] = b"APPBIND1";
 const MAX_SCOPE_ID_LENGTH: usize = 256;
 const MAX_PENDING_INVITES: usize = 8;
-const MAX_PENDING_JOINERS: usize = 32;
+const MAX_PENDING_JOINERS: usize = 8;
 const MAX_PENDING_VERIFIERS: usize = 8;
-const MAX_PENDING_SESSION_KEYS: usize = 16;
+const MAX_PENDING_SESSION_KEYS: usize = 8;
 const JOINER_SESSION_TTL: Duration = Duration::from_secs(60);
 const VERIFIER_SESSION_TTL: Duration = Duration::from_secs(60);
 const SESSION_KEY_TTL: Duration = Duration::from_secs(30);
@@ -133,11 +133,11 @@ impl WindowsPakeEnrollment {
             .filter_map(|(invite_id, invite)| invite.is_expired().then(|| invite_id.clone()))
             .collect::<Vec<_>>();
         for invite_id in expired_invites {
+            self.verifiers
+                .retain(|_, verifier| verifier.value.invite_id != invite_id);
             if let Some(invite) = self.invites.remove(&invite_id) {
                 let _ = invite.cancel();
             }
-            self.verifiers
-                .retain(|_, verifier| verifier.value.invite_id != invite_id);
         }
 
         let expired_verifier_invites = self
@@ -150,11 +150,11 @@ impl WindowsPakeEnrollment {
             })
             .collect::<Vec<_>>();
         for invite_id in expired_verifier_invites {
+            self.verifiers
+                .retain(|_, verifier| verifier.value.invite_id != invite_id);
             if let Some(invite) = self.invites.remove(&invite_id) {
                 let _ = invite.cancel();
             }
-            self.verifiers
-                .retain(|_, verifier| verifier.value.invite_id != invite_id);
         }
 
         self.joiners.retain(|_, session| !session.is_expired(now));
