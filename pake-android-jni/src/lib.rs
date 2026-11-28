@@ -18,10 +18,12 @@ use std::{
     collections::HashMap,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Mutex, MutexGuard, OnceLock},
+    time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
 
 const MAX_NATIVE_HANDLES: usize = 128;
+const NATIVE_HANDLE_LIFETIME: Duration = Duration::from_secs(300);
 
 type NativeResult<T> = Result<T, BridgeError>;
 
@@ -46,12 +48,18 @@ impl From<PakeCoreError> for BridgeError {
 #[allow(dead_code)]
 enum NativeHandle {
     Invite(PakeInvite),
-    Joiner(PakeJoinerSession),
+    Joiner {
+        session: PakeJoinerSession,
+        expires_at: Instant,
+    },
     Verifier {
         session: PakeVerifierSession,
         invite_handle: i64,
     },
-    SessionKey(SessionKey),
+    SessionKey {
+        session_key: SessionKey,
+        expires_at: Instant,
+    },
 }
 
 static HANDLES: OnceLock<Mutex<HashMap<i64, NativeHandle>>> = OnceLock::new();
@@ -70,6 +78,32 @@ fn lock_handles() -> NativeResult<MutexGuard<'static, HashMap<i64, NativeHandle>
             Err(BridgeError::RegistryPoisoned)
         }
     }
+}
+
+fn native_handle_expiry() -> Instant {
+    Instant::now()
+        .checked_add(NATIVE_HANDLE_LIFETIME)
+        .unwrap_or_else(Instant::now)
+}
+
+fn prune_expired_handles_locked(registry: &mut HashMap<i64, NativeHandle>) {
+    let now = Instant::now();
+    let expired = registry
+        .iter()
+        .filter_map(|(handle, value)| match value {
+            NativeHandle::Joiner { expires_at, .. }
+            | NativeHandle::SessionKey { expires_at, .. }
+                if *expires_at <= now =>
+            {
+                Some(*handle)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    for handle in expired {
+        registry.remove(&handle);
+    }
+    prune_expired_invites_locked(registry);
 }
 
 fn ensure_registry_capacity(current_len: usize) -> NativeResult<()> {
@@ -96,7 +130,7 @@ fn insert_handle_locked(
     registry: &mut HashMap<i64, NativeHandle>,
     value: NativeHandle,
 ) -> NativeResult<i64> {
-    prune_expired_invites_locked(registry);
+    prune_expired_handles_locked(registry);
     ensure_registry_capacity(registry.len())?;
     for _ in 0..8 {
         let mut bytes = [0u8; 8];
@@ -277,7 +311,10 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
             PakeContext::decode(&context_wire).map_err(|error| map_core_error(env, error))?;
         let (share_p, joiner) =
             PakeJoinerSession::start(&pin, &context).map_err(|error| map_core_error(env, error))?;
-        let handle = insert_handle(NativeHandle::Joiner(joiner))
+        let handle = insert_handle(NativeHandle::Joiner {
+            session: joiner,
+            expires_at: native_handle_expiry(),
+        })
             .map_err(|error| map_bridge_error(env, error))?;
 
         let mut output = Vec::with_capacity(8 + share_p.len());
@@ -298,6 +335,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartVerifier
         require_array_len(env, &share_p_array, P256_POINT_LENGTH, P256_POINT_LENGTH)?;
         let share_p = env.convert_byte_array(&share_p_array)?;
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_handles_locked(&mut registry);
 
         let start_result = {
             let invite = match registry.get(&invite_handle) {
@@ -358,9 +396,10 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'l
         let share_v = env.convert_byte_array(&share_v_array)?;
         let confirm_v = env.convert_byte_array(&confirm_v_array)?;
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_handles_locked(&mut registry);
 
         let joiner = match registry.remove(&joiner_handle) {
-            Some(NativeHandle::Joiner(joiner)) => joiner,
+            Some(NativeHandle::Joiner { session, .. }) => session,
             Some(other) => {
                 registry.insert(joiner_handle, other);
                 return Err(map_bridge_error(env, BridgeError::WrongHandleType));
@@ -371,7 +410,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'l
         let (confirm_p, session_key) = joiner
             .finish(&share_v, &confirm_v)
             .map_err(|error| map_core_error(env, error))?;
-        let key_handle = insert_handle_locked(&mut registry, NativeHandle::SessionKey(session_key))
+        let key_handle = insert_handle_locked(
+            &mut registry,
+            NativeHandle::SessionKey {
+                session_key,
+                expires_at: native_handle_expiry(),
+            },
+        )
             .map_err(|error| map_bridge_error(env, error))?;
 
         let mut output = Vec::with_capacity(8 + confirm_p.len());
@@ -397,6 +442,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishVerifie
         )?;
         let confirm_p = env.convert_byte_array(&confirm_p_array)?;
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_handles_locked(&mut registry);
 
         let (session, invite_handle) = match registry.remove(&verifier_handle) {
             Some(NativeHandle::Verifier {
@@ -438,7 +484,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeGetInviteStat
 ) -> JByteArray<'local> {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
-        prune_expired_invites_locked(&mut registry);
+        prune_expired_handles_locked(&mut registry);
         let invite = match registry.get(&invite_handle) {
             Some(NativeHandle::Invite(invite)) => invite,
             Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
@@ -464,6 +510,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCancelInvite<
 ) {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_handles_locked(&mut registry);
         let invite = match registry.remove(&invite_handle) {
             Some(NativeHandle::Invite(invite)) => invite,
             Some(other) => {
@@ -489,6 +536,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
 ) {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_handles_locked(&mut registry);
         let removed = registry
             .remove(&handle)
             .ok_or_else(|| map_bridge_error(env, BridgeError::InvalidHandle))?;
@@ -505,6 +553,26 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expired_joiner_handles_are_pruned() {
+        let pin = b"0123456789";
+        let context =
+            PakeContext::generate(b"joining-device", b"inviting-device", b"workspace-1").unwrap();
+        let (_, session) = PakeJoinerSession::start(pin, &context).unwrap();
+        let mut registry = HashMap::new();
+        registry.insert(
+            11,
+            NativeHandle::Joiner {
+                session,
+                expires_at: Instant::now() - Duration::from_secs(1),
+            },
+        );
+
+        prune_expired_handles_locked(&mut registry);
+
+        assert!(registry.is_empty());
+    }
 
     #[test]
     fn registry_capacity_is_bounded() {
