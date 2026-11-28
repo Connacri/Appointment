@@ -373,7 +373,15 @@ mod tests {
             .is_err());
         wrong_scope.establishment_id = "hotel-1".into();
         wrong_scope.membership_epoch += 1;
-        assert!(joiner.start_join(b"0123456789", &offer.context_wire, "joiner", "inviter", &wrong_scope).is_err());
+        assert!(joiner
+            .start_join(
+                b"0123456789",
+                &offer.context_wire,
+                "joiner",
+                "inviter",
+                &wrong_scope
+            )
+            .is_err());
     }
 
     #[test]
