@@ -23,7 +23,12 @@ import {
   getBookingArchivePeriodKey,
   isBookingEligibleForArchive,
 } from '../utils/bookingArchive';
-import { detectP2pBookingConflicts, isBookingConflictSuperseded, type BookingConflictSnapshot } from '../services/p2p/bookingConflictDetection';
+import {
+  detectP2pBookingConflicts,
+  isBookingConflictSuperseded,
+  reconstructP2pBookingConflictFromDecision,
+  type BookingConflictSnapshot,
+} from '../services/p2p/bookingConflictDetection';
 import { validateDeviceRegistry, type DeviceRegistry } from '../services/p2p/deviceTopology';
 import {
   createP2pEvent,
@@ -1455,59 +1460,122 @@ class IndexedDbStore {
                 const pendingConflicts = pendingRequest.result as BookingConflictSnapshot[];
                 const pendingIds = pendingConflicts.map((item) => item.id);
                 const affectedBookingIds = new Set(pendingFrontiers.map((item) => item.entityId));
-                const incomingResolutionIds = new Set(batch.events
-                  .filter((event) => event.entity === 'booking_conflict')
-                  .map((event) => event.entityId));
                 const pendingBookingIds = [...new Set(pendingConflicts
                   .filter((item) => affectedBookingIds.has(item.firstBookingId)
-                    || affectedBookingIds.has(item.secondBookingId)
-                    || incomingResolutionIds.has(item.id))
+                    || affectedBookingIds.has(item.secondBookingId))
                   .flatMap((item) => [item.firstBookingId, item.secondBookingId]))];
                 const loadPendingFrontiers = (index: number): void => {
                   if (index >= pendingBookingIds.length) {
                     conflicts = detectP2pBookingConflicts([...eventById.values()]);
-                    const conflictIds = [...new Set([
-                      ...conflicts.map((conflict) => conflict.id),
-                      ...pendingIds,
-                      ...batch.events.filter((event) => event.entity === 'booking_conflict').map((event) => event.entityId),
-                    ])];
-                    const applyResolutionNext = (resolutionIndex: number): void => {
-                      if (resolutionIndex >= conflictIds.length) {
-                        tx.objectStore('p2pPeerCursors').put({
-                          workspaceId: batch.workspaceId,
-                          peerId: batch.peerId,
-                          cursor: batch.nextCursor,
-                          updatedAt: new Date().toISOString(),
-                        });
-                        return;
-                      }
-                      applyResolution(conflictIds[resolutionIndex], () => applyResolutionNext(resolutionIndex + 1));
+                    const knownConflictIds = new Set(conflicts.map((item) => item.id));
+                    const decisionRange = IDBKeyRange.bound(
+                      [batch.workspaceId, 'booking_conflict', ''],
+                      [batch.workspaceId, 'booking_conflict', '\uffff'],
+                    );
+                    const decisionsRequest = tx.objectStore('p2pEvents').index('workspaceEntity')
+                      .getAll(decisionRange, 1000);
+                    decisionsRequest.onsuccess = () => {
+                      const decisionEvents = decisionsRequest.result as P2pEvent[];
+                      const materializeNext = (decisionIndex: number): void => {
+                        if (decisionIndex >= decisionEvents.length) {
+                          const persistNext = (conflictIndex: number): void => {
+                            if (conflictIndex >= conflicts.length) {
+                              const conflictIds = [...new Set([
+                                ...conflicts.map((conflict) => conflict.id),
+                                ...pendingIds,
+                                ...decisionEvents.map((event) => event.entityId),
+                              ])];
+                              const applyResolutionNext = (resolutionIndex: number): void => {
+                                if (resolutionIndex >= conflictIds.length) {
+                                  tx.objectStore('p2pPeerCursors').put({
+                                    workspaceId: batch.workspaceId,
+                                    peerId: batch.peerId,
+                                    cursor: batch.nextCursor,
+                                    updatedAt: new Date().toISOString(),
+                                  });
+                                  return;
+                                }
+                                applyResolution(conflictIds[resolutionIndex], () =>
+                                  applyResolutionNext(resolutionIndex + 1));
+                              };
+                              applyResolutionNext(0);
+                              return;
+                            }
+                            const conflict = conflicts[conflictIndex];
+                            const existingRequest = conflictStore.get(conflict.id);
+                            existingRequest.onsuccess = () => {
+                              // Preserve an existing pending or terminal snapshot.
+                              if (!existingRequest.result) conflictStore.put(conflict);
+                              persistNext(conflictIndex + 1);
+                            };
+                            existingRequest.onerror = abort;
+                          };
+                          persistNext(0);
+                          return;
+                        }
+
+                        const decisionEvent = decisionEvents[decisionIndex];
+                        if (knownConflictIds.has(decisionEvent.entityId)) {
+                          materializeNext(decisionIndex + 1);
+                          return;
+                        }
+                        const existingRequest = conflictStore.get(decisionEvent.entityId);
+                        existingRequest.onsuccess = () => {
+                          if (existingRequest.result) {
+                            materializeNext(decisionIndex + 1);
+                            return;
+                          }
+                          const payload = decisionEvent.payload as Record<string, unknown> | undefined;
+                          const sourceIds = Array.isArray(payload?.sourceEventIds)
+                            ? payload.sourceEventIds.filter((value): value is string => typeof value === 'string')
+                            : [];
+                          if (sourceIds.length !== 2 || new Set(sourceIds).size !== 2) {
+                            materializeNext(decisionIndex + 1);
+                            return;
+                          }
+                          const sourceEvents: P2pEvent[] = [];
+                          let remaining = sourceIds.length;
+                          let sourceMissing = false;
+                          const finishSourceReads = (): void => {
+                            remaining -= 1;
+                            if (remaining !== 0) return;
+                            if (!sourceMissing) {
+                              const reconstructed = reconstructP2pBookingConflictFromDecision(
+                                sourceEvents,
+                                decisionEvent,
+                              );
+                              if (reconstructed) {
+                                conflicts.push(reconstructed);
+                                knownConflictIds.add(reconstructed.id);
+                              }
+                            }
+                            materializeNext(decisionIndex + 1);
+                          };
+                          for (const sourceId of sourceIds) {
+                            const sourceRequest = tx.objectStore('p2pEvents')
+                              .get([batch.workspaceId, sourceId]);
+                            sourceRequest.onsuccess = () => {
+                              if (!sourceRequest.result) sourceMissing = true;
+                              else sourceEvents.push(sourceRequest.result as P2pEvent);
+                              finishSourceReads();
+                            };
+                            sourceRequest.onerror = abort;
+                          }
+                        };
+                        existingRequest.onerror = abort;
+                      };
+                      materializeNext(0);
                     };
-                    applyResolutionNext(0);
+                    decisionsRequest.onerror = abort;
                     return;
                   }
-                  loadFrontier(pendingBookingIds[index], () => loadPendingFrontiers(index + 1));
+                  loadFrontier(pendingBookingIds[index], () =>
+                    loadPendingFrontiers(index + 1));
                 };
                 loadPendingFrontiers(0);
               };
               pendingRequest.onerror = abort;
             };
-            const persistNext = (conflictIndex: number): void => {
-              if (conflictIndex >= conflicts.length) {
-                applyPendingConflicts();
-                return;
-              }
-              const conflict = conflicts[conflictIndex];
-              const existingRequest = conflictStore.get(conflict.id);
-              existingRequest.onsuccess = () => {
-                // Preserve any explicit resolution already recorded for this exact pair.
-                if (!existingRequest.result) conflictStore.put(conflict);
-                persistNext(conflictIndex + 1);
-              };
-              existingRequest.onerror = abort;
-            };
-            persistNext(0);
-          };
           const pendingFrontiers: Array<{ entityId: string }> = [];
           const loadFrontier = (entityId: string, done: () => void): void => {
             const request = tx.objectStore('p2pRecordFrontiers').get([batch.workspaceId, 'booking', entityId]);
