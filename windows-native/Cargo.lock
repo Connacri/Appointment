@@ -16,7 +16,7 @@ dependencies = [
 
 [[package]]
 name = "appointment-pms-native"
-version = "1.2.31"
+version = "1.2.32"
 dependencies = [
  "rusqlite",
  "serde",
