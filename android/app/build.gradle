@@ -3,9 +3,13 @@ apply plugin: 'com.android.application'
 def appPackageJson = new groovy.json.JsonSlurper().parse(
     new File(rootProject.projectDir.parentFile, "package.json")
 )
+def pakeJniRoot = new File(rootProject.projectDir.parentFile, "pake-android-jni")
+def pakeCoreRoot = new File(rootProject.projectDir.parentFile, "pake-core")
+def pakeJniOutputDir = layout.buildDirectory.dir("generated/pakeJniLibs")
 
 android {
     namespace = "com.planning.oran"
+    ndkVersion = "27.2.12479018"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.planning.oran"
@@ -13,6 +17,9 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode Integer.parseInt(String.valueOf(project.findProperty("versionCode") ?: "1"))
         versionName String.valueOf(project.findProperty("versionName") ?: appPackageJson.version)
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
         resConfigs "fr", "en", "ar"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
@@ -29,6 +36,11 @@ android {
                 keyAlias      System.getenv("KEY_ALIAS")
                 keyPassword   System.getenv("KEY_PASSWORD")
             }
+        }
+    }
+    sourceSets {
+        main {
+            jniLibs.srcDir(pakeJniOutputDir)
         }
     }
     buildTypes {
@@ -76,4 +88,37 @@ try {
     }
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+tasks.register("buildAppointmentPakeJni", Exec) {
+    workingDir pakeJniRoot
+    inputs.files(fileTree(pakeJniRoot) {
+        include "Cargo.toml", "Cargo.lock", "src/**"
+    })
+    inputs.files(fileTree(pakeCoreRoot) {
+        include "Cargo.toml", "src/**"
+    })
+    inputs.file(new File(pakeCoreRoot, "Cargo.lock"))
+    outputs.dir(pakeJniOutputDir)
+
+    doFirst {
+        def sdkRoot = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
+        if (!sdkRoot) {
+            throw new GradleException("ANDROID_HOME/ANDROID_SDK_ROOT is required to build the PAKE JNI library.")
+        }
+        def ndkRoot = new File(sdkRoot, "ndk/27.2.12479018")
+        if (!ndkRoot.isDirectory()) {
+            throw new GradleException("Install Android NDK 27.2.12479018 with Android Studio SDK Manager.")
+        }
+        environment "ANDROID_NDK_HOME", ndkRoot.absolutePath
+        commandLine "cargo", "ndk",
+            "-t", "arm64-v8a",
+            "-t", "armeabi-v7a",
+            "-o", pakeJniOutputDir.get().asFile.absolutePath,
+            "build", "--release", "--locked"
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("buildAppointmentPakeJni")
 }

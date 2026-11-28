@@ -1,0 +1,46 @@
+import { registerPlugin } from '@capacitor/core';
+
+export interface PakeCorePlugin {
+  createInvite(options: {
+    pin: string;
+    proverDeviceId: string;
+    verifierDeviceId: string;
+    /** Base64-encoded canonical workspace/establishment binding digest. */
+    bindingContext: string;
+  }): Promise<{ inviteHandle: string; contextWire: string }>;
+
+  startJoin(options: {
+    pin: string;
+    contextWire: string;
+  }): Promise<{ joinerHandle: string; shareP: string }>;
+
+  startVerifier(options: {
+    inviteHandle: string;
+    shareP: string;
+  }): Promise<{ verifierHandle: string; shareV: string; confirmV: string }>;
+
+  finishJoin(options: {
+    joinerHandle: string;
+    shareV: string;
+    confirmV: string;
+  }): Promise<{ sessionKeyHandle: string; confirmP: string }>;
+
+  finishVerifier(options: {
+    verifierHandle: string;
+    confirmP: string;
+  }): Promise<{ sessionKeyHandle: string }>;
+
+  getInviteStatus(options: {
+    inviteHandle: string;
+  }): Promise<{ remainingAttempts: number; remainingMs: number }>;
+
+  cancelInvite(options: { inviteHandle: string }): Promise<void>;
+  releaseHandle(options: { handle: string }): Promise<void>;
+}
+
+/**
+ * Thin Android bridge. PAKE state and session keys remain in the native Rust
+ * process; only public protocol messages and opaque handles cross this API.
+ * This bridge does not authorize membership or enable PMS mutations.
+ */
+export const PakeCoreBridge = registerPlugin<PakeCorePlugin>('PakeCore');

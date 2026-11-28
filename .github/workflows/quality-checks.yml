@@ -8,6 +8,7 @@ on:
       - "tests/**"
       - "scripts/**"
       - "pake-core/**"
+      - "pake-android-jni/**"
       - "windows-native/**"
       - "android/**"
       - "supabase/**"
@@ -128,6 +129,73 @@ jobs:
         env:
           VITE_BASE: ./
 
+
+  pake-core:
+    name: Rust PAKE core tests, lint and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path pake-core/Cargo.toml --all -- --check
+
+      - name: Run PAKE core tests
+        run: cargo test --manifest-path pake-core/Cargo.toml --locked
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path pake-core/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Cache cargo-audit
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+
+      - name: Audit PAKE core lockfile
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
+          cargo audit --file pake-core/Cargo.lock
+
+  pake-android-jni:
+    name: Android JNI bridge tests, lint and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path pake-android-jni/Cargo.toml --all -- --check
+
+      - name: Run JNI bridge tests
+        run: cargo test --manifest-path pake-android-jni/Cargo.toml --locked
+
+      - name: Run Clippy
+        run: cargo clippy --manifest-path pake-android-jni/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Cache cargo-audit
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+
+      - name: Audit JNI lockfile
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
+          cargo audit --file pake-android-jni/Cargo.lock
+
   ci-summary:
     name: CI required checks summary
     runs-on: ubuntu-latest
@@ -137,6 +205,8 @@ jobs:
       - typecheck
       - regression-tests
       - production-build
+      - pake-core
+      - pake-android-jni
     if: ${{ always() }}
     steps:
       - name: Report check results
@@ -146,6 +216,8 @@ jobs:
           BUILD_RESULT: ${{ needs.production-build.result }}
           DATA_CONTRACT_RESULT: ${{ needs.data-contract.result }}
           P2P_BOUNDARY_RESULT: ${{ needs.p2p-mutation-boundaries.result }}
+          PAKE_CORE_RESULT: ${{ needs.pake-core.result }}
+          PAKE_ANDROID_JNI_RESULT: ${{ needs.pake-android-jni.result }}
         run: |
           {
             echo "## CI quality checks"
@@ -157,6 +229,8 @@ jobs:
             echo "| Production build | $BUILD_RESULT |"
             echo "| Data contract | $DATA_CONTRACT_RESULT |"
             echo "| P2P mutation boundary | $P2P_BOUNDARY_RESULT |"
+            echo "| Rust PAKE core | $PAKE_CORE_RESULT |"
+            echo "| Android JNI bridge | $PAKE_ANDROID_JNI_RESULT |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [[ "$TYPECHECK_RESULT" != "success" || "$TEST_RESULT" != "success" || "$BUILD_RESULT" != "success" || "$DATA_CONTRACT_RESULT" != "success" || "$P2P_BOUNDARY_RESULT" != "success" ]]; then

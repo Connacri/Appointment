@@ -9,6 +9,8 @@ on:
       - "src/**"
       - "android/**"
       - "windows-native/**"
+      - "pake-core/**"
+      - "pake-android-jni/**"
       - "supabase/**"
       - "public/**"
       - "scripts/**"
@@ -60,6 +62,22 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+
+      - name: Setup Android SDK command-line tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Install pinned Android NDK
+        run: sdkmanager --install "ndk;27.2.12479018"
+
+      - name: Install Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -154,7 +172,7 @@ jobs:
     name: Build & Sign Android (APK + AAB)
     needs: [quality-gate, prepare-release-version]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout versioned release tag
         uses: actions/checkout@v4

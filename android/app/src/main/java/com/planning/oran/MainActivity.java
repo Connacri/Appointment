@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         // Remove preferences left by the retired video-bubble feature only.
         getSharedPreferences("appointment_video_bubble", MODE_PRIVATE).edit().clear().apply();
         registerPlugin(LanDiscoveryPlugin.class);
+        registerPlugin(PakeCorePlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

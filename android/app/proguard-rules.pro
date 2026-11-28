@@ -25,3 +25,7 @@
 -keepclassmembers class * {
     @com.getcapacitor.PluginMethod <methods>;
 }
+
+# JNI symbol names are bound to this class and must not be obfuscated.
+-keep class com.planning.oran.PakeCoreNative { *; }
+-keep class com.planning.oran.PakeCorePlugin { *; }
