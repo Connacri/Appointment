@@ -316,6 +316,13 @@ impl MembershipEvent {
         }
         let bytes = self.signing_bytes()?;
         validate_signature_order(&self.signatures)?;
+        if !self
+            .signatures
+            .iter()
+            .any(|signature| signature.signer_device_id == self.draft.actor_device_id)
+        {
+            return Err(MembershipError::InvalidSignatureSet);
+        }
         let mut verified = 0usize;
         for signature in &self.signatures {
             let trusted = trusted_keys
@@ -392,7 +399,7 @@ impl MembershipEvent {
         };
         let pake_transcript_hash = read_optional_32(wire, &mut cursor)?;
         let issued_at_ms = read_u64(wire, &mut cursor)?;
-        let reason = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_REASON_LENGTH)?;
+        let reason = read_bytes_u16_allow_empty(wire, &mut cursor, MAX_MEMBERSHIP_REASON_LENGTH)?;
         let draft = MembershipEventDraft {
             kind,
             workspace_id,
@@ -457,6 +464,7 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         return Err(MembershipError::InvalidField);
     }
     let mut previous: Option<&[u8]> = None;
+    let mut actor_frontier_sequence = None;
     for entry in &draft.causal_frontier {
         validate_identifier(&entry.device_id)?;
         if entry.sequence == 0
@@ -465,7 +473,15 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         {
             return Err(MembershipError::InvalidFrontier);
         }
+        if entry.device_id == draft.actor_device_id {
+            actor_frontier_sequence = Some(entry.sequence);
+        }
         previous = Some(&entry.device_id);
+    }
+    if draft.actor_sequence > 1
+        && actor_frontier_sequence != Some(draft.actor_sequence - 1)
+    {
+        return Err(MembershipError::InvalidFrontier);
     }
     let target_is_actor = draft.target_device_id == draft.actor_device_id;
     match draft.kind {
@@ -646,6 +662,18 @@ fn read_u64(wire: &[u8], cursor: &mut usize) -> Result<u64, MembershipError> {
     ))
 }
 
+fn read_bytes_u16_allow_empty(
+    wire: &[u8],
+    cursor: &mut usize,
+    maximum: usize,
+) -> Result<Vec<u8>, MembershipError> {
+    let length = read_u16(wire, cursor)? as usize;
+    if length > maximum {
+        return Err(MembershipError::InvalidLength);
+    }
+    Ok(take(wire, cursor, length)?.to_vec())
+}
+
 fn read_bytes_u16(
     wire: &[u8],
     cursor: &mut usize,
@@ -784,11 +812,15 @@ mod tests {
         draft.previous_actor_event_id = Some([3; 32]);
         draft.causal_frontier = vec![
             MembershipFrontierEntry {
-                device_id: b"device-z".to_vec(),
+                device_id: b"device-a".to_vec(),
                 sequence: 1,
             },
             MembershipFrontierEntry {
-                device_id: b"device-a".to_vec(),
+                device_id: b"device-root".to_vec(),
+                sequence: 1,
+            },
+            MembershipFrontierEntry {
+                device_id: b"device-z".to_vec(),
                 sequence: 1,
             },
         ];
@@ -813,8 +845,8 @@ mod tests {
             3
         );
         assert_eq!(
-            required_membership_signatures(MembershipEventKind::RemoveAdmin, 2).unwrap(),
-            2
+            required_membership_signatures(MembershipEventKind::RemoveAdmin, 1).unwrap(),
+            1
         );
     }
 }
