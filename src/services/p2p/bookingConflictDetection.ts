@@ -149,6 +149,22 @@ export function isBookingConflictSuperseded(
   conflict: BookingConflictSnapshot,
   currentBookingFrontiers: readonly P2pEvent[],
 ): boolean {
+  // A cancellation tagged with this conflict is part of an in-flight immutable
+  // resolution. It may arrive on a transport page before the decision event.
+  // Keep the conflict pending until that decision is causally complete.
+  const hasResolutionCancellation = currentBookingFrontiers.some((event) => {
+    if (
+      event.workspaceId !== conflict.workspaceId
+      || event.entity !== 'booking'
+      || event.operation !== 'upsert'
+      || (event.entityId !== conflict.firstBookingId && event.entityId !== conflict.secondBookingId)
+    ) return false;
+    const payload = event.payload as Record<string, unknown> | undefined;
+    return payload?.status === 'cancelled'
+      && payload.p2pConflictResolutionId === conflict.id;
+  });
+  if (hasResolutionCancellation) return false;
+
   const firstFrontier = maximalP2pEvents(currentBookingFrontiers.filter((event) =>
     event.workspaceId === conflict.workspaceId
     && event.entity === 'booking'
