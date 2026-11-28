@@ -974,17 +974,20 @@ mod tests {
         let target_signature: Signature = target_key.sign(&event.signing_bytes().unwrap());
         let target_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
             target_signature.to_bytes().into();
+        let actor_signature: Signature = actor_key.sign(&event.signing_bytes().unwrap());
+        let actor_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            actor_signature.to_bytes().into();
         let target_signed = event
             .clone()
             .with_signature(b"admin-b".to_vec(), target_signature)
+            .unwrap()
+            .with_signature(b"admin-a".to_vec(), actor_signature)
             .unwrap();
         assert_eq!(
             target_signed.verify_signatures(&trusted, 1),
             Err(MembershipError::UnknownSigner)
         );
 
-        let actor_signature: Signature = actor_key.sign(&event.signing_bytes().unwrap());
-        let actor_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = actor_signature.to_bytes().into();
         let actor_signed = event
             .with_signature(b"admin-a".to_vec(), actor_signature)
             .unwrap();
