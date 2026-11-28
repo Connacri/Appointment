@@ -961,7 +961,7 @@ mod tests {
     ) -> MembershipEventDraft {
         let trusted = [TrustedMembershipKey {
             device_id: b"device-root".to_vec(),
-            public_key: admin_public_key,
+            public_key,
         }];
         MembershipEventDraft {
             kind: MembershipEventKind::Genesis,
@@ -1004,7 +1004,7 @@ mod tests {
         let event = event.with_recovery_proof(recovery_proof).unwrap();
         let trusted = [TrustedMembershipKey {
             device_id: b"device-root".to_vec(),
-            public_key,
+            public_key: admin_public_key,
         }];
 
         assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
@@ -1016,10 +1016,13 @@ mod tests {
     fn event_rejects_tampering_unknown_signers_and_insufficient_quorum() {
         let key = signing_key(9);
         let recovery_key = signing_key(10);
-        let public_key = public_key(&key);
+        let admin_public_key = public_key(&key);
         let recovery_public_key = public_key(&recovery_key);
-        let event =
-            MembershipEvent::from_draft(genesis_draft(public_key, recovery_public_key)).unwrap();
+        let event = MembershipEvent::from_draft(genesis_draft(
+            admin_public_key,
+            recovery_public_key,
+        ))
+        .unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let event = event
@@ -1030,13 +1033,13 @@ mod tests {
         let event = event.with_recovery_proof(recovery_proof).unwrap();
         let trusted = [TrustedMembershipKey {
             device_id: b"device-root".to_vec(),
-            public_key,
+            public_key: admin_public_key,
         }];
 
         assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
         let wrong_admin_set = [TrustedMembershipKey {
             device_id: b"other-device".to_vec(),
-            public_key,
+            public_key: admin_public_key,
         }];
         assert_eq!(
             event.verify_signatures(&wrong_admin_set, 1),
