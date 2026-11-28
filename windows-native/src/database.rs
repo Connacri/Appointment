@@ -1816,26 +1816,7 @@ fn reconcile_booking_conflicts_in_transaction(
                 |row| row.get(0),
             )
             .map_err(|error| error.to_string())?;
-        let has_resolution_marker: bool = tx
-            .query_row(
-                "SELECT EXISTS(
-                   SELECT 1 FROM p2p_events
-                   WHERE workspace_id=?1 AND entity='booking'
-                     AND entity_id IN (?2,?3)
-                     AND operation='upsert'
-                     AND json_extract(event_json,'$.payload.status')='cancelled'
-                     AND json_extract(event_json,'$.payload.p2pConflictResolutionId')=?4
-                 )",
-                params![
-                    workspace_id,
-                    conflict.first_booking_id,
-                    conflict.second_booking_id,
-                    conflict.id
-                ],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        if has_resolution_event || has_resolution_marker {
+        if has_resolution_event {
             continue;
         }
         let mut pair_events =
@@ -1845,7 +1826,22 @@ fn reconcile_booking_conflicts_in_transaction(
             workspace_id,
             &conflict.second_booking_id,
         )?);
-        if !is_booking_conflict_superseded(&conflict, &pair_events) {
+        let has_resolution_marker = pair_events.iter().any(|event| {
+            event.operation == P2pOperation::Upsert
+                && event
+                    .payload
+                    .as_ref()
+                    .and_then(|value| value.get("status"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("cancelled")
+                && event
+                    .payload
+                    .as_ref()
+                    .and_then(|value| value.get("p2pConflictResolutionId"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some(conflict.id.as_str())
+        });
+        if has_resolution_marker || !is_booking_conflict_superseded(&conflict, &pair_events) {
             continue;
         }
         // Causal frontiers are per booking record. A later event for the
