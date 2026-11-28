@@ -6,12 +6,12 @@
 
 ## 1. Current verified repository snapshot
 
-- Current reviewed `main` head before this continuity refresh: `f712f1f9853153a6f2a4d14896c935337c41ea14`.
+- Current reviewed `main` head before this continuity refresh: `893713a675ffdda439fb500e016b2655435cd9cd`.
 - Rust PAKE core verification run `46193411814` passed formatting, RFC 9383/core tests, Clippy and locked dependency audit. Windows x64 build/test `46193615177` and Android NDK cross-build `46193741324` passed for arm64-v8a, armeabi-v7a and x86_64.
 - Commit `5d930ec35681ac640c817d37814f77f8807aa192` refactored the Rust inviter/verifier lifecycle into synchronized, owned `Arc<Mutex<...>>` handles so a verifier session no longer borrows from the invite object. It adds single-in-flight-attempt protection, cancellation invalidation and `Send + 'static` compile-time tests. This is FFI-friendly ownership, **not an exported C ABI or JNI adapter**.
 - The first PAKE Core workflow for that refactor (`46194013965`) failed only at `cargo fmt --check`. Commit `f712f1f9853153a6f2a4d14896c935337c41ea14` applies Rust formatting. The rerun `46194075718` is in progress at handoff; Windows, Android and Web workflows for this head are queued/pending. Do not claim the refactor is validated until these runs complete.
 - Commit `1c378316ab53ca94d5a541330fd0d238753ffc61` restored `docs/P2P_IMPLEMENTATION_PLAN.md`, previously corrupted with Rust source instead of a roadmap. Commit `a4af1dba6692336f7e938b797780f19f70d08889` refreshed this register and documented the current blockers.
-- The Rust core is built for Windows/Android but remains unintegrated into both application hosts. There is still no exported C ABI/JNI wrapper, platform lifecycle binding, signed device identity, signed admission grant, replicated membership registry, Noise transport or end-to-end revocation.
+- Commit `893713a675ffdda439fb500e016b2655435cd9cd` documents the owned-session refactor and exact future FFI safety requirements in `docs/P2P_PAKE_CORE.md`. The Rust core is built for Windows/Android but remains unintegrated into both application hosts. There is still no exported C ABI/JNI wrapper, platform lifecycle binding, signed device identity, signed admission grant, replicated membership registry, Noise transport or end-to-end revocation.
 - `src/services/p2p/deviceEnrollment.ts` remains an in-memory TypeScript PIN generator/guard; it is not cryptographic authentication and is not connected to Rust PAKE.
 - IndexedDB `getDeviceRegistry/putDeviceRegistry` provide a local registry contract and epoch CAS, not a replicated, signed membership registry. Windows SQLite has event/cursor/frontier and booking-conflict tables, but no device-membership table was found.
 - Architectural blocker: `evaluateMutationAvailability` blocks every business mutation in `MULTI_DEVICE` when `coordinationAuthority === 'none'`; AppContext always supplies `none`. This is fail-closed but contradicts the coordinator-free offline-first target. Do not flip the global flag: split safe local durable writes from domain operations that must remain provisional or require escrow/reconciliation.
@@ -207,3 +207,9 @@ At the start of every new conversation or agent session:
 - Its first core CI run `46194013965` failed at formatting. Commit `f712f1f9853153a6f2a4d14896c935337c41ea14` applies formatting. Core rerun `46194075718` and Windows/Android follow-up runs were pending at handoff.
 - Important distinction: owned Rust handles are a prerequisite for a safe FFI boundary, but no `extern "C"` API, JNI wrapper or app integration is present yet.
 - Next action: wait for and inspect core/Windows/Android CI for the FFI-safe handle refactor. If green, define the narrow opaque C ABI and lifecycle contract; do not expose PAKE secrets or raw internal state. Continue with signed durable membership and SQLite/IndexedDB parity before any P2P data transport.
+
+
+### 2026-11-28 — PAKE FFI boundary documented
+- Commit `893713a675ffdda439fb500e016b2655435cd9cd` records the new owned-session handle model and distinguishes FFI-ready ownership from a real exported ABI.
+- The documentation explicitly requires null/length validation, panic containment, allocation/free ownership, stale/double-free protection and race-safe cancellation before exposing a C/JNI boundary.
+- PAKE core/Windows/Android verification runs for the refactor remain in progress; inspect final conclusions before accepting the refactor.
