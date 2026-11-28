@@ -6,9 +6,11 @@
 
 ## 1. Current verified repository snapshot
 
-- Previous verified release: `v1.2.38` (workflow `46189949698`, completed successfully on 2026-11-28; signed Android APK/AAB, native Windows x64 package and GitHub Release published).
-- Latest audited code HEAD before this status update: `e3033f5c3a3f2593f761b8d0b7816f07a95980cc` — `docs(p2p): record enrollment implementation audit`.
-- Release `v1.2.39` was published successfully by workflow `46190094324`: all required quality gates, signed Android APK/AAB, native Windows EXE and GitHub Release publication passed.
+- Last published successful release: `v1.2.40` (workflow `46191332900`, completed successfully on 2026-11-28; signed Android APK/AAB, native Windows x64 EXE and GitHub Release published).
+- Current `main` HEAD: `c8bd106252f0257187ed2d4c78d9588b47f66716` — `chore(release): v1.2.41`, automatically created by release workflow `46191350451`. That run is still in progress; v1.2.41 is not yet verified as published.
+- Latest verified quality and Pages run: `46191362977` on `202f8b48f8ac6e41f6729c24fce1789255841512` completed successfully. Regression tests, i18n parity, typecheck, production build, data-contract validation, P2P mutation boundary and Web deployment all passed.
+- The PAKE research update is documentation-only. The PIN invite code remains at `3b672702c0959a7c089df53e39cf89db35f17bfa`; no PAKE implementation has been integrated.
+- Release `v1.2.40` was published successfully by workflow `46191332900`: all required quality gates, signed Android APK/AAB, native Windows EXE and GitHub Release publication passed.
 - Recent implementation includes the Rust overlap detector, deterministic cross-runtime conflict IDs, date parsing parity, SQLite schema v10 conflict snapshots and transactional supersession.
 - GitHub open issues: none returned by the repository query; issue #31 is closed but its cross-platform recovery acceptance criteria remain incomplete.
 - GitHub open pull requests: none returned by the repository query. Historical PRs #27–#29 were closed without merge; do not count them as implementation evidence.
@@ -16,7 +18,7 @@
 - Release run: https://github.com/Connacri/Appointment/actions/runs/46187882672
 - GitHub Pages deployment run `46187471663` for `210e22c` completed successfully.
 - The former Clippy and Rust formatting blockers are closed. SQLite schema-v10 conflict persistence, restart, supersession and rollback tests passed in workflow `46189949698`; native immutable resolution-event handling and cancellation parity remain OPEN.
-- Device topology: automatic `SINGLE_DEVICE`; discovery of a second compatible installation enters `MULTI_DEVICE_PENDING`. Enrollment UX requirement: the authenticated existing device displays a fresh 10-digit one-time PIN; the new installation must enter it. Pairing must use PAKE, 5-minute expiry, single-use, max 5 failed attempts, inviter fingerprint confirmation and signed membership grant. PIN is never broadcast/logged/persisted as plaintext or used as transport key. This is specification only; no PIN pairing is implemented.
+- Device topology target: automatic `SINGLE_DEVICE`; discovery of a second compatible installation should enter `MULTI_DEVICE_PENDING` without granting access. Enrollment UX target: the authenticated existing device displays a fresh 10-digit one-time PIN; the new installation enters it. Pairing requires PAKE, five-minute expiry, single-use, max five failed attempts, inviter fingerprint confirmation and a signed membership grant. PIN is never broadcast/logged/persisted as plaintext or used as a transport key. Current implementation is only PIN generation/invite lifecycle bookkeeping; topology, UI and authenticated pairing remain open.
 - Repository default branch is `main`; work must remain directly on `main`, with no branches or PRs unless the owner explicitly changes this rule.
 
 Useful links:
@@ -76,7 +78,7 @@ Status vocabulary:
 
 ### C. P2P replication
 
-| Automatic topology + 10-digit PIN enrollment | SPEC UPDATED / IMPLEMENTATION OPEN | Default `SINGLE_DEVICE`; second installation enters `MULTI_DEVICE_PENDING`. Existing authenticated device displays a one-time 10-digit PIN; joining device enters it. PAKE, 5-minute expiry, single-use, 5-attempt limit, fingerprint confirmation, signed grant and durable registry commit required. No implementation yet; current UI still has manual choices and discovery is not wired to AppContext. |
+| Automatic topology + 10-digit PIN enrollment | PARTIAL — invite primitive only / GATED | The 10-digit CSPRNG PIN, 128-bit invite ID, five-minute TTL, five-attempt in-memory guard and single-use completion primitive exist. No PAKE proof, device-key identity, `MULTI_DEVICE_PENDING` state, discovery-to-AppContext wiring or join/invite UI exists. Manual topology choices remain legacy UX and must not authorize multi-device writes. |
 | Work item | Status | Evidence / remaining work |
 |---|---|---|
 | Transport-neutral event schema, node identity, vector clocks, event log and causal frontiers | PARTIAL / foundation exists | See [ARCHITECTURE.md](ARCHITECTURE.md). Verify current implementation before extending. |
@@ -85,7 +87,7 @@ Status vocabulary:
 | Cross-booking overlap detector | DONE as pure detector on Web/IndexedDB and Rust/native | Latest commits include native detector, fixtures, deterministic conflict ordering/ID and date parsing parity. This is detection logic, not durable native conflict lifecycle. |
 | IndexedDB booking-conflict persistence and resolution events | PARTIAL | Documented inbound IndexedDB transaction persists conflict snapshots and resolution events. User-facing resolution UI and full lifecycle verification remain open. |
 | SQLite durable booking-conflict registry | PARTIAL / CI-VERIFIED | Schema v10 `p2p_booking_conflicts` persists detector snapshots and supersession in the same inbound transaction as events/projections/cursor. Restart, supersession and rollback tests passed in release workflow `46189949698`. Native immutable resolution-event handling and cancellation parity remain OPEN. |
-| Authenticated pairing, 10-digit PIN enrollment, workspace authorization, origin signatures, revocation/key rotation | SPECIFIED / OPEN / GATED | PIN + reviewed PAKE, invite TTL 5 min, max 5 attempts, single-use, inviter confirmation, signed enrollment grant and durable registry commit. Not implemented. Membership governance/merge under partitions still needs a deterministic protocol. |
+| Authenticated pairing, PIN PAKE, workspace authorization, origin signatures, revocation/key rotation | PAKE CANDIDATE ASSESSED / IMPLEMENTATION OPEN / GATED | SPAKE2+ RFC 9383 / P-256 with pakery 0.6.2 is the preferred controlled-prototype candidate; it is not independently audited and no dependency is integrated. See [P2P_PAKE_CORE.md](P2P_PAKE_CORE.md). Device signing keys, transcript binding, signed grants, durable admission, secure transport and deterministic membership governance under partitions remain unimplemented. |
 | Live Windows ↔ Android secure event transport | OPEN / GATED | Bounded framing, authenticated encrypted channel, paginated exchange, durable ACK after commit, retries, reconnect and backpressure remain required. |
 | Anti-entropy, missing-range repair, checkpoints and safe compaction | OPEN / GATED | Tombstone/event compaction must remain disabled until trusted peer membership and checkpoint safety exist. |
 | Browser Web P2P participation | OPEN | Browser cannot open arbitrary UDP/TCP sockets. Need a browser-compatible WebRTC/WebSocket route or local companion; companion must not be a server/coordinator. |
@@ -118,7 +120,7 @@ Work in dependency order. Do not jump to a new feature while a higher-priority i
 3. **P0 — Revalidate current main/CI.** The v1.2.31 release is complete; always fetch HEAD and workflow evidence before further changes.
 3. **P0 — Cross-platform recovery/export-import.** Treat issue #31's acceptance criteria as still open until each is demonstrated. Never clear or overwrite source data before identity, checksum, pending mutations and restore validation succeed.
 4. **P1 — Close mutation/repository gaps.** Maintain a CRUD matrix; prioritize invoices, dynamic rates, Channel Manager and Spa persistence, then ensure every command is awaited and transactionally evented.
-5. **P1 — Secure P2P transport.** Pairing/trust, authorization, origin authenticity, bounded event transport, durable ACK/retry and revocation.
+5. **P1 — PAKE core and secure P2P transport.** Prototype the selected SPAKE2+ candidate in one Rust core shared by Windows and Android; audit its exact dependency graph, add the Android NDK/JNI build, prove RFC and cross-platform vectors, then implement device identity, signed admission, authenticated transport, durable ACK/retry and revocation. Production remains blocked pending external review and membership governance.
 6. **P1 — Anti-entropy and Web participation.** Missing-range repair, checkpoints, crash recovery, browser transport/companion without coordinator role.
 7. **P1 — End-to-end production verification.** Real multi-device tests, partition/reconnect, duplicate/reordered events, restart/restore, workspace isolation and critical business invariants.
 8. **P2 — CardLock/USB parity and remaining UX.** Continue only after checking current implementation and preserve existing hardware/data contracts.
@@ -174,9 +176,12 @@ At the start of every new conversation or agent session:
 - Added `src/services/p2p/deviceEnrollment.ts`: Web Crypto CSPRNG, unbiased 10-digit PIN generation, 128-bit invite ID, five-minute TTL, five-attempt in-memory guard and single-use completion.
 - Added `tests/deviceEnrollment.test.ts` and included it in the explicit `npm test` command. Test coverage includes leading-zero PINs, rejection sampling, expiry boundary, attempt exhaustion, single-use and invalidation.
 - This is deliberately not PAKE or authenticated pairing. No PIN verification, identity exchange, durable membership, UI flow or transport is wired. Mutation gates remain unchanged and fail closed for multi-device.
-- Release/Web CI triggered by commits `46c07a2`, `9aa6a8c`, `8394af3`, `3b67270`; final latest-head workflow evidence is pending.
-- OPAQUE `opaque-ke 4.0.1` is the stable candidate for evaluation, not yet an adopted dependency. NCC Group's 2021 audit does not cover 4.0.1. Android Java / Windows Rust cross-platform integration remains a blocker.
-- Next: verify latest CI; then design a shared Rust crypto core and Android NDK/JNI bridge, prove cross-platform PAKE test vectors, and only then connect the inviter PIN UI and new-installation join flow. No production P2P writes before durable signed membership and authenticated transport are proven.
+- Release workflow `46191332900` completed successfully and published `v1.2.40`; release workflow `46191350451` is building `v1.2.41`. Web deployment `46191362977` and all quality checks passed.
+- The initial OPAQUE-only preference was revised after a broader protocol/dependency review. `opaque-ke 4.0.1` is not adopted: the 2021 NCC Group audit does not cover that release, and the dependency graph must be checked against RUSTSEC-2026-0387. Upstream 5.0.0 is pre-release.
+- Preferred controlled-prototype candidate: SPAKE2+ RFC 9383 with `pakery-spake2plus`, `pakery-core` and `pakery-crypto` 0.6.2 using the RFC-vector-tested P-256 suite. The project documents extensive security tests but explicitly says it has not been independently audited. No crate has been added.
+- RFC 9383 requires a PBKDF for deriving `w0/w1`; the crate API expects those scalars and the application must implement the Argon2id profile, 80-byte P-256 derivation and canonical identity/context binding correctly. This is a critical review point, not a trivial glue layer.
+- Current branch head is `c8bd106` (`chore(release): v1.2.41`), created by release workflow `46191350451`; that release is still in progress.
+- Next: create one shared Rust PAKE core, pin and audit the exact dependency tree, add Android NDK/JNI compilation and cross-platform RFC vectors. Only then connect invite UI and discovery. No production P2P writes before signed durable membership, authenticated transport, membership governance and external cryptographic review are proven.
 
 ---
 
