@@ -6,25 +6,26 @@
 
 ## 1. Current verified repository snapshot
 
-- Current reviewed `main` head before this continuity update: `1c378316ab53ca94d5a541330fd0d238753ffc61` (`docs(p2p): restore implementation roadmap`).
-- Previous main commits on 2026-11-28 added the Rust PAKE core, hardening, Windows x64 test/build workflow and Android NDK cross-compilation workflow. Latest observed successful platform runs: Windows PAKE run `46193615177`; Android cross-compile run `46193741324`. Both completed successfully. These prove build/test artifacts for the Rust core, not integration into either application.
-- PAKE core run `46193411814` completed successfully: formatting, Rust/RFC 9383 tests, Clippy and locked dependency audit all passed. The earlier run `46193370560` failed at formatting and was superseded by the successful run.
-- Latest Web Deploy for the previous main head `be554b1d1d58e552f96837e8ed3ca59eceb7c6a1` completed successfully in run `46193741435`. A new Web Deploy for this documentation commit is queued as run `46193973414` at handoff time; do not mark it passed until completed.
-- A documentation correction was committed directly to `main`: `1c378316ab53ca94d5a541330fd0d238753ffc61`. It restores `docs/P2P_IMPLEMENTATION_PLAN.md`, which previously contained Rust source code instead of a roadmap.
-- Repository tree and source audit confirms: `pake-core` has RFC 9383 P-256 tests and builds for Windows x64 plus Android arm64-v8a, armeabi-v7a and x86_64. It has no JNI/FFI enrollment adapter wired into the app. No signed admission-grant or persistent cross-platform membership implementation was found.
-- `src/services/p2p/deviceEnrollment.ts` remains an in-memory TypeScript PIN generator/guard. It is not cryptographic authentication and is not connected to the Rust core.
-- `src/services/p2p/deviceTopology.ts` and IndexedDB `getDeviceRegistry/putDeviceRegistry` provide a local registry contract and epoch CAS, but this is not a replicated, signed membership registry. Windows SQLite has P2P event/cursor/frontier and booking-conflict tables, but no device-membership table was found.
-- Important architectural blocker: `evaluateMutationAvailability` currently blocks every business mutation in `MULTI_DEVICE` when `coordinationAuthority === 'none'`; AppContext currently always supplies `none`. This is fail-closed but contradicts the intended coordinator-free offline-first model. Do not simply flip the boolean globally: split ordinary durable local writes from domain operations that require provisional status, escrow rights or peer reconciliation.
-- `docs/DATA_CONTRACT.md` currently begins with the title “Appointment P2P implementation plan” and contains the long implementation plan/history. Its filename and content ownership are inconsistent. Do not overwrite or rename it blindly: first split the normative data contract from implementation history, update references and preserve all existing contract details.
-- Latest published successful release known from the prior register: `v1.2.41` (run `46191350451`). No newer release was verified in this session.
+- Current reviewed `main` head before this continuity refresh: `f712f1f9853153a6f2a4d14896c935337c41ea14`.
+- Rust PAKE core verification run `46193411814` passed formatting, RFC 9383/core tests, Clippy and locked dependency audit. Windows x64 build/test `46193615177` and Android NDK cross-build `46193741324` passed for arm64-v8a, armeabi-v7a and x86_64.
+- Commit `5d930ec35681ac640c817d37814f77f8807aa192` refactored the Rust inviter/verifier lifecycle into synchronized, owned `Arc<Mutex<...>>` handles so a verifier session no longer borrows from the invite object. It adds single-in-flight-attempt protection, cancellation invalidation and `Send + 'static` compile-time tests. This is FFI-friendly ownership, **not an exported C ABI or JNI adapter**.
+- The first PAKE Core workflow for that refactor (`46194013965`) failed only at `cargo fmt --check`. Commit `f712f1f9853153a6f2a4d14896c935337c41ea14` applies Rust formatting. The rerun `46194075718` is in progress at handoff; Windows, Android and Web workflows for this head are queued/pending. Do not claim the refactor is validated until these runs complete.
+- Commit `1c378316ab53ca94d5a541330fd0d238753ffc61` restored `docs/P2P_IMPLEMENTATION_PLAN.md`, previously corrupted with Rust source instead of a roadmap. Commit `a4af1dba6692336f7e938b797780f19f70d08889` refreshed this register and documented the current blockers.
+- The Rust core is built for Windows/Android but remains unintegrated into both application hosts. There is still no exported C ABI/JNI wrapper, platform lifecycle binding, signed device identity, signed admission grant, replicated membership registry, Noise transport or end-to-end revocation.
+- `src/services/p2p/deviceEnrollment.ts` remains an in-memory TypeScript PIN generator/guard; it is not cryptographic authentication and is not connected to Rust PAKE.
+- IndexedDB `getDeviceRegistry/putDeviceRegistry` provide a local registry contract and epoch CAS, not a replicated, signed membership registry. Windows SQLite has event/cursor/frontier and booking-conflict tables, but no device-membership table was found.
+- Architectural blocker: `evaluateMutationAvailability` blocks every business mutation in `MULTI_DEVICE` when `coordinationAuthority === 'none'`; AppContext always supplies `none`. This is fail-closed but contradicts the coordinator-free offline-first target. Do not flip the global flag: split safe local durable writes from domain operations that must remain provisional or require escrow/reconciliation.
+- Documentation ownership defect remains: `docs/DATA_CONTRACT.md` starts with “Appointment P2P implementation plan” and contains the long implementation plan/history. Do not overwrite/rename blindly; split normative contract from implementation history with reference updates and preserve all existing contract details.
+- Latest published release verified from the prior register: `v1.2.41` (run `46191350451`). No newer release was verified.
 - All work remains directly on `main`; no branches or PRs.
 
 Useful links:
 - Repository: https://github.com/Connacri/Appointment
-- Current continuity commit: https://github.com/Connacri/Appointment/commit/1c378316ab53ca94d5a541330fd0d238753ffc61
-- Windows PAKE CI: https://github.com/Connacri/Appointment/actions/runs/46193615177
-- Android PAKE cross-compile CI: https://github.com/Connacri/Appointment/actions/runs/46193741324
+- Current continuity commit (previous snapshot): https://github.com/Connacri/Appointment/commit/a4af1dba6692336f7e938b797780f19f70d08889
 - PAKE core verification: https://github.com/Connacri/Appointment/actions/runs/46193411814
+- Windows PAKE build: https://github.com/Connacri/Appointment/actions/runs/46193615177
+- Android PAKE cross-compile: https://github.com/Connacri/Appointment/actions/runs/46193741324
+- Latest PAKE refactor verification: https://github.com/Connacri/Appointment/actions/runs/46194075718
 - Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
 - Data contract (content currently requires ownership cleanup): [DATA_CONTRACT.md](DATA_CONTRACT.md)
 - P2P implementation roadmap: [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md)
@@ -198,3 +199,11 @@ At the start of every new conversation or agent session:
 - Documentation ownership defect: `docs/DATA_CONTRACT.md` contains the implementation plan/history rather than a clean normative data contract. Preserve its content and perform a deliberate split with reference updates; no destructive cleanup performed.
 - Current commit has a Web Deploy queued (`46193973414`); result not yet verified at handoff.
 - Next action: define a canonical, signed, establishment-scoped membership event/grant contract and persist it in both IndexedDB and SQLite with epoch/CAS, revocation and recovery tests. Then add a narrow opaque PAKE FFI/JNI boundary. Do not enable MULTI_DEVICE writes or live replication until per-domain offline safety and membership convergence are proven.
+
+
+### 2026-11-28 — FFI-safe PAKE session ownership refactor observed
+- Revalidated the newer `main` commits after the previous status refresh; did not overwrite or race the concurrent PAKE source change.
+- Commit `5d930ec35681ac640c817d37814f77f8807aa192` changes inviter/verifier sessions to owned synchronized handles, blocks concurrent attempts, supports cancellation invalidation and asserts `Send + 'static` for native handle storage.
+- Its first core CI run `46194013965` failed at formatting. Commit `f712f1f9853153a6f2a4d14896c935337c41ea14` applies formatting. Core rerun `46194075718` and Windows/Android follow-up runs were pending at handoff.
+- Important distinction: owned Rust handles are a prerequisite for a safe FFI boundary, but no `extern "C"` API, JNI wrapper or app integration is present yet.
+- Next action: wait for and inspect core/Windows/Android CI for the FFI-safe handle refactor. If green, define the narrow opaque C ABI and lifecycle contract; do not expose PAKE secrets or raw internal state. Continue with signed durable membership and SQLite/IndexedDB parity before any P2P data transport.
