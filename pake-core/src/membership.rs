@@ -239,7 +239,9 @@ pub fn membership_admin_set_digest(
     let mut sorted = keys.to_vec();
     sorted.sort_by(|left, right| left.device_id.cmp(&right.device_id));
     for pair in sorted.windows(2) {
-        if pair[0].device_id == pair[1].device_id {
+        if pair[0].device_id == pair[1].device_id
+            || pair[0].public_key == pair[1].public_key
+        {
             return Err(MembershipError::InvalidSignatureSet);
         }
     }
@@ -322,12 +324,17 @@ impl MembershipEvent {
     }
 
     /// Verify attached signatures against the complete active administrator set
-    /// at the event's causal frontier, then enforce the caller-computed quorum.
+    /// at the event's causal frontier and enforce the event-kind quorum. For an
+    /// administrator removal, active_admin_count excludes the target; trusted_keys
+    /// still contains the full pre-removal administrator set.
     pub fn verify_signatures(
         &self,
         trusted_keys: &[TrustedMembershipKey],
         active_admin_count: usize,
     ) -> Result<usize, MembershipError> {
+        if trusted_keys.is_empty() {
+            return Err(MembershipError::InsufficientSignatures);
+        }
         let required_signatures =
             required_membership_signatures(self.draft.kind, active_admin_count)?;
         if membership_admin_set_digest(trusted_keys)? != self.draft.admin_set_digest {
