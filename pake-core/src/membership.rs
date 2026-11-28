@@ -238,11 +238,13 @@ pub fn membership_admin_set_digest(
     }
     let mut sorted = keys.to_vec();
     sorted.sort_by(|left, right| left.device_id.cmp(&right.device_id));
-    for pair in sorted.windows(2) {
-        if pair[0].device_id == pair[1].device_id
-            || pair[0].public_key == pair[1].public_key
-        {
-            return Err(MembershipError::InvalidSignatureSet);
+    for left in 0..sorted.len() {
+        for right in (left + 1)..sorted.len() {
+            if sorted[left].device_id == sorted[right].device_id
+                || sorted[left].public_key == sorted[right].public_key
+            {
+                return Err(MembershipError::InvalidSignatureSet);
+            }
         }
     }
     let mut bytes = Vec::new();
@@ -339,6 +341,23 @@ impl MembershipEvent {
             required_membership_signatures(self.draft.kind, active_admin_count)?;
         if membership_admin_set_digest(trusted_keys)? != self.draft.admin_set_digest {
             return Err(MembershipError::AdminSetMismatch);
+        }
+        let target_is_admin = trusted_keys
+            .iter()
+            .any(|key| key.device_id == self.draft.target_device_id);
+        match self.draft.kind {
+            MembershipEventKind::AdmitDevice
+            | MembershipEventKind::RevokeDevice
+            | MembershipEventKind::ChangeRole
+            | MembershipEventKind::AddAdmin
+                if target_is_admin =>
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
+            MembershipEventKind::RemoveAdmin if !target_is_admin => {
+                return Err(MembershipError::InvalidEventShape);
+            }
+            _ => {}
         }
         let eligible_keys = trusted_keys
             .iter()
