@@ -120,7 +120,10 @@ impl WindowsPakeEnrollment {
             .map_err(|error| format!("PAKE invite creation failed: {error:?}"))?;
         let invite_id = Uuid::new_v4().to_string();
         self.invites.insert(invite_id.clone(), invite);
-        Ok(InviteOffer { invite_id, context_wire })
+        Ok(InviteOffer {
+            invite_id,
+            context_wire,
+        })
     }
 
     pub fn start_join(
@@ -137,13 +140,18 @@ impl WindowsPakeEnrollment {
             || context.id_verifier() != expected_inviter_device_id.as_bytes()
             || context.binding_context() != expected_binding.encode()?.as_slice()
         {
-            return Err("PAKE invite is bound to a different device or establishment scope.".into());
+            return Err(
+                "PAKE invite is bound to a different device or establishment scope.".into(),
+            );
         }
         let (share_p, session) = PakeJoinerSession::start(pin, &context)
             .map_err(|error| format!("PAKE join initialization failed: {error:?}"))?;
         let session_id = Uuid::new_v4().to_string();
         self.joiners.insert(session_id.clone(), session);
-        Ok(JoinerHello { session_id, share_p })
+        Ok(JoinerHello {
+            session_id,
+            share_p,
+        })
     }
 
     pub fn start_verifier(
@@ -161,9 +169,16 @@ impl WindowsPakeEnrollment {
         let session_id = Uuid::new_v4().to_string();
         self.verifiers.insert(
             session_id.clone(),
-            VerifierEntry { invite_id: invite_id.to_string(), session },
+            VerifierEntry {
+                invite_id: invite_id.to_string(),
+                session,
+            },
         );
-        Ok(VerifierHello { session_id, share_v, confirm_v })
+        Ok(VerifierHello {
+            session_id,
+            share_v,
+            confirm_v,
+        })
     }
 
     pub fn finish_join(
@@ -180,8 +195,12 @@ impl WindowsPakeEnrollment {
             .finish(share_v, confirm_v)
             .map_err(|error| format!("PAKE join confirmation failed: {error:?}"))?;
         let session_key_id = Uuid::new_v4().to_string();
-        self.session_keys.insert(session_key_id.clone(), session_key);
-        Ok(JoinerConfirmation { session_key_id, confirm_p })
+        self.session_keys
+            .insert(session_key_id.clone(), session_key);
+        Ok(JoinerConfirmation {
+            session_key_id,
+            confirm_p,
+        })
     }
 
     pub fn finish_verifier(
@@ -198,20 +217,24 @@ impl WindowsPakeEnrollment {
                 self.invites.remove(&entry.invite_id);
                 // A successful proof consumes the one-time invite. Invalidate
                 // every parallel verifier session derived from that invite.
-                self.verifiers.retain(|_, verifier| verifier.invite_id != entry.invite_id);
+                self.verifiers
+                    .retain(|_, verifier| verifier.invite_id != entry.invite_id);
                 let session_key_id = Uuid::new_v4().to_string();
-                self.session_keys.insert(session_key_id.clone(), session_key);
+                self.session_keys
+                    .insert(session_key_id.clone(), session_key);
                 Ok(session_key_id)
             }
             Err(error) => {
-                let exhausted = self.invites
+                let exhausted = self
+                    .invites
                     .get(&entry.invite_id)
                     .is_none_or(|invite| invite.remaining_attempts() == 0);
                 if exhausted {
                     if let Some(invite) = self.invites.remove(&entry.invite_id) {
                         let _ = invite.cancel();
                     }
-                    self.verifiers.retain(|_, verifier| verifier.invite_id != entry.invite_id);
+                    self.verifiers
+                        .retain(|_, verifier| verifier.invite_id != entry.invite_id);
                 }
                 Err(format!("PAKE inviter confirmation failed: {error:?}"))
             }
@@ -226,8 +249,11 @@ impl WindowsPakeEnrollment {
             .invites
             .remove(invite_id)
             .ok_or_else(|| "PAKE invite is unknown or already consumed.".to_string())?;
-        self.verifiers.retain(|_, verifier| verifier.invite_id != invite_id);
-        invite.cancel().map_err(|error| format!("PAKE cancellation failed: {error:?}"))
+        self.verifiers
+            .retain(|_, verifier| verifier.invite_id != invite_id);
+        invite
+            .cancel()
+            .map_err(|error| format!("PAKE cancellation failed: {error:?}"))
     }
 
     pub fn release_joiner(&mut self, session_id: &str) -> bool {
@@ -265,13 +291,29 @@ mod tests {
         let mut inviter = WindowsPakeEnrollment::new();
         let mut joiner = WindowsPakeEnrollment::new();
 
-        let offer = inviter.create_invite(pin, joiner_id, inviter_id, &binding()).unwrap();
-        let join_hello = joiner.start_join(pin, &offer.context_wire, joiner_id, inviter_id, &binding()).unwrap();
-        let verifier_hello = inviter.start_verifier(&offer.invite_id, &join_hello.share_p).unwrap();
-        let join_confirmation = joiner.finish_join(&join_hello.session_id, &verifier_hello.share_v, &verifier_hello.confirm_v).unwrap();
-        let inviter_key_id = inviter.finish_verifier(&verifier_hello.session_id, &join_confirmation.confirm_p).unwrap();
+        let offer = inviter
+            .create_invite(pin, joiner_id, inviter_id, &binding())
+            .unwrap();
+        let join_hello = joiner
+            .start_join(pin, &offer.context_wire, joiner_id, inviter_id, &binding())
+            .unwrap();
+        let verifier_hello = inviter
+            .start_verifier(&offer.invite_id, &join_hello.share_p)
+            .unwrap();
+        let join_confirmation = joiner
+            .finish_join(
+                &join_hello.session_id,
+                &verifier_hello.share_v,
+                &verifier_hello.confirm_v,
+            )
+            .unwrap();
+        let inviter_key_id = inviter
+            .finish_verifier(&verifier_hello.session_id, &join_confirmation.confirm_p)
+            .unwrap();
 
-        let joiner_key = joiner.take_session_key(&join_confirmation.session_key_id).unwrap();
+        let joiner_key = joiner
+            .take_session_key(&join_confirmation.session_key_id)
+            .unwrap();
         let inviter_key = inviter.take_session_key(&inviter_key_id).unwrap();
         let joiner_psk = joiner_key.derive_noise_psk().unwrap();
         let inviter_psk = inviter_key.derive_noise_psk().unwrap();
@@ -299,11 +341,7 @@ mod tests {
             .is_err());
 
         let confirmation = joiner
-            .finish_join(
-                &joiner_hello.session_id,
-                &first.share_v,
-                &first.confirm_v,
-            )
+            .finish_join(&joiner_hello.session_id, &first.share_v, &first.confirm_v)
             .unwrap();
         inviter
             .finish_verifier(&first.session_id, &confirmation.confirm_p)
@@ -318,11 +356,21 @@ mod tests {
     #[test]
     fn joining_device_rejects_wrong_establishment_or_epoch_before_crypto() {
         let mut inviter = WindowsPakeEnrollment::new();
-        let offer = inviter.create_invite(b"0123456789", "joiner", "inviter", &binding()).unwrap();
+        let offer = inviter
+            .create_invite(b"0123456789", "joiner", "inviter", &binding())
+            .unwrap();
         let mut joiner = WindowsPakeEnrollment::new();
         let mut wrong_scope = binding();
         wrong_scope.establishment_id = "another-hotel".into();
-        assert!(joiner.start_join(b"0123456789", &offer.context_wire, "joiner", "inviter", &wrong_scope).is_err());
+        assert!(joiner
+            .start_join(
+                b"0123456789",
+                &offer.context_wire,
+                "joiner",
+                "inviter",
+                &wrong_scope
+            )
+            .is_err());
         wrong_scope.establishment_id = "hotel-1".into();
         wrong_scope.membership_epoch += 1;
         assert!(joiner.start_join(b"0123456789", &offer.context_wire, "joiner", "inviter", &wrong_scope).is_err());
@@ -332,11 +380,25 @@ mod tests {
     fn cancellation_invalidates_verifier_session_and_invite() {
         let mut inviter = WindowsPakeEnrollment::new();
         let mut joiner = WindowsPakeEnrollment::new();
-        let offer = inviter.create_invite(b"0123456789", "joiner", "inviter", &binding()).unwrap();
-        let hello = joiner.start_join(b"0123456789", &offer.context_wire, "joiner", "inviter", &binding()).unwrap();
-        let verifier = inviter.start_verifier(&offer.invite_id, &hello.share_p).unwrap();
+        let offer = inviter
+            .create_invite(b"0123456789", "joiner", "inviter", &binding())
+            .unwrap();
+        let hello = joiner
+            .start_join(
+                b"0123456789",
+                &offer.context_wire,
+                "joiner",
+                "inviter",
+                &binding(),
+            )
+            .unwrap();
+        let verifier = inviter
+            .start_verifier(&offer.invite_id, &hello.share_p)
+            .unwrap();
         inviter.cancel_invite(&offer.invite_id).unwrap();
         assert!(!inviter.release_verifier(&verifier.session_id));
-        assert!(inviter.start_verifier(&offer.invite_id, &hello.share_p).is_err());
+        assert!(inviter
+            .start_verifier(&offer.invite_id, &hello.share_p)
+            .is_err());
     }
 }
