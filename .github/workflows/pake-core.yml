@@ -45,12 +45,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if git diff --quiet -- pake-core/Cargo.lock; then
-            echo "PAKE core lockfile is already current."
+          git add pake-core/Cargo.lock
+          if git diff --cached --quiet -- pake-core/Cargo.lock; then
+            echo "PAKE core lockfile is already committed and current."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add pake-core/Cargo.lock
           git commit -m "build(pake): lock verified PAKE core dependencies"
           git push origin HEAD:main
