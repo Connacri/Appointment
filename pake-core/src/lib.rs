@@ -10,9 +10,9 @@
 
 use alloc::vec::Vec;
 use argon2::{Algorithm, Argon2, Block, Params, Version};
-use pakery_core::crypto::CpaceGroup;
+use pakery_core::crypto::{CpaceGroup, Hash, Kdf};
 use pakery_core::SharedSecret;
-use pakery_crypto::{P256Group, Spake2PlusP256};
+use pakery_crypto::{HkdfSha256, P256Group, Sha256Hash, Spake2PlusP256};
 use pakery_spake2plus::{compute_verifier, Prover, ProverState, Verifier, VerifierState};
 use rand_core::CryptoRng;
 use zeroize::{Zeroize, Zeroizing};
@@ -200,6 +200,7 @@ impl PakeInvite {
         rng: &mut impl CryptoRng,
     ) -> Result<(Vec<u8>, Vec<u8>, PakeVerifierSession), PakeCoreError> {
         let context = self.context.transcript_context()?;
+        let context_hash = context_hash(&context)?;
         let (share_v, confirm_v, state) = Verifier::<Spake2PlusP256>::start(
             share_p,
             &self.w0,
@@ -214,7 +215,10 @@ impl PakeInvite {
         Ok((
             share_v,
             confirm_v,
-            PakeVerifierSession { state: Some(state) },
+            PakeVerifierSession {
+                state: Some(state),
+                context_hash,
+            },
         ))
     }
 }
@@ -222,6 +226,7 @@ impl PakeInvite {
 /// Joiner-side SPAKE2+ state after sending the first public share.
 pub struct PakeJoinerSession {
     state: Option<ProverState<Spake2PlusP256>>,
+    context_hash: [u8; 32],
 }
 
 impl PakeJoinerSession {
@@ -239,6 +244,7 @@ impl PakeJoinerSession {
     ) -> Result<(Vec<u8>, Self), PakeCoreError> {
         let (w0, w1) = derive_pin_scalars(pin, context)?;
         let protocol_context = context.transcript_context()?;
+        let context_hash = context_hash(&protocol_context)?;
         let (share_p, state) = Prover::<Spake2PlusP256>::start(
             &w0,
             &w1,
@@ -249,7 +255,13 @@ impl PakeJoinerSession {
         )
         .map_err(|_| PakeCoreError::ProtocolFailure)?;
 
-        Ok((share_p, Self { state: Some(state) }))
+        Ok((
+            share_p,
+            Self {
+                state: Some(state),
+                context_hash,
+            },
+        ))
     }
 
     /// Verify the inviter's key confirmation and return the joiner's confirmation.
@@ -267,13 +279,20 @@ impl PakeJoinerSession {
             .map_err(|_| PakeCoreError::ProtocolFailure)?;
         let confirm_p = output.confirm_p.clone();
         let session_key = output.into_session_key();
-        Ok((confirm_p, SessionKey(session_key)))
+        Ok((
+            confirm_p,
+            SessionKey {
+                secret: session_key,
+                context_hash: self.context_hash,
+            },
+        ))
     }
 }
 
 /// Inviter-side SPAKE2+ state awaiting the joiner's key confirmation.
 pub struct PakeVerifierSession {
     state: Option<VerifierState>,
+    context_hash: [u8; 32],
 }
 
 impl PakeVerifierSession {
@@ -286,18 +305,44 @@ impl PakeVerifierSession {
         let output = state
             .finish(confirm_p)
             .map_err(|_| PakeCoreError::ProtocolFailure)?;
-        Ok(SessionKey(output.into_session_key()))
+        Ok(SessionKey {
+            secret: output.into_session_key(),
+            context_hash: self.context_hash,
+        })
     }
 }
 
 /// Opaque PAKE shared secret. It is deliberately not exposed to JavaScript or JNI.
-pub struct SessionKey(SharedSecret);
+pub struct SessionKey {
+    secret: SharedSecret,
+    context_hash: [u8; 32],
+}
 
 impl SessionKey {
-    #[cfg(test)]
-    fn as_bytes_for_test(&self) -> &[u8] {
-        self.0.as_bytes()
+    /// Derive a domain-separated 32-byte PSK for the subsequent Noise transport.
+    ///
+    /// The returned key must remain in Rust, be passed directly to the selected
+    /// Noise implementation, and be zeroized after the handshake. Never return
+    /// it through JNI/Capacitor, log it, persist it or use it as a database key.
+    pub fn derive_noise_psk(&self) -> Result<Zeroizing<[u8; 32]>, PakeCoreError> {
+        let prk = HkdfSha256::extract(&self.context_hash, self.secret.as_bytes());
+        let expanded = HkdfSha256::expand(
+            &prk,
+            b"appointment:p2p:noise-psk:v1",
+            32,
+        )
+        .map_err(|_| PakeCoreError::KdfFailure)?;
+        let mut psk = Zeroizing::new([0u8; 32]);
+        psk.copy_from_slice(&expanded);
+        Ok(psk)
     }
+}
+
+fn context_hash(context: &[u8]) -> Result<[u8; 32], PakeCoreError> {
+    let digest = Sha256Hash::digest(context);
+    digest
+        .try_into()
+        .map_err(|_| PakeCoreError::KdfFailure)
 }
 
 fn derive_pin_scalars(
@@ -446,10 +491,10 @@ mod tests {
         let (confirm_p, joiner_key) = joiner.finish(&share_v, &confirm_v).unwrap();
         let inviter_key = verifier.finish(&confirm_p).unwrap();
 
-        assert_eq!(
-            joiner_key.as_bytes_for_test(),
-            inviter_key.as_bytes_for_test()
-        );
+        let joiner_psk = joiner_key.derive_noise_psk().unwrap();
+        let inviter_psk = inviter_key.derive_noise_psk().unwrap();
+        assert_eq!(&*joiner_psk, &*inviter_psk);
+        assert_eq!(joiner_psk.len(), 32);
     }
 
     #[test]
