@@ -276,6 +276,19 @@ pub struct BookingConflictSnapshot {
     pub superseded_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by_event_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<BookingConflictResolution>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookingConflictResolution {
+    pub decision: String,
+    pub chosen_booking_id: Option<String>,
+    pub actor_node_id: String,
+    pub reason: String,
+    pub resolved_at: String,
+    pub event_id: String,
 }
 
 #[derive(Clone)]
@@ -492,6 +505,7 @@ pub fn detect_p2p_booking_conflicts(
                     reason: "overlapping_reservations".into(),
                     superseded_at: None,
                     superseded_by_event_ids: None,
+                    resolution: None,
                 });
             }
         }
