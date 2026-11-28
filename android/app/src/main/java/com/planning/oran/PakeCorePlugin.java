@@ -19,6 +19,9 @@ public final class PakeCorePlugin extends Plugin {
     private static final int HANDLE_BYTES = 8;
     private static final int P256_POINT_BYTES = 65;
     private static final int CONFIRMATION_BYTES = 32;
+    private static final int MAX_IDENTITY_BYTES = 256;
+    private static final int MAX_BINDING_CONTEXT_BYTES = 4096;
+    private static final int MAX_CONTEXT_WIRE_BYTES = 4658;
 
     private static String requiredString(PluginCall call, String key) {
         String value = call.getString(key);
@@ -28,8 +31,40 @@ public final class PakeCorePlugin extends Plugin {
         return value;
     }
 
-    private static byte[] decodeBase64(PluginCall call, String key) {
-        return Base64.decode(requiredString(call, key), Base64.NO_WRAP);
+    private static byte[] decodeBase64(PluginCall call, String key, int maximumDecodedBytes) {
+        String encoded = requiredString(call, key);
+        int maximumEncodedCharacters = ((maximumDecodedBytes + 2) / 3) * 4;
+        if (encoded.length() > maximumEncodedCharacters) {
+            throw new IllegalArgumentException(key + " exceeds the maximum encoded size");
+        }
+        byte[] decoded = Base64.decode(encoded, Base64.NO_WRAP);
+        if (decoded.length > maximumDecodedBytes) {
+            Arrays.fill(decoded, (byte) 0);
+            throw new IllegalArgumentException(key + " exceeds the maximum decoded size");
+        }
+        return decoded;
+    }
+
+    private static byte[] decodeBase64Exact(PluginCall call, String key, int expectedBytes) {
+        byte[] decoded = decodeBase64(call, key, expectedBytes);
+        if (decoded.length != expectedBytes) {
+            Arrays.fill(decoded, (byte) 0);
+            throw new IllegalArgumentException(key + " has an invalid decoded length");
+        }
+        return decoded;
+    }
+
+    private static byte[] identityBytes(PluginCall call, String key) {
+        String value = requiredString(call, key);
+        if (value.length() > MAX_IDENTITY_BYTES) {
+            throw new IllegalArgumentException(key + " exceeds the maximum identity length");
+        }
+        byte[] encoded = value.getBytes(StandardCharsets.UTF_8);
+        if (encoded.length > MAX_IDENTITY_BYTES) {
+            Arrays.fill(encoded, (byte) 0);
+            throw new IllegalArgumentException(key + " exceeds the maximum UTF-8 identity length");
+        }
+        return encoded;
     }
 
     private static byte[] pinBytes(PluginCall call) {
@@ -50,9 +85,14 @@ public final class PakeCorePlugin extends Plugin {
         return Base64.encodeToString(value, Base64.NO_WRAP);
     }
 
-    private static ByteBuffer requireFrame(byte[] value, int minimumLength, String label) {
-        if (value == null || value.length < minimumLength) {
-            throw new IllegalStateException("Native PAKE returned a truncated " + label + " frame");
+    private static ByteBuffer requireFrame(
+        byte[] value,
+        int minimumLength,
+        int maximumLength,
+        String label
+    ) {
+        if (value == null || value.length < minimumLength || value.length > maximumLength) {
+            throw new IllegalStateException("Native PAKE returned an invalid " + label + " frame");
         }
         return ByteBuffer.wrap(value).order(ByteOrder.BIG_ENDIAN);
     }
@@ -75,16 +115,21 @@ public final class PakeCorePlugin extends Plugin {
         byte[] pin = null;
         try {
             pin = pinBytes(call);
-            byte[] idProver = requiredString(call, "proverDeviceId")
-                .getBytes(StandardCharsets.UTF_8);
-            byte[] idVerifier = requiredString(call, "verifierDeviceId")
-                .getBytes(StandardCharsets.UTF_8);
-            byte[] bindingContext = decodeBase64(call, "bindingContext");
+            byte[] idProver = identityBytes(call, "proverDeviceId");
+            byte[] idVerifier = identityBytes(call, "verifierDeviceId");
+            byte[] bindingContext = decodeBase64(
+                call, "bindingContext", MAX_BINDING_CONTEXT_BYTES
+            );
 
             byte[] response = PakeCoreNative.nativeCreateInvite(
                 pin, idProver, idVerifier, bindingContext
             );
-            ByteBuffer frame = requireFrame(response, HANDLE_BYTES + 52, "invite");
+            ByteBuffer frame = requireFrame(
+                response,
+                HANDLE_BYTES + 52,
+                HANDLE_BYTES + MAX_CONTEXT_WIRE_BYTES,
+                "invite"
+            );
             String inviteHandle = readHandle(frame);
             byte[] contextWire = new byte[frame.remaining()];
             frame.get(contextWire);
@@ -107,9 +152,16 @@ public final class PakeCorePlugin extends Plugin {
         byte[] pin = null;
         try {
             pin = pinBytes(call);
-            byte[] contextWire = decodeBase64(call, "contextWire");
+            byte[] contextWire = decodeBase64(
+                call, "contextWire", MAX_CONTEXT_WIRE_BYTES
+            );
             byte[] response = PakeCoreNative.nativeStartJoin(pin, contextWire);
-            ByteBuffer frame = requireFrame(response, HANDLE_BYTES + P256_POINT_BYTES, "join hello");
+            ByteBuffer frame = requireFrame(
+                response,
+                HANDLE_BYTES + P256_POINT_BYTES,
+                HANDLE_BYTES + P256_POINT_BYTES,
+                "join hello"
+            );
             String joinerHandle = readHandle(frame);
             byte[] shareP = new byte[frame.remaining()];
             frame.get(shareP);
@@ -131,10 +183,11 @@ public final class PakeCorePlugin extends Plugin {
     public void startVerifier(PluginCall call) {
         try {
             long inviteHandle = parseHandle(call, "inviteHandle");
-            byte[] shareP = decodeBase64(call, "shareP");
+            byte[] shareP = decodeBase64Exact(call, "shareP", P256_POINT_BYTES);
             byte[] response = PakeCoreNative.nativeStartVerifier(inviteHandle, shareP);
             ByteBuffer frame = requireFrame(
                 response,
+                HANDLE_BYTES + P256_POINT_BYTES + CONFIRMATION_BYTES,
                 HANDLE_BYTES + P256_POINT_BYTES + CONFIRMATION_BYTES,
                 "verifier hello"
             );
@@ -158,11 +211,12 @@ public final class PakeCorePlugin extends Plugin {
     public void finishJoin(PluginCall call) {
         try {
             long joinerHandle = parseHandle(call, "joinerHandle");
-            byte[] shareV = decodeBase64(call, "shareV");
-            byte[] confirmV = decodeBase64(call, "confirmV");
+            byte[] shareV = decodeBase64Exact(call, "shareV", P256_POINT_BYTES);
+            byte[] confirmV = decodeBase64Exact(call, "confirmV", CONFIRMATION_BYTES);
             byte[] response = PakeCoreNative.nativeFinishJoin(joinerHandle, shareV, confirmV);
             ByteBuffer frame = requireFrame(
                 response,
+                HANDLE_BYTES + CONFIRMATION_BYTES,
                 HANDLE_BYTES + CONFIRMATION_BYTES,
                 "join confirmation"
             );
@@ -183,7 +237,7 @@ public final class PakeCorePlugin extends Plugin {
     public void finishVerifier(PluginCall call) {
         try {
             long verifierHandle = parseHandle(call, "verifierHandle");
-            byte[] confirmP = decodeBase64(call, "confirmP");
+            byte[] confirmP = decodeBase64Exact(call, "confirmP", CONFIRMATION_BYTES);
             long sessionKeyHandle =
                 PakeCoreNative.nativeFinishVerifier(verifierHandle, confirmP);
 
