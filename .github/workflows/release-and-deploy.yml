@@ -186,6 +186,25 @@ jobs:
           java-version: '21'
           cache: gradle
 
+      # The Gradle preBuild task compiles the PAKE JNI library itself. The
+      # release job must provision the same pinned Android toolchain as the
+      # dedicated PAKE cross-compile and versioning jobs.
+      - name: Setup Android SDK command-line tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Install pinned Android NDK
+        run: sdkmanager --install "ndk;27.2.12479018"
+
+      - name: Install Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
