@@ -89,6 +89,24 @@ fn insert_handle(value: NativeHandle) -> NativeResult<i64> {
     insert_handle_locked(&mut registry, value)
 }
 
+/// Remove an invitation and all verifier sessions derived from it. A verifier
+/// handle must never outlive cancellation, expiry or exhaustion of its invite.
+fn invalidate_invite_locked(
+    registry: &mut HashMap<i64, NativeHandle>,
+    invite_handle: i64,
+) {
+    registry.remove(&invite_handle);
+    registry.retain(|_, handle| {
+        !matches!(
+            handle,
+            NativeHandle::Verifier {
+                invite_handle: linked_invite,
+                ..
+            } if *linked_invite == invite_handle
+        )
+    });
+}
+
 fn append_handle(output: &mut Vec<u8>, handle: i64) {
     output.extend_from_slice(&handle.to_be_bytes());
 }
@@ -255,7 +273,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartVerifier
                         _ => 0,
                     };
                     if remaining == 0 {
-                        registry.remove(&invite_handle);
+                        invalidate_invite_locked(&mut registry, invite_handle);
                     }
                     return Err(map_core_error(env, error));
                 }
@@ -356,7 +374,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishVerifie
 
             match session.finish(&confirm_p) {
                 Ok(session_key) => {
-                    registry.remove(&invite_handle);
+                    invalidate_invite_locked(&mut registry, invite_handle);
                     insert_handle_locked(&mut registry, NativeHandle::SessionKey(session_key))
                         .map_err(|error| map_bridge_error(env, error))
                 }
@@ -366,7 +384,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishVerifie
                         _ => 0,
                     };
                     if remaining == 0 {
-                        registry.remove(&invite_handle);
+                        invalidate_invite_locked(&mut registry, invite_handle);
                     }
                     Err(map_core_error(env, error))
                 }
@@ -419,6 +437,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCancelInvite<
                 }
                 None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
             };
+            invalidate_invite_locked(&mut registry, invite_handle);
             invite
                 .cancel()
                 .map_err(|error| map_core_error(env, error))?;
@@ -437,9 +456,15 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
     unowned_env
         .with_env(|env| -> JniResult<_> {
             let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
-            registry
+            let removed = registry
                 .remove(&handle)
                 .ok_or_else(|| map_bridge_error(env, BridgeError::InvalidHandle))?;
+            if let NativeHandle::Invite(invite) = removed {
+                invalidate_invite_locked(&mut registry, handle);
+                invite
+                    .cancel()
+                    .map_err(|error| map_core_error(env, error))?;
+            }
             Ok(())
         })
         .resolve::<ThrowRuntimeExAndDefault>()
