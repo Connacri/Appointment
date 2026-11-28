@@ -864,7 +864,10 @@ mod tests {
         let (share_p, _joiner) =
             PakeJoinerSession::start_with_rng(PIN, &ctx, &mut joiner_rng).unwrap();
         let (_, _, verifier) = invite.start_with_rng(&share_p, &mut verifier_rng).unwrap();
-        assert_eq!(invite.start(&share_p).err(), Some(PakeCoreError::InviteBusy));
+        assert_eq!(
+            invite.start(&share_p).err(),
+            Some(PakeCoreError::InviteBusy)
+        );
         drop(verifier);
         assert_eq!(invite.remaining_attempts(), MAX_FAILED_ATTEMPTS - 1);
     }
@@ -882,9 +885,7 @@ mod tests {
 
         invite.cancel().unwrap();
         assert_eq!(
-            verifier
-                .finish(&[0u8; CONFIRMATION_LENGTH])
-                .err(),
+            verifier.finish(&[0u8; CONFIRMATION_LENGTH]).err(),
             Some(PakeCoreError::InviteConsumed)
         );
         assert_eq!(invite.remaining_attempts(), 0);
