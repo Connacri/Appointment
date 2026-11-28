@@ -1446,18 +1446,7 @@ fn reconcile_booking_conflicts_in_transaction(
                workspace_id,conflict_id,resource_id,first_booking_id,second_booking_id,
                first_event_id,second_event_id,start_at,end_at,detected_at,status,snapshot_json
              ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
-             ON CONFLICT(workspace_id,conflict_id) DO UPDATE SET
-               resource_id=excluded.resource_id,
-               first_booking_id=excluded.first_booking_id,
-               second_booking_id=excluded.second_booking_id,
-               first_event_id=excluded.first_event_id,
-               second_event_id=excluded.second_event_id,
-               start_at=excluded.start_at,
-               end_at=excluded.end_at,
-               detected_at=excluded.detected_at,
-               snapshot_json=excluded.snapshot_json,
-               updated_at=CURRENT_TIMESTAMP
-             WHERE p2p_booking_conflicts.status='pending'",
+             ON CONFLICT(workspace_id,conflict_id) DO NOTHING",
             params![
                 conflict.workspace_id,
                 conflict.id,
@@ -2640,6 +2629,45 @@ mod tests {
         assert!(db.get_booking("w-1", "b-rollback").unwrap().is_none());
         assert!(db.pending_outbox("w-1", 10).unwrap().is_empty());
         assert_eq!(db.p2p_event_count("w-1").unwrap(), 0);
+    }
+
+    #[test]
+    fn migration_v9_to_v10_preserves_existing_booking_and_outbox_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("appointment-v9-migration.sqlite3");
+        {
+            let mut db = PmsDatabase::open(&path).unwrap();
+            db.ensure_workspace("w-v9", "owner-v9", "Workspace v9").unwrap();
+            let existing = booking("b-preserved-v9");
+            db.upsert_booking_outbox_only("w-v9", &existing, "idem-preserved-v9")
+                .unwrap();
+
+            // Recreate the exact v9 migration marker/state before reopening. This
+            // exercises the additive v10 migration against real persisted records.
+            db.connection.execute_batch(
+                "DROP TABLE p2p_booking_conflicts;
+                 DELETE FROM schema_migrations WHERE version=10;",
+            ).unwrap();
+        }
+
+        let reopened = PmsDatabase::open(&path).unwrap();
+        assert!(reopened.get_booking("w-v9", "b-preserved-v9").unwrap().is_some());
+        assert_eq!(reopened.pending_outbox("w-v9", 10).unwrap().len(), 1);
+        let schema_version: i64 = reopened.connection.query_row(
+            "SELECT MAX(version) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert_eq!(schema_version, 10);
+        let registry_exists: bool = reopened.connection.query_row(
+            "SELECT EXISTS(
+               SELECT 1 FROM sqlite_master
+               WHERE type='table' AND name='p2p_booking_conflicts'
+             )",
+            [],
+            |row| row.get(0),
+        ).unwrap();
+        assert!(registry_exists);
     }
 
     #[test]
