@@ -672,3 +672,8 @@ The earlier baseline and phase plan above remain historical context. The followi
 The Android JNI bridge had a handle-lifecycle gap: an inviter could cancel or release an invitation while a verifier handle created from that invitation remained in the native registry. The bridge now invalidates the invitation and all linked in-flight verifier handles together on cancellation, invite-handle release, successful completion and attempt exhaustion. A regression test constructs an actual SPAKE2+ verifier session and asserts that invalidating its invitation removes both handles (commits `3e9a837`, `8f6c6ca`). CI is pending verification; do not treat source/test presence as a green build.
 
 Next: verify the Android PAKE workflow, then complete the equivalent Windows opaque C ABI and durable signed membership contract before UI orchestration or transport.
+
+
+### Windows integration boundary — correction
+
+The Windows native application is a Rust executable with a Rust Win32 event loop. A Windows C ABI would add an unnecessary FFI boundary. Link `appointment-pake-core` directly as a path dependency from `windows-native`, wrap it in a safe Rust enrollment/session module, and expose only the minimal commands/events needed by the Win32 UI. Regenerate the separate `windows-native/Cargo.lock` and verify with locked Windows builds/tests and the same protocol vectors as Android. JNI remains necessary only at the Android Java/Capacitor boundary.
