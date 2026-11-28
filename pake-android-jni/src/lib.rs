@@ -233,31 +233,31 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCreateInvite<
     binding_context_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
-            require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
-            require_array_len(env, &id_prover_array, 1, MAX_IDENTITY_LENGTH)?;
-            require_array_len(env, &id_verifier_array, 1, MAX_IDENTITY_LENGTH)?;
-            require_array_len(env, &binding_context_array, 0, MAX_BINDING_CONTEXT_LENGTH)?;
+        require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
+        require_array_len(env, &id_prover_array, 1, MAX_IDENTITY_LENGTH)?;
+        require_array_len(env, &id_verifier_array, 1, MAX_IDENTITY_LENGTH)?;
+        require_array_len(env, &binding_context_array, 0, MAX_BINDING_CONTEXT_LENGTH)?;
 
-            let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
-            let id_prover = env.convert_byte_array(&id_prover_array)?;
-            let id_verifier = env.convert_byte_array(&id_verifier_array)?;
-            let binding_context = env.convert_byte_array(&binding_context_array)?;
+        let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
+        let id_prover = env.convert_byte_array(&id_prover_array)?;
+        let id_verifier = env.convert_byte_array(&id_verifier_array)?;
+        let binding_context = env.convert_byte_array(&binding_context_array)?;
 
-            let context = PakeContext::generate(&id_prover, &id_verifier, &binding_context)
-                .map_err(|error| map_core_error(env, error))?;
-            let context_wire = context
-                .encode()
-                .map_err(|error| map_core_error(env, error))?;
-            let invite =
-                PakeInvite::create(&pin, context).map_err(|error| map_core_error(env, error))?;
-            let handle = insert_handle(NativeHandle::Invite(invite))
-                .map_err(|error| map_bridge_error(env, error))?;
+        let context = PakeContext::generate(&id_prover, &id_verifier, &binding_context)
+            .map_err(|error| map_core_error(env, error))?;
+        let context_wire = context
+            .encode()
+            .map_err(|error| map_core_error(env, error))?;
+        let invite =
+            PakeInvite::create(&pin, context).map_err(|error| map_core_error(env, error))?;
+        let handle = insert_handle(NativeHandle::Invite(invite))
+            .map_err(|error| map_bridge_error(env, error))?;
 
-            let mut output = Vec::with_capacity(8 + context_wire.len());
-            append_handle(&mut output, handle);
-            output.extend_from_slice(&context_wire);
-            env.byte_array_from_slice(&output)
-        })
+        let mut output = Vec::with_capacity(8 + context_wire.len());
+        append_handle(&mut output, handle);
+        output.extend_from_slice(&context_wire);
+        env.byte_array_from_slice(&output)
+    })
 }
 
 #[no_mangle]
@@ -268,23 +268,23 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
     context_wire_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
-            require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
-            require_array_len(env, &context_wire_array, 1, MAX_CONTEXT_WIRE_LENGTH)?;
+        require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
+        require_array_len(env, &context_wire_array, 1, MAX_CONTEXT_WIRE_LENGTH)?;
 
-            let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
-            let context_wire = env.convert_byte_array(&context_wire_array)?;
-            let context =
-                PakeContext::decode(&context_wire).map_err(|error| map_core_error(env, error))?;
-            let (share_p, joiner) = PakeJoinerSession::start(&pin, &context)
-                .map_err(|error| map_core_error(env, error))?;
-            let handle = insert_handle(NativeHandle::Joiner(joiner))
-                .map_err(|error| map_bridge_error(env, error))?;
+        let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
+        let context_wire = env.convert_byte_array(&context_wire_array)?;
+        let context =
+            PakeContext::decode(&context_wire).map_err(|error| map_core_error(env, error))?;
+        let (share_p, joiner) =
+            PakeJoinerSession::start(&pin, &context).map_err(|error| map_core_error(env, error))?;
+        let handle = insert_handle(NativeHandle::Joiner(joiner))
+            .map_err(|error| map_bridge_error(env, error))?;
 
-            let mut output = Vec::with_capacity(8 + share_p.len());
-            append_handle(&mut output, handle);
-            output.extend_from_slice(&share_p);
-            env.byte_array_from_slice(&output)
-        })
+        let mut output = Vec::with_capacity(8 + share_p.len());
+        append_handle(&mut output, handle);
+        output.extend_from_slice(&share_p);
+        env.byte_array_from_slice(&output)
+    })
 }
 
 #[no_mangle]
@@ -295,48 +295,48 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartVerifier
     share_p_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
-            require_array_len(env, &share_p_array, P256_POINT_LENGTH, P256_POINT_LENGTH)?;
-            let share_p = env.convert_byte_array(&share_p_array)?;
-            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        require_array_len(env, &share_p_array, P256_POINT_LENGTH, P256_POINT_LENGTH)?;
+        let share_p = env.convert_byte_array(&share_p_array)?;
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
 
-            let start_result = {
-                let invite = match registry.get(&invite_handle) {
-                    Some(NativeHandle::Invite(invite)) => invite,
-                    Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
-                    None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+        let start_result = {
+            let invite = match registry.get(&invite_handle) {
+                Some(NativeHandle::Invite(invite)) => invite,
+                Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
+                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+            };
+            invite.start(&share_p)
+        };
+
+        let (share_v, confirm_v, session) = match start_result {
+            Ok(result) => result,
+            Err(error) => {
+                let remaining = match registry.get(&invite_handle) {
+                    Some(NativeHandle::Invite(invite)) => invite.remaining_attempts(),
+                    _ => 0,
                 };
-                invite.start(&share_p)
-            };
-
-            let (share_v, confirm_v, session) = match start_result {
-                Ok(result) => result,
-                Err(error) => {
-                    let remaining = match registry.get(&invite_handle) {
-                        Some(NativeHandle::Invite(invite)) => invite.remaining_attempts(),
-                        _ => 0,
-                    };
-                    if remaining == 0 {
-                        invalidate_invite_locked(&mut registry, invite_handle);
-                    }
-                    return Err(map_core_error(env, error));
+                if remaining == 0 {
+                    invalidate_invite_locked(&mut registry, invite_handle);
                 }
-            };
+                return Err(map_core_error(env, error));
+            }
+        };
 
-            let session_handle = insert_handle_locked(
-                &mut registry,
-                NativeHandle::Verifier {
-                    session,
-                    invite_handle,
-                },
-            )
-            .map_err(|error| map_bridge_error(env, error))?;
+        let session_handle = insert_handle_locked(
+            &mut registry,
+            NativeHandle::Verifier {
+                session,
+                invite_handle,
+            },
+        )
+        .map_err(|error| map_bridge_error(env, error))?;
 
-            let mut output = Vec::with_capacity(8 + share_v.len() + confirm_v.len());
-            append_handle(&mut output, session_handle);
-            output.extend_from_slice(&share_v);
-            output.extend_from_slice(&confirm_v);
-            env.byte_array_from_slice(&output)
-        })
+        let mut output = Vec::with_capacity(8 + share_v.len() + confirm_v.len());
+        append_handle(&mut output, session_handle);
+        output.extend_from_slice(&share_v);
+        output.extend_from_slice(&confirm_v);
+        env.byte_array_from_slice(&output)
+    })
 }
 
 #[no_mangle]
@@ -348,38 +348,37 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'l
     confirm_v_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
-            require_array_len(env, &share_v_array, P256_POINT_LENGTH, P256_POINT_LENGTH)?;
-            require_array_len(
-                env,
-                &confirm_v_array,
-                CONFIRMATION_LENGTH,
-                CONFIRMATION_LENGTH,
-            )?;
-            let share_v = env.convert_byte_array(&share_v_array)?;
-            let confirm_v = env.convert_byte_array(&confirm_v_array)?;
-            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        require_array_len(env, &share_v_array, P256_POINT_LENGTH, P256_POINT_LENGTH)?;
+        require_array_len(
+            env,
+            &confirm_v_array,
+            CONFIRMATION_LENGTH,
+            CONFIRMATION_LENGTH,
+        )?;
+        let share_v = env.convert_byte_array(&share_v_array)?;
+        let confirm_v = env.convert_byte_array(&confirm_v_array)?;
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
 
-            let joiner = match registry.remove(&joiner_handle) {
-                Some(NativeHandle::Joiner(joiner)) => joiner,
-                Some(other) => {
-                    registry.insert(joiner_handle, other);
-                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
-                }
-                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
-            };
+        let joiner = match registry.remove(&joiner_handle) {
+            Some(NativeHandle::Joiner(joiner)) => joiner,
+            Some(other) => {
+                registry.insert(joiner_handle, other);
+                return Err(map_bridge_error(env, BridgeError::WrongHandleType));
+            }
+            None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+        };
 
-            let (confirm_p, session_key) = joiner
-                .finish(&share_v, &confirm_v)
-                .map_err(|error| map_core_error(env, error))?;
-            let key_handle =
-                insert_handle_locked(&mut registry, NativeHandle::SessionKey(session_key))
-                    .map_err(|error| map_bridge_error(env, error))?;
+        let (confirm_p, session_key) = joiner
+            .finish(&share_v, &confirm_v)
+            .map_err(|error| map_core_error(env, error))?;
+        let key_handle = insert_handle_locked(&mut registry, NativeHandle::SessionKey(session_key))
+            .map_err(|error| map_bridge_error(env, error))?;
 
-            let mut output = Vec::with_capacity(8 + confirm_p.len());
-            append_handle(&mut output, key_handle);
-            output.extend_from_slice(&confirm_p);
-            env.byte_array_from_slice(&output)
-        })
+        let mut output = Vec::with_capacity(8 + confirm_p.len());
+        append_handle(&mut output, key_handle);
+        output.extend_from_slice(&confirm_p);
+        env.byte_array_from_slice(&output)
+    })
 }
 
 #[no_mangle]
@@ -390,45 +389,45 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishVerifie
     confirm_p_array: JByteArray<'local>,
 ) -> i64 {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
-            require_array_len(
-                env,
-                &confirm_p_array,
-                CONFIRMATION_LENGTH,
-                CONFIRMATION_LENGTH,
-            )?;
-            let confirm_p = env.convert_byte_array(&confirm_p_array)?;
-            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        require_array_len(
+            env,
+            &confirm_p_array,
+            CONFIRMATION_LENGTH,
+            CONFIRMATION_LENGTH,
+        )?;
+        let confirm_p = env.convert_byte_array(&confirm_p_array)?;
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
 
-            let (session, invite_handle) = match registry.remove(&verifier_handle) {
-                Some(NativeHandle::Verifier {
-                    session,
-                    invite_handle,
-                }) => (session, invite_handle),
-                Some(other) => {
-                    registry.insert(verifier_handle, other);
-                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
-                }
-                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
-            };
-
-            match session.finish(&confirm_p) {
-                Ok(session_key) => {
-                    invalidate_invite_locked(&mut registry, invite_handle);
-                    insert_handle_locked(&mut registry, NativeHandle::SessionKey(session_key))
-                        .map_err(|error| map_bridge_error(env, error))
-                }
-                Err(error) => {
-                    let remaining = match registry.get(&invite_handle) {
-                        Some(NativeHandle::Invite(invite)) => invite.remaining_attempts(),
-                        _ => 0,
-                    };
-                    if remaining == 0 {
-                        invalidate_invite_locked(&mut registry, invite_handle);
-                    }
-                    Err(map_core_error(env, error))
-                }
+        let (session, invite_handle) = match registry.remove(&verifier_handle) {
+            Some(NativeHandle::Verifier {
+                session,
+                invite_handle,
+            }) => (session, invite_handle),
+            Some(other) => {
+                registry.insert(verifier_handle, other);
+                return Err(map_bridge_error(env, BridgeError::WrongHandleType));
             }
-        })
+            None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+        };
+
+        match session.finish(&confirm_p) {
+            Ok(session_key) => {
+                invalidate_invite_locked(&mut registry, invite_handle);
+                insert_handle_locked(&mut registry, NativeHandle::SessionKey(session_key))
+                    .map_err(|error| map_bridge_error(env, error))
+            }
+            Err(error) => {
+                let remaining = match registry.get(&invite_handle) {
+                    Some(NativeHandle::Invite(invite)) => invite.remaining_attempts(),
+                    _ => 0,
+                };
+                if remaining == 0 {
+                    invalidate_invite_locked(&mut registry, invite_handle);
+                }
+                Err(map_core_error(env, error))
+            }
+        }
+    })
 }
 
 #[no_mangle]
@@ -438,23 +437,23 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeGetInviteStat
     invite_handle: i64,
 ) -> JByteArray<'local> {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
-            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
-            prune_expired_invites_locked(&mut registry);
-            let invite = match registry.get(&invite_handle) {
-                Some(NativeHandle::Invite(invite)) => invite,
-                Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
-                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
-            };
-            let remaining_attempts = invite.remaining_attempts();
-            let remaining_ms = invite
-                .remaining_lifetime()
-                .as_millis()
-                .min(u64::MAX as u128) as u64;
-            let mut output = Vec::with_capacity(9);
-            output.push(remaining_attempts);
-            output.extend_from_slice(&remaining_ms.to_be_bytes());
-            env.byte_array_from_slice(&output)
-        })
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_invites_locked(&mut registry);
+        let invite = match registry.get(&invite_handle) {
+            Some(NativeHandle::Invite(invite)) => invite,
+            Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
+            None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+        };
+        let remaining_attempts = invite.remaining_attempts();
+        let remaining_ms = invite
+            .remaining_lifetime()
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
+        let mut output = Vec::with_capacity(9);
+        output.push(remaining_attempts);
+        output.extend_from_slice(&remaining_ms.to_be_bytes());
+        env.byte_array_from_slice(&output)
+    })
 }
 
 #[no_mangle]
@@ -464,22 +463,22 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCancelInvite<
     invite_handle: i64,
 ) {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
-            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
-            let invite = match registry.remove(&invite_handle) {
-                Some(NativeHandle::Invite(invite)) => invite,
-                Some(other) => {
-                    registry.insert(invite_handle, other);
-                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
-                }
-                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
-            };
-            invalidate_invite_locked(&mut registry, invite_handle);
-            invite
-                .cancel()
-                .map_err(|error| map_core_error(env, error))?;
-            drop(invite);
-            Ok(())
-        })
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        let invite = match registry.remove(&invite_handle) {
+            Some(NativeHandle::Invite(invite)) => invite,
+            Some(other) => {
+                registry.insert(invite_handle, other);
+                return Err(map_bridge_error(env, BridgeError::WrongHandleType));
+            }
+            None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+        };
+        invalidate_invite_locked(&mut registry, invite_handle);
+        invite
+            .cancel()
+            .map_err(|error| map_core_error(env, error))?;
+        drop(invite);
+        Ok(())
+    })
 }
 
 #[no_mangle]
@@ -489,18 +488,18 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
     handle: i64,
 ) {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
-            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
-            let removed = registry
-                .remove(&handle)
-                .ok_or_else(|| map_bridge_error(env, BridgeError::InvalidHandle))?;
-            if let NativeHandle::Invite(invite) = removed {
-                invalidate_invite_locked(&mut registry, handle);
-                invite
-                    .cancel()
-                    .map_err(|error| map_core_error(env, error))?;
-            }
-            Ok(())
-        })
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        let removed = registry
+            .remove(&handle)
+            .ok_or_else(|| map_bridge_error(env, BridgeError::InvalidHandle))?;
+        if let NativeHandle::Invite(invite) = removed {
+            invalidate_invite_locked(&mut registry, handle);
+            invite
+                .cancel()
+                .map_err(|error| map_core_error(env, error))?;
+        }
+        Ok(())
+    })
 }
 
 #[cfg(test)]
