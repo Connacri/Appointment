@@ -93,7 +93,10 @@ struct Timed<T> {
 
 impl<T> Timed<T> {
     fn new(value: T, ttl: Duration) -> Self {
-        Self { value, expires_at: Instant::now() + ttl }
+        Self {
+            value,
+            expires_at: Instant::now() + ttl,
+        }
     }
 
     fn is_expired(&self, now: Instant) -> bool {
@@ -103,7 +106,9 @@ impl<T> Timed<T> {
 
 fn ensure_capacity(current: usize, maximum: usize, kind: &str) -> Result<(), String> {
     if current >= maximum {
-        Err(format!("Too many pending {kind}; release an existing handle or wait for expiry."))
+        Err(format!(
+            "Too many pending {kind}; release an existing handle or wait for expiry."
+        ))
     } else {
         Ok(())
     }
@@ -152,8 +157,7 @@ impl WindowsPakeEnrollment {
                 .retain(|_, verifier| verifier.value.invite_id != invite_id);
         }
 
-        self.joiners
-            .retain(|_, session| !session.is_expired(now));
+        self.joiners.retain(|_, session| !session.is_expired(now));
         self.verifiers.retain(|_, verifier| {
             !verifier.is_expired(now) && self.invites.contains_key(&verifier.value.invite_id)
         });
@@ -231,7 +235,8 @@ impl WindowsPakeEnrollment {
         let (share_p, session) = PakeJoinerSession::start(pin, &context)
             .map_err(|error| format!("PAKE join initialization failed: {error:?}"))?;
         let session_id = Uuid::new_v4().to_string();
-        self.joiners.insert(session_id.clone(), Timed::new(session, JOINER_SESSION_TTL));
+        self.joiners
+            .insert(session_id.clone(), Timed::new(session, JOINER_SESSION_TTL));
         Ok(JoinerHello {
             session_id,
             share_p,
@@ -244,7 +249,11 @@ impl WindowsPakeEnrollment {
         share_p: &[u8],
     ) -> Result<VerifierHello, String> {
         self.prune_expired_handles();
-        ensure_capacity(self.verifiers.len(), MAX_PENDING_VERIFIERS, "verifier sessions")?;
+        ensure_capacity(
+            self.verifiers.len(),
+            MAX_PENDING_VERIFIERS,
+            "verifier sessions",
+        )?;
         let invite = self
             .invites
             .get(invite_id)
@@ -260,7 +269,10 @@ impl WindowsPakeEnrollment {
         self.verifiers.insert(
             session_id.clone(),
             Timed::new(
-                VerifierEntry { invite_id: invite_id.to_string(), session },
+                VerifierEntry {
+                    invite_id: invite_id.to_string(),
+                    session,
+                },
                 verifier_ttl,
             ),
         );
@@ -278,12 +290,17 @@ impl WindowsPakeEnrollment {
         confirm_v: &[u8],
     ) -> Result<JoinerConfirmation, String> {
         self.prune_expired_handles();
-        ensure_capacity(self.session_keys.len(), MAX_PENDING_SESSION_KEYS, "session keys")?;
+        ensure_capacity(
+            self.session_keys.len(),
+            MAX_PENDING_SESSION_KEYS,
+            "session keys",
+        )?;
         let session = self
             .joiners
             .remove(session_id)
             .ok_or_else(|| "PAKE join session is unknown or already consumed.".to_string())?;
-        let (confirm_p, session_key) = session.value
+        let (confirm_p, session_key) = session
+            .value
             .finish(share_v, confirm_v)
             .map_err(|error| format!("PAKE join confirmation failed: {error:?}"))?;
         let session_key_id = Uuid::new_v4().to_string();
@@ -303,7 +320,11 @@ impl WindowsPakeEnrollment {
         confirm_p: &[u8],
     ) -> Result<String, String> {
         self.prune_expired_handles();
-        ensure_capacity(self.session_keys.len(), MAX_PENDING_SESSION_KEYS, "session keys")?;
+        ensure_capacity(
+            self.session_keys.len(),
+            MAX_PENDING_SESSION_KEYS,
+            "session keys",
+        )?;
         let entry = self
             .verifiers
             .remove(session_id)
@@ -314,7 +335,8 @@ impl WindowsPakeEnrollment {
                 self.invites.remove(&invite_id);
                 // A successful proof consumes the one-time invite. Invalidate
                 // every verifier session derived from that invite.
-                self.verifiers.retain(|_, verifier| verifier.value.invite_id != invite_id);
+                self.verifiers
+                    .retain(|_, verifier| verifier.value.invite_id != invite_id);
                 let session_key_id = Uuid::new_v4().to_string();
                 self.session_keys.insert(
                     session_key_id.clone(),
@@ -323,13 +345,16 @@ impl WindowsPakeEnrollment {
                 Ok(session_key_id)
             }
             Err(error) => {
-                let exhausted = self.invites.get(&invite_id)
+                let exhausted = self
+                    .invites
+                    .get(&invite_id)
                     .is_none_or(|invite| invite.remaining_attempts() == 0);
                 if exhausted {
                     if let Some(invite) = self.invites.remove(&invite_id) {
                         let _ = invite.cancel();
                     }
-                    self.verifiers.retain(|_, verifier| verifier.value.invite_id != invite_id);
+                    self.verifiers
+                        .retain(|_, verifier| verifier.value.invite_id != invite_id);
                 }
                 Err(format!("PAKE inviter confirmation failed: {error:?}"))
             }
@@ -366,7 +391,9 @@ impl WindowsPakeEnrollment {
     /// Never serialize, log, persist or expose this value through UI/FFI.
     pub fn take_session_key(&mut self, session_key_id: &str) -> Option<SessionKey> {
         self.prune_expired_handles();
-        self.session_keys.remove(session_key_id).map(|entry| entry.value)
+        self.session_keys
+            .remove(session_key_id)
+            .map(|entry| entry.value)
     }
 }
 
@@ -493,21 +520,11 @@ mod tests {
         for index in 0..MAX_PENDING_INVITES {
             let joining_device_id = format!("joiner-{index}");
             inviter
-                .create_invite(
-                    b"0123456789",
-                    &joining_device_id,
-                    "inviter",
-                    &binding(),
-                )
+                .create_invite(b"0123456789", &joining_device_id, "inviter", &binding())
                 .unwrap();
         }
         assert!(inviter
-            .create_invite(
-                b"0123456789",
-                "joiner-overflow",
-                "inviter",
-                &binding(),
-            )
+            .create_invite(b"0123456789", "joiner-overflow", "inviter", &binding(),)
             .is_err());
 
         let mut one_inviter = WindowsPakeEnrollment::new();
@@ -559,8 +576,11 @@ mod tests {
                 &binding(),
             )
             .unwrap();
-        joiner.joiners.get_mut(&hello.session_id).unwrap().expires_at =
-            Instant::now() - Duration::from_secs(1);
+        joiner
+            .joiners
+            .get_mut(&hello.session_id)
+            .unwrap()
+            .expires_at = Instant::now() - Duration::from_secs(1);
         joiner.reap_expired_handles();
         assert!(!joiner.release_joiner(&hello.session_id));
 
