@@ -130,6 +130,37 @@ jobs:
           VITE_BASE: ./
 
 
+  windows-native-rust:
+    name: Windows native Rust format, tests and Clippy
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            windows-native/target
+          key: windows-native-${{ runner.os }}-${{ hashFiles('windows-native/Cargo.lock') }}
+          restore-keys: |
+            windows-native-${{ runner.os }}-
+
+      - name: Check native Rust formatting
+        run: cargo fmt --manifest-path windows-native/Cargo.toml --all -- --check
+
+      - name: Run native SQLite/P2P regression tests
+        run: cargo test --manifest-path windows-native/Cargo.toml --locked
+
+      - name: Run native Clippy
+        run: cargo clippy --manifest-path windows-native/Cargo.toml --all-targets --locked -- -D warnings
+
   pake-core:
     name: Rust PAKE core tests, lint and audit
     runs-on: ubuntu-latest
@@ -207,6 +238,7 @@ jobs:
       - production-build
       - pake-core
       - pake-android-jni
+      - windows-native-rust
     if: ${{ always() }}
     steps:
       - name: Report check results
@@ -218,6 +250,7 @@ jobs:
           P2P_BOUNDARY_RESULT: ${{ needs.p2p-mutation-boundaries.result }}
           PAKE_CORE_RESULT: ${{ needs.pake-core.result }}
           PAKE_ANDROID_JNI_RESULT: ${{ needs.pake-android-jni.result }}
+          WINDOWS_NATIVE_RESULT: ${{ needs.windows-native-rust.result }}
         run: |
           {
             echo "## CI quality checks"
@@ -231,9 +264,10 @@ jobs:
             echo "| P2P mutation boundary | $P2P_BOUNDARY_RESULT |"
             echo "| Rust PAKE core | $PAKE_CORE_RESULT |"
             echo "| Android JNI bridge | $PAKE_ANDROID_JNI_RESULT |"
+            echo "| Windows native Rust | $WINDOWS_NATIVE_RESULT |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-          if [[ "$TYPECHECK_RESULT" != "success" || "$TEST_RESULT" != "success" || "$BUILD_RESULT" != "success" || "$DATA_CONTRACT_RESULT" != "success" || "$P2P_BOUNDARY_RESULT" != "success" || "$PAKE_CORE_RESULT" != "success" || "$PAKE_ANDROID_JNI_RESULT" != "success" ]]; then
+          if [[ "$TYPECHECK_RESULT" != "success" || "$TEST_RESULT" != "success" || "$BUILD_RESULT" != "success" || "$DATA_CONTRACT_RESULT" != "success" || "$P2P_BOUNDARY_RESULT" != "success" || "$PAKE_CORE_RESULT" != "success" || "$PAKE_ANDROID_JNI_RESULT" != "success" || "$WINDOWS_NATIVE_RESULT" != "success" ]]; then
             echo "::error::At least one required quality check did not succeed."
             exit 1
           fi
