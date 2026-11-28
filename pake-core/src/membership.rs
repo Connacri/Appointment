@@ -1046,6 +1046,54 @@ mod tests {
     }
 
     #[test]
+    fn recovery_rotation_requires_admin_quorum_and_recovery_key_possession() {
+        let admin_key = signing_key(31);
+        let recovery_key = signing_key(32);
+        let trusted = [TrustedMembershipKey {
+            device_id: b"device-root".to_vec(),
+            public_key: public_key(&admin_key),
+        }];
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::RotateRecovery,
+            workspace_id: b"workspace-1".to_vec(),
+            establishment_id: b"establishment-1".to_vec(),
+            actor_device_id: b"device-root".to_vec(),
+            actor_sequence: 2,
+            previous_actor_event_id: Some([6; 32]),
+            causal_frontier: vec![MembershipFrontierEntry {
+                device_id: b"device-root".to_vec(),
+                sequence: 1,
+            }],
+            admin_set_digest: membership_admin_set_digest(&trusted).unwrap(),
+            target_device_id: b"recovery-key".to_vec(),
+            target_public_key: None,
+            recovery_public_key: Some(public_key(&recovery_key)),
+            role: None,
+            capabilities: 0,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_000_002,
+            reason: b"scheduled recovery-key rotation".to_vec(),
+        };
+        let event = MembershipEvent::from_draft(draft).unwrap();
+        let admin_signature: Signature = admin_key.sign(&event.signing_bytes().unwrap());
+        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            admin_signature.to_bytes().into();
+        let event = event
+            .with_signature(b"device-root".to_vec(), admin_signature)
+            .unwrap();
+        assert_eq!(
+            event.verify_signatures(&trusted, 1),
+            Err(MembershipError::RecoveryProofRequired)
+        );
+        let recovery_signature: Signature = recovery_key.sign(&event.recovery_proof_bytes());
+        let recovery_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            recovery_signature.to_bytes().into();
+        let event = event.with_recovery_proof(recovery_signature).unwrap();
+        assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
+        assert_eq!(MembershipEvent::decode(&event.encode().unwrap()).unwrap(), event);
+    }
+
+    #[test]
     fn administrator_removal_quorum_excludes_the_target_administrator() {
         let actor_key = signing_key(21);
         let target_key = signing_key(23);
