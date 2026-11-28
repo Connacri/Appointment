@@ -66,6 +66,9 @@ test('raw booking and resource setters cannot bypass the mutation policy', () =>
 });
 
 test('first-run device topology bootstraps locally and cannot silently recreate a deleted registry', () => {
+  assert.match(section('const canInitializeDeviceRegistry', 'const refreshDeviceMutationAvailability'), /personalWorkspaceIdForUser/);
+  assert.match(section('const canInitializeDeviceRegistry', 'const refreshDeviceMutationAvailability'), /workspace_members/);
+  assert.match(section('const refreshDeviceMutationAvailability', 'const assertCriticalMutationAllowed'), /canInitializeDeviceRegistry/);
   assert.match(section('const refreshDeviceMutationAvailability', 'const assertCriticalMutationAllowed'), /initializeSingleDeviceRegistry/);
   assert.doesNotMatch(section('const configureSingleDeviceTopology', 'const assertCriticalMutationAllowed'), /supabase\.auth/);
   assert.match(indexedDb, /deviceRegistryInitialized:/);
