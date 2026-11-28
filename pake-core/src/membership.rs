@@ -365,6 +365,27 @@ impl MembershipEvent {
         if trusted_keys.is_empty() {
             return Err(MembershipError::InsufficientSignatures);
         }
+        if matches!(
+            self.draft.kind,
+            MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
+        ) {
+            let recovery_public_key = self
+                .draft
+                .recovery_public_key
+                .as_ref()
+                .ok_or(MembershipError::RecoveryProofRequired)?;
+            let recovery_proof = self
+                .recovery_proof_signature
+                .as_ref()
+                .ok_or(MembershipError::RecoveryProofRequired)?;
+            let recovery_key = VerifyingKey::from_sec1_bytes(recovery_public_key)
+                .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+            let recovery_signature = Signature::from_slice(recovery_proof)
+                .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+            recovery_key
+                .verify(&self.recovery_proof_bytes(), &recovery_signature)
+                .map_err(|_| MembershipError::RecoveryProofRequired)?;
+        }
         let required_signatures =
             required_membership_signatures(self.draft.kind, active_admin_count)?;
         if membership_admin_set_digest(trusted_keys)? != self.draft.admin_set_digest {
@@ -437,6 +458,13 @@ impl MembershipEvent {
         let mut bytes = self.signing_bytes()?;
         validate_signature_order(&self.signatures)?;
         append_bytes(&mut bytes, &self.event_id)?;
+        match self.recovery_proof_signature.as_ref() {
+            Some(signature) => {
+                bytes.push(1);
+                append_bytes(&mut bytes, signature)?;
+            }
+            None => bytes.push(0),
+        }
         append_u16(&mut bytes, self.signatures.len() as u16);
         for signature in &self.signatures {
             append_bytes_u16(&mut bytes, &signature.signer_device_id)?;
@@ -483,6 +511,8 @@ impl MembershipEvent {
         let target_device_id = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_ID_LENGTH)?;
         let target_public_key =
             read_optional_fixed::<MEMBERSHIP_PUBLIC_KEY_LENGTH>(wire, &mut cursor)?;
+        let recovery_public_key =
+            read_optional_fixed::<MEMBERSHIP_PUBLIC_KEY_LENGTH>(wire, &mut cursor)?;
         let role = match take(wire, &mut cursor, 1)?[0] {
             0 => None,
             value => Some(MembershipRole::try_from(value - 1)?),
@@ -502,6 +532,7 @@ impl MembershipEvent {
             admin_set_digest,
             target_device_id,
             target_public_key,
+            recovery_public_key,
             role,
             capabilities,
             pake_transcript_hash,
@@ -514,6 +545,15 @@ impl MembershipEvent {
         if event.event_id != event_id {
             return Err(MembershipError::EventIdMismatch);
         }
+        let recovery_proof_signature = match take(wire, &mut cursor, 1)?[0] {
+            0 => None,
+            1 => {
+                let mut signature = [0u8; MEMBERSHIP_SIGNATURE_LENGTH];
+                signature.copy_from_slice(take(wire, &mut cursor, MEMBERSHIP_SIGNATURE_LENGTH)?);
+                Some(signature)
+            }
+            _ => return Err(MembershipError::InvalidEncoding),
+        };
         let signature_count = read_u16(wire, &mut cursor)? as usize;
         if signature_count > MAX_MEMBERSHIP_SIGNATURES {
             return Err(MembershipError::InvalidLength);
@@ -535,6 +575,7 @@ impl MembershipEvent {
         Ok(Self {
             draft: event.draft,
             event_id,
+            recovery_proof_signature,
             signatures,
         })
     }
@@ -679,6 +720,7 @@ fn encode_unsigned(draft: &MembershipEventDraft) -> Result<Vec<u8>, MembershipEr
     append_bytes(&mut bytes, &draft.admin_set_digest)?;
     append_bytes_u16(&mut bytes, &draft.target_device_id)?;
     append_optional_fixed(&mut bytes, draft.target_public_key.as_ref());
+    append_optional_fixed(&mut bytes, draft.recovery_public_key.as_ref());
     bytes.push(draft.role.map_or(0, |role| role as u8 + 1));
     append_u64(&mut bytes, draft.capabilities);
     append_optional_32(&mut bytes, draft.pake_transcript_hash);
