@@ -956,7 +956,6 @@ impl PmsDatabase {
         Ok(conflicts)
     }
 
-
     /// Resolve a durable booking conflict locally. Every cancellation projection,
     /// Outbox row, immutable P2P event, decision event and conflict snapshot update
     /// is committed by one SQLite transaction.
@@ -979,21 +978,24 @@ impl PmsDatabase {
             || reason.chars().count() > 1000
             || resolved_at.trim().is_empty()
         {
-            return Err("Workspace, conflict, node, actor, reason and timestamp are required.".into());
+            return Err(
+                "Workspace, conflict, node, actor, reason and timestamp are required.".into(),
+            );
         }
         if !matches!(decision, "keep_booking" | "reject_both") {
             return Err("Unsupported booking conflict decision.".into());
         }
-        if decision == "keep_booking"
-            && chosen_booking_id.is_none_or(|id| id.trim().is_empty())
-        {
+        if decision == "keep_booking" && chosen_booking_id.is_none_or(|id| id.trim().is_empty()) {
             return Err("keep_booking requires a selected booking.".into());
         }
         if decision == "reject_both" && chosen_booking_id.is_some() {
             return Err("reject_both cannot select a booking.".into());
         }
 
-        let tx = self.connection.transaction().map_err(|error| error.to_string())?;
+        let tx = self
+            .connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
         ensure_workspace_exists(&tx, workspace_id)?;
         let stored: Option<(String, String)> = tx
             .query_row(
@@ -1041,8 +1043,7 @@ impl PmsDatabase {
             let Some(raw) = raw else {
                 return Err("Both immutable source booking events must be present.".into());
             };
-            let source: P2pEvent =
-                serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+            let source: P2pEvent = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
             if source.workspace_id != workspace_id
                 || source.event_id != *source_id
                 || source.entity != "booking"
@@ -1066,7 +1067,9 @@ impl PmsDatabase {
             let frontier_events: Vec<P2pEvent> =
                 serde_json::from_str(&frontier_json).map_err(|error| error.to_string())?;
             if status != "resolved"
-                || !frontier_events.iter().any(|event| event.event_id == *source_id)
+                || !frontier_events
+                    .iter()
+                    .any(|event| event.event_id == *source_id)
             {
                 return Err("Source booking is no longer the resolved booking frontier.".into());
             }
@@ -1078,11 +1081,13 @@ impl PmsDatabase {
                 conflict.second_booking_id.clone(),
             ]
         } else {
-            vec![if chosen_booking_id == Some(conflict.first_booking_id.as_str()) {
-                conflict.second_booking_id.clone()
-            } else {
-                conflict.first_booking_id.clone()
-            }]
+            vec![
+                if chosen_booking_id == Some(conflict.first_booking_id.as_str()) {
+                    conflict.second_booking_id.clone()
+                } else {
+                    conflict.first_booking_id.clone()
+                },
+            ]
         };
         let mut cancellation_event_ids = Vec::with_capacity(bookings_to_cancel.len());
 
@@ -1100,7 +1105,9 @@ impl PmsDatabase {
                 return Err(format!("Booking {booking_id} has no durable P2P frontier."));
             };
             if frontier_status != "resolved" {
-                return Err(format!("Booking {booking_id} has an unresolved P2P frontier."));
+                return Err(format!(
+                    "Booking {booking_id} has an unresolved P2P frontier."
+                ));
             }
             let frontier_events: Vec<P2pEvent> =
                 serde_json::from_str(&frontier_json).map_err(|error| error.to_string())?;
@@ -1122,7 +1129,9 @@ impl PmsDatabase {
             let mut payload: serde_json::Value =
                 serde_json::from_str(&payload_json).map_err(|error| error.to_string())?;
             if payload.get("id").and_then(serde_json::Value::as_str) != Some(booking_id) {
-                return Err(format!("Booking {booking_id} has an inconsistent stored payload."));
+                return Err(format!(
+                    "Booking {booking_id} has an inconsistent stored payload."
+                ));
             }
             let current_status = payload
                 .get("status")
@@ -1134,7 +1143,9 @@ impl PmsDatabase {
                     event.entity == "booking"
                         && event.entity_id == *booking_id
                         && event.operation == P2pOperation::Upsert
-                        && event.payload.as_ref()
+                        && event
+                            .payload
+                            .as_ref()
                             .and_then(|value| value.get("status"))
                             .and_then(serde_json::Value::as_str)
                             == Some("cancelled")
@@ -1153,7 +1164,8 @@ impl PmsDatabase {
                 .ok_or_else(|| format!("Booking {booking_id} version overflow."))?;
             payload["status"] = serde_json::Value::String("cancelled".into());
             payload["syncVersion"] = serde_json::json!(version);
-            let cancelled_payload = serde_json::to_string(&payload).map_err(|error| error.to_string())?;
+            let cancelled_payload =
+                serde_json::to_string(&payload).map_err(|error| error.to_string())?;
             tx.execute(
                 "UPDATE bookings SET payload=?3,version=?4,updated_at=CURRENT_TIMESTAMP
                  WHERE workspace_id=?1 AND id=?2",
@@ -1225,13 +1237,19 @@ impl PmsDatabase {
                 params![
                     workspace_id,
                     conflict_id,
-                    if decision == "keep_booking" { "resolved" } else { "rejected" }
+                    if decision == "keep_booking" {
+                        "resolved"
+                    } else {
+                        "rejected"
+                    }
                 ],
                 |row| row.get(0),
             )
             .optional()
             .map_err(|error| error.to_string())?
-            .ok_or_else(|| "Booking conflict resolution did not reach a terminal state.".to_string())?;
+            .ok_or_else(|| {
+                "Booking conflict resolution did not reach a terminal state.".to_string()
+            })?;
         let resolved: BookingConflictSnapshot =
             serde_json::from_str(&resolved_json).map_err(|error| error.to_string())?;
         tx.commit().map_err(|error| error.to_string())?;
@@ -3711,7 +3729,6 @@ mod tests {
         assert_eq!(local_server_version, 7);
     }
 
-
     #[test]
     fn local_reject_both_resolution_cancels_both_bookings_atomically() {
         let mut db = database();
@@ -3719,61 +3736,123 @@ mod tests {
         let second = overlapping_booking("booking-local-reject-b");
         let source_events = [
             remote_event(
-                "node-b", 1, &[("node-b", 1)], "booking", &first.id,
-                P2pOperation::Upsert, Some(serde_json::to_value(&first).unwrap()),
+                "node-b",
+                1,
+                &[("node-b", 1)],
+                "booking",
+                &first.id,
+                P2pOperation::Upsert,
+                Some(serde_json::to_value(&first).unwrap()),
             ),
             remote_event(
-                "node-b", 2, &[("node-b", 2)], "booking", &second.id,
-                P2pOperation::Upsert, Some(serde_json::to_value(&second).unwrap()),
+                "node-b",
+                2,
+                &[("node-b", 2)],
+                "booking",
+                &second.id,
+                P2pOperation::Upsert,
+                Some(serde_json::to_value(&second).unwrap()),
             ),
         ];
         db.apply_received_p2p_batch(P2pInboundBatch {
-            workspace_id: "w-1", peer_id: "node-b", expected_cursor: 0,
-            next_cursor: 2, events: &source_events,
-        }).unwrap();
-        let conflict = db.list_p2p_booking_conflicts("w-1", Some("pending"), 10)
-            .unwrap().remove(0);
+            workspace_id: "w-1",
+            peer_id: "node-b",
+            expected_cursor: 0,
+            next_cursor: 2,
+            events: &source_events,
+        })
+        .unwrap();
+        let conflict = db
+            .list_p2p_booking_conflicts("w-1", Some("pending"), 10)
+            .unwrap()
+            .remove(0);
 
-        db.connection.execute_batch(
-            "CREATE TRIGGER fail_local_conflict_resolution
+        db.connection
+            .execute_batch(
+                "CREATE TRIGGER fail_local_conflict_resolution
              BEFORE UPDATE OF status ON p2p_booking_conflicts
              WHEN NEW.status='rejected'
-             BEGIN SELECT RAISE(ABORT, 'injected local resolution failure'); END;"
-        ).unwrap();
+             BEGIN SELECT RAISE(ABORT, 'injected local resolution failure'); END;",
+            )
+            .unwrap();
         let failed = db.resolve_p2p_booking_conflict(
-            "w-1", &conflict.id, "reject_both", None, "node-c", "user-1",
-            "Both overlapping bookings must be rejected", "2026-11-28T22:20:00Z",
+            "w-1",
+            &conflict.id,
+            "reject_both",
+            None,
+            "node-c",
+            "user-1",
+            "Both overlapping bookings must be rejected",
+            "2026-11-28T22:20:00Z",
         );
         assert!(failed.is_err());
-        assert_eq!(db.get_booking("w-1", &first.id).unwrap().unwrap().status, BookingStatus::Confirmed);
-        assert_eq!(db.get_booking("w-1", &second.id).unwrap().unwrap().status, BookingStatus::Confirmed);
+        assert_eq!(
+            db.get_booking("w-1", &first.id).unwrap().unwrap().status,
+            BookingStatus::Confirmed
+        );
+        assert_eq!(
+            db.get_booking("w-1", &second.id).unwrap().unwrap().status,
+            BookingStatus::Confirmed
+        );
         assert_eq!(db.p2p_event_count("w-1").unwrap(), 2);
-        let outbox_count: i64 = db.connection.query_row(
-            "SELECT COUNT(*) FROM outbox WHERE workspace_id='w-1' AND entity='booking'",
-            [], |row| row.get(0),
-        ).unwrap();
+        let outbox_count: i64 = db
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM outbox WHERE workspace_id='w-1' AND entity='booking'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(outbox_count, 0);
-        db.connection.execute_batch("DROP TRIGGER fail_local_conflict_resolution;").unwrap();
+        db.connection
+            .execute_batch("DROP TRIGGER fail_local_conflict_resolution;")
+            .unwrap();
 
-        let resolved = db.resolve_p2p_booking_conflict(
-            "w-1", &conflict.id, "reject_both", None, "node-c", "user-1",
-            "Both overlapping bookings must be rejected", "2026-11-28T22:20:01Z",
-        ).unwrap();
+        let resolved = db
+            .resolve_p2p_booking_conflict(
+                "w-1",
+                &conflict.id,
+                "reject_both",
+                None,
+                "node-c",
+                "user-1",
+                "Both overlapping bookings must be rejected",
+                "2026-11-28T22:20:01Z",
+            )
+            .unwrap();
         assert_eq!(resolved.status, "rejected");
         let resolution = resolved.resolution.as_ref().unwrap();
         assert_eq!(resolution.decision, "reject_both");
         assert_eq!(resolution.chosen_booking_id, None);
         assert_eq!(resolution.actor_node_id, "node-c");
-        assert_eq!(db.get_booking("w-1", &first.id).unwrap().unwrap().status, BookingStatus::Cancelled);
-        assert_eq!(db.get_booking("w-1", &second.id).unwrap().unwrap().status, BookingStatus::Cancelled);
+        assert_eq!(
+            db.get_booking("w-1", &first.id).unwrap().unwrap().status,
+            BookingStatus::Cancelled
+        );
+        assert_eq!(
+            db.get_booking("w-1", &second.id).unwrap().unwrap().status,
+            BookingStatus::Cancelled
+        );
 
-        let local_events = db.list_p2p_events_after("w-1", 0, 20).unwrap()
-            .into_iter().filter(|entry| entry.event.node_id == "node-c").collect::<Vec<_>>();
+        let local_events = db
+            .list_p2p_events_after("w-1", 0, 20)
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.event.node_id == "node-c")
+            .collect::<Vec<_>>();
         assert_eq!(local_events.len(), 3);
         assert_eq!(local_events[0].event.entity_id, first.id);
         assert_eq!(local_events[1].event.entity_id, second.id);
         assert_eq!(local_events[2].event.entity, "booking_conflict");
-        assert!(local_events[2].event.clock.get("node-c").copied().unwrap_or(0) >= 3);
+        assert!(
+            local_events[2]
+                .event
+                .clock
+                .get("node-c")
+                .copied()
+                .unwrap_or(0)
+                >= 3
+        );
         assert_eq!(db.pending_outbox("w-1", 10).unwrap().len(), 2);
     }
 
