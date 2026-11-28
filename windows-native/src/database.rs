@@ -1986,6 +1986,129 @@ mod tests {
         }
     }
 
+    fn overlapping_booking(id: &str) -> Booking {
+        let mut value = booking(id);
+        value.start_date = "2026-11-21".into();
+        value.end_date = "2026-11-24".into();
+        value
+    }
+
+    #[test]
+    fn inbound_cross_booking_overlap_is_durable_across_database_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("appointment-conflicts.sqlite3");
+        {
+            let mut db = PmsDatabase::open(&path).unwrap();
+            db.ensure_workspace("w-1", "user-1", "Workspace 1").unwrap();
+            let first = overlapping_booking("booking-overlap-a");
+            let second = overlapping_booking("booking-overlap-b");
+            let events = [
+                remote_event(
+                    "node-b", 1, &[("node-b", 1)], "booking", &first.id,
+                    P2pOperation::Upsert, Some(serde_json::to_value(first).unwrap()),
+                ),
+                remote_event(
+                    "node-b", 2, &[("node-b", 2)], "booking", &second.id,
+                    P2pOperation::Upsert, Some(serde_json::to_value(second).unwrap()),
+                ),
+            ];
+            db.apply_received_p2p_batch(P2pInboundBatch {
+                workspace_id: "w-1",
+                peer_id: "node-b",
+                expected_cursor: 0,
+                next_cursor: 2,
+                events: &events,
+            }).unwrap();
+
+            let conflicts = db.list_p2p_booking_conflicts("w-1", Some("pending"), 20).unwrap();
+            assert_eq!(conflicts.len(), 1);
+            assert_eq!(conflicts[0].first_booking_id, "booking-overlap-a");
+            assert_eq!(conflicts[0].second_booking_id, "booking-overlap-b");
+            assert_eq!(conflicts[0].status, "pending");
+        }
+
+        let reopened = PmsDatabase::open(&path).unwrap();
+        let conflicts = reopened.list_p2p_booking_conflicts("w-1", Some("pending"), 20).unwrap();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].id, "booking-overlap:w-1:node-b%3A1:node-b%3A2");
+    }
+
+    #[test]
+    fn newer_booking_frontier_supersedes_pending_overlap_snapshot() {
+        let mut db = database();
+        let first = overlapping_booking("booking-supersede-a");
+        let second = overlapping_booking("booking-supersede-b");
+        let initial = [
+            remote_event(
+                "node-b", 1, &[("node-b", 1)], "booking", &first.id,
+                P2pOperation::Upsert, Some(serde_json::to_value(first).unwrap()),
+            ),
+            remote_event(
+                "node-b", 2, &[("node-b", 2)], "booking", &second.id,
+                P2pOperation::Upsert, Some(serde_json::to_value(second.clone()).unwrap()),
+            ),
+        ];
+        db.apply_received_p2p_batch(P2pInboundBatch {
+            workspace_id: "w-1", peer_id: "node-b", expected_cursor: 0,
+            next_cursor: 2, events: &initial,
+        }).unwrap();
+        assert_eq!(db.list_p2p_booking_conflicts("w-1", Some("pending"), 20).unwrap().len(), 1);
+
+        let mut moved = second;
+        moved.start_date = "2026-11-26".into();
+        moved.end_date = "2026-11-28".into();
+        let successor = remote_event(
+            "node-b", 3, &[("node-b", 3)], "booking", &moved.id,
+            P2pOperation::Upsert, Some(serde_json::to_value(moved).unwrap()),
+        );
+        db.apply_received_p2p_batch(P2pInboundBatch {
+            workspace_id: "w-1", peer_id: "node-b", expected_cursor: 2,
+            next_cursor: 3, events: std::slice::from_ref(&successor),
+        }).unwrap();
+
+        let conflicts = db.list_p2p_booking_conflicts("w-1", Some("superseded"), 20).unwrap();
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].status, "superseded");
+        assert!(conflicts[0].superseded_at.is_some());
+        assert_eq!(conflicts[0].superseded_by_event_ids.as_ref().unwrap(), &vec!["node-b:1".to_string(), "node-b:3".to_string()]);
+        assert!(db.list_p2p_booking_conflicts("w-1", Some("pending"), 20).unwrap().is_empty());
+    }
+
+    #[test]
+    fn booking_conflict_registry_failure_rolls_back_events_projections_and_peer_cursor() {
+        let mut db = database();
+        db.connection.execute_batch(
+            "CREATE TRIGGER reject_booking_conflict
+             BEFORE INSERT ON p2p_booking_conflicts
+             BEGIN SELECT RAISE(ABORT, 'forced registry failure'); END;",
+        ).unwrap();
+        let first = overlapping_booking("booking-rollback-a");
+        let second = overlapping_booking("booking-rollback-b");
+        let events = [
+            remote_event(
+                "node-b", 1, &[("node-b", 1)], "booking", &first.id,
+                P2pOperation::Upsert, Some(serde_json::to_value(first).unwrap()),
+            ),
+            remote_event(
+                "node-b", 2, &[("node-b", 2)], "booking", &second.id,
+                P2pOperation::Upsert, Some(serde_json::to_value(second).unwrap()),
+            ),
+        ];
+        assert!(db.apply_received_p2p_batch(P2pInboundBatch {
+            workspace_id: "w-1", peer_id: "node-b", expected_cursor: 0,
+            next_cursor: 2, events: &events,
+        }).is_err());
+
+        assert_eq!(db.p2p_event_count("w-1").unwrap(), 0);
+        assert!(db.get_booking("w-1", "booking-rollback-a").unwrap().is_none());
+        assert!(db.get_booking("w-1", "booking-rollback-b").unwrap().is_none());
+        let cursor: Option<i64> = db.connection.query_row(
+            "SELECT cursor FROM p2p_peer_cursors WHERE workspace_id='w-1' AND peer_id='node-b'",
+            [], |row| row.get(0),
+        ).optional().unwrap();
+        assert_eq!(cursor, None);
+    }
+
     #[test]
     fn inbound_booking_event_and_peer_cursor_commit_atomically() {
         let mut db = database();
