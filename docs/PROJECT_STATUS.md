@@ -254,3 +254,12 @@ At the start of every new conversation or agent session:
 - The topology interpretation remains security-gated: discovery of an untrusted peer must trigger an explicit invitation flow, not immediately activate `MULTI_DEVICE`. The inviter displays the one-time 10-digit PIN; the joining installation enters it. Only successful mutual PAKE, explicit inviter approval and durable signed membership admission may transition the installation to multi-device eligibility.
 - Updated next action: define and persist the signed, establishment-scoped membership/admission contract (including epoch, revocation and deterministic concurrent-admin conflict behavior), while separately preparing the Windows opaque C ABI. Then wire Android UI orchestration and Windows integration to the same state machine. Authenticated transport, durable ACK/retry, anti-entropy, physical device tests and independent cryptographic review remain release gates.
 - CI status for commits after the last explicitly documented green quality run was not confirmed in this audit. Do not infer success from a release tag or commit presence; verify actual Actions runs before marking the new slices CI-verified.
+
+
+### 2026-11-28 — Android PAKE invitation cancellation hardening
+
+- Found a lifecycle defect in `pake-android-jni/src/lib.rs`: removing/cancelling an inviter handle did not invalidate a previously created `NativeHandle::Verifier` that retained the inviter handle ID. The verifier session could otherwise remain callable after invite cancellation.
+- Commit `3e9a8377901984359fca379a037fc2cadd77e807` adds `invalidate_invite_locked`, which removes the invite and all linked in-flight verifier handles. It is applied on explicit cancellation, release of an invite handle, successful completion, and attempt exhaustion.
+- Commit `8f6c6ca1d6693ef7e47beeda3ab8e0633093151c` adds a regression test that creates a real SPAKE2+ verifier session and asserts invite invalidation removes both handles.
+- CI/build result for these commits has not yet been independently confirmed. Do not label the fix verified until the PAKE/Android workflow passes.
+- Next action: inspect the actual Actions run; then add a regression proving a released verifier cannot be finished and continue the Windows opaque C ABI + durable signed membership work. Do not expose session keys to Java/JavaScript.
