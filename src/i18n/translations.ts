@@ -2269,6 +2269,31 @@ export const translations = {
     en: 'Reset built-in defaults',
     ar: 'استعادة الافتراضي',
   },
+
+  deviceStatusMissing: { fr: 'Lecture seule · appareil non enregistré', en: 'Read-only · device not registered', ar: 'للقراءة فقط · الجهاز غير مسجل' },
+  deviceStatusMultiPending: { fr: 'Lecture seule · liaison multi-poste non disponible', en: 'Read-only · multi-device link unavailable', ar: 'للقراءة فقط · ربط الأجهزة المتعددة غير متاح' },
+  deviceStatusLoading: { fr: 'Vérification sécurisée en cours', en: 'Security verification in progress', ar: 'جارٍ التحقق الأمني' },
+  deviceStatusRestricted: { fr: 'Lecture seule · autorisation à vérifier', en: 'Read-only · authorization check required', ar: 'للقراءة فقط · يجب التحقق من الصلاحية' },
+  deviceSetupOpen: { fr: 'Configurer', en: 'Configure', ar: 'إعداد' },
+  deviceSetupTitle: { fr: 'Configuration des appareils', en: 'Device setup', ar: 'إعداد الأجهزة' },
+  deviceSetupIntro: { fr: 'Choisissez le mode de déploiement de cet établissement.', en: 'Choose the deployment mode for this establishment.', ar: 'اختر وضع تشغيل هذه المنشأة.' },
+  deviceSetupClose: { fr: 'Fermer la configuration', en: 'Close setup', ar: 'إغلاق الإعداد' },
+  deviceSingleTitle: { fr: 'Mono-poste', en: 'Single device', ar: 'جهاز واحد' },
+  deviceSingleDescription: { fr: 'Un seul appareil autorisé pour cet établissement.', en: 'One authorized device for this establishment.', ar: 'جهاز واحد مصرح به لهذه المنشأة.' },
+  deviceSingleDetails: { fr: 'Le propriétaire authentifié du workspace peut enregistrer cet appareil comme unique poste. Cette configuration autorise les opérations locales sur cet appareil uniquement.', en: 'The authenticated workspace owner can register this device as the only workstation. This enables local operations on this device only.', ar: 'يمكن لمالك مساحة العمل المصادق عليه تسجيل هذا الجهاز كمحطة وحيدة. يتيح ذلك العمليات المحلية على هذا الجهاز فقط.' },
+  deviceSingleConfirm: { fr: 'Enregistrer cet appareil', en: 'Register this device', ar: 'تسجيل هذا الجهاز' },
+  deviceSetupWorking: { fr: 'Enregistrement…', en: 'Registering…', ar: 'جارٍ التسجيل…' },
+  deviceMultiTitle: { fr: 'Multi-poste', en: 'Multiple devices', ar: 'عدة أجهزة' },
+  deviceMultiStatus: { fr: 'Non activable actuellement', en: 'Not available yet', ar: 'غير متاح حالياً' },
+  deviceMultiDescription: { fr: 'Plusieurs postes Windows, Android ou Web pour le même établissement.', en: 'Multiple Windows, Android or Web workstations for the same establishment.', ar: 'عدة محطات Windows أو Android أو الويب لنفس المنشأة.' },
+  deviceMultiUnavailableTitle: { fr: 'Le multi-poste n’est pas encore opérationnel', en: 'Multi-device mode is not operational yet', ar: 'وضع الأجهزة المتعددة غير جاهز بعد' },
+  deviceMultiUnavailableDescription: { fr: 'La découverte réseau peut détecter des appareils, mais elle ne les authentifie pas et ne les autorise pas à modifier les données métier.', en: 'Network discovery can detect devices, but it does not authenticate them or authorize business-data changes.', ar: 'يمكن لاكتشاف الشبكة العثور على الأجهزة، لكنه لا يصادق عليها ولا يمنحها صلاحية تعديل بيانات العمل.' },
+  deviceMultiRequirementPairing: { fr: 'Appairage explicite et authentifié de chaque poste.', en: 'Explicit, authenticated pairing for each workstation.', ar: 'اقتران صريح ومصادق عليه لكل محطة.' },
+  deviceMultiRequirementTrust: { fr: 'Registre de confiance partagé, révocation et rotation des clés.', en: 'Shared trust registry, revocation and key rotation.', ar: 'سجل ثقة مشترك وإلغاء الصلاحيات وتدوير المفاتيح.' },
+  deviceMultiRequirementTransport: { fr: 'Transport chiffré avec accusés de réception après persistance.', en: 'Encrypted transport with acknowledgements after durable persistence.', ar: 'نقل مشفر مع تأكيد الاستلام بعد الحفظ الدائم.' },
+  deviceMultiReadOnlyNotice: { fr: 'Aucune mutation métier ne sera autorisée tant que ces garanties ne sont pas implémentées et vérifiées.', en: 'Business mutations remain blocked until these guarantees are implemented and verified.', ar: 'ستظل تعديلات بيانات العمل محظورة حتى تنفيذ هذه الضمانات والتحقق منها.' },
+  deviceRegistryTransitionRequired: { fr: 'Un registre existe déjà. Le changement de mode doit passer par une transition administrateur authentifiée.', en: 'A registry already exists. Changing modes requires an authenticated administrator transition.', ar: 'يوجد سجل بالفعل. يتطلب تغيير الوضع انتقالاً موثقاً من المسؤول.' },
+
 };
 
 export function getTranslation(key: keyof typeof translations, lang: Language): string {
