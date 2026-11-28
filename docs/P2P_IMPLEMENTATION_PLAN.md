@@ -1,440 +1,156 @@
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::BTreeMap;
+# Appointment — P2P implementation plan
 
-/// Immutable, transport-neutral Appointment P2P event envelope (protocol v1).
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct P2pEvent {
-    pub protocol_version: u16,
-    pub event_id: String,
-    pub node_id: String,
-    pub sequence: u64,
-    pub workspace_id: String,
-    pub entity: String,
-    pub entity_id: String,
-    pub operation: P2pOperation,
-    pub payload: Option<Value>,
-    pub clock: BTreeMap<String, u64>,
-    pub created_at: String,
-}
+Status: active engineering plan. This document tracks implementation and release gates; it is not a protocol implementation or a substitute for the data contract.
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum P2pOperation {
-    Upsert,
-    Delete,
-}
+## Product and architecture decisions
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum P2pRecordState {
-    Missing,
-    Resolved(P2pEvent),
-    Conflict(Vec<P2pEvent>),
-}
+- Default installation mode is `SINGLE_DEVICE`. The device operates locally without requiring a peer or cloud coordinator.
+- When another installation is discovered, the existing authorized device may initiate an explicit enrollment invitation. Discovery alone never changes membership or mutation permissions.
+- Enrollment uses a one-time, ten-digit ASCII PIN with a short expiry and bounded failed attempts. The joining device must prove PIN knowledge through SPAKE2+ and receive an explicit signed admission grant before becoming an active member.
+- After durable membership admission, the deployment may transition to `MULTI_DEVICE`. No permanent or temporary coordinator is required for normal LAN replication.
+- Windows native and Android native are the first-class P2P participants. Browser-only builds cannot use raw UDP multicast; browser participation requires a separately designed authenticated browser transport.
+- SQLite remains the Windows native database. IndexedDB remains the browser/Android web-runtime database where applicable. Supabase is an independent remote replica/sync target, never the LAN coordinator.
+- No database-engine replacement is authorized by this plan.
 
-fn is_supported_entity(entity: &str) -> bool {
-    matches!(
-        entity,
-        "booking"
-            | "resource"
-            | "resource_group"
-            | "establishment"
-            | "task"
-            | "stock_item"
-            | "stock_movement"
-            | "supplier"
-            | "purchase_order"
-            | "invoice"
-            | "dynamic_rate"
-            | "staff_member"
-            | "establishment_profile"
-    )
-}
+## Verified implementation baseline
 
-fn is_valid_rfc3339_timestamp(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() < 20
-        || bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[10] != b'T'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
-        return false;
-    }
-    let digits = |start: usize, end: usize| -> Option<u32> {
-        let slice = bytes.get(start..end)?;
-        if !slice.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        std::str::from_utf8(slice).ok()?.parse().ok()
-    };
-    let Some(year) = digits(0, 4) else {
-        return false;
-    };
-    let Some(month) = digits(5, 7) else {
-        return false;
-    };
-    let Some(day) = digits(8, 10) else {
-        return false;
-    };
-    let Some(hour) = digits(11, 13) else {
-        return false;
-    };
-    let Some(minute) = digits(14, 16) else {
-        return false;
-    };
-    let Some(second) = digits(17, 19) else {
-        return false;
-    };
-    if year == 0
-        || !(1..=12).contains(&month)
-        || !(0..=23).contains(&hour)
-        || minute > 59
-        || second > 59
-    {
-        return false;
-    }
-    let leap_year = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days_in_month = match month {
-        2 if leap_year => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    if day == 0 || day > days_in_month {
-        return false;
-    }
+The following are repository implementations, not production-readiness claims:
 
-    let mut index = 19;
-    if bytes.get(index) == Some(&b'.') {
-        index += 1;
-        let fraction_start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
-        }
-        if index == fraction_start {
-            return false;
-        }
-    }
-    match bytes.get(index) {
-        Some(&b'Z') => index += 1,
-        Some(&b'+') | Some(&b'-') => {
-            if index + 6 != bytes.len() || bytes.get(index + 3) != Some(&b':') {
-                return false;
-            }
-            let Some(offset_hour) = digits(index + 1, index + 3) else {
-                return false;
-            };
-            let Some(offset_minute) = digits(index + 4, index + 6) else {
-                return false;
-            };
-            if offset_hour > 23 || offset_minute > 59 {
-                return false;
-            }
-            index += 6;
-        }
-        _ => return false,
-    }
-    index == bytes.len()
-}
+1. A transport-neutral TypeScript P2P event envelope with per-node sequence numbers and vector clocks.
+2. Event validation, deterministic set-union merge, duplicate-ID/equivocation rejection and causal-frontier conflict detection.
+3. A Rust PAKE core crate implementing the P-256 SPAKE2+ flow and RFC 9383 Appendix C.1 test-vector coverage.
+4. A ten-digit invitation generator and in-memory expiry/attempt guard in TypeScript. This is not yet wired to the Rust PAKE core.
+5. A device-topology contract with explicit `SINGLE_DEVICE` / `MULTI_DEVICE` modes and fail-closed mutation availability.
+6. Native IPv4 multicast presence discovery on Windows and Android. It announces presence only; it does not authenticate, pair, transport or replicate data.
+7. Booking overlap/conflict detection and durable conflict registries have implementation slices in IndexedDB and native SQLite. Cross-platform live replication and complete resolution parity remain open.
 
-impl P2pEvent {
-    pub fn validate(&self) -> Result<(), &'static str> {
-        if self.protocol_version != 1 {
-            return Err("unsupported P2P protocol version");
-        }
-        if self.node_id.trim().is_empty()
-            || self.workspace_id.trim().is_empty()
-            || self.entity.trim().is_empty()
-            || self.entity_id.trim().is_empty()
-        {
-            return Err("P2P event identity and scope fields are required");
-        }
-        if self.sequence == 0 || self.event_id != format!("{}:{}", self.node_id, self.sequence) {
-            return Err("P2P event ID must match a positive node sequence");
-        }
-        if !is_valid_rfc3339_timestamp(&self.created_at) {
-            return Err("P2P event timestamp must be a valid RFC 3339 timestamp");
-        }
-        if !is_supported_entity(&self.entity) {
-            return Err("unsupported P2P entity type");
-        }
-        match (&self.operation, &self.payload) {
-            (P2pOperation::Upsert, Some(Value::Object(_))) => {}
-            (P2pOperation::Upsert, _) => return Err("P2P upsert requires an object payload"),
-            (P2pOperation::Delete, None) => {}
-            (P2pOperation::Delete, Some(_)) => return Err("P2P delete must not contain a payload"),
-        }
-        if self.clock.get(&self.node_id).copied() != Some(self.sequence) {
-            return Err("P2P event clock must contain its own node sequence");
-        }
-        if self.clock.len() > 256 {
-            return Err("P2P event clock exceeds the supported 256-node limit");
-        }
-        if self.entity.len() > 128 || self.entity_id.len() > 256 || self.node_id.len() > 128 {
-            return Err("P2P event identity fields exceed their size limits");
-        }
-        if self
-            .clock
-            .iter()
-            .any(|(node, sequence)| node.trim().is_empty() || *sequence == 0 || node.len() > 128)
-        {
-            return Err("P2P event clock contains an invalid node or sequence");
-        }
-        Ok(())
-    }
-}
+## Critical gaps — do not mark production-ready
 
-pub fn happens_before(a: &P2pEvent, b: &P2pEvent) -> bool {
-    if a.event_id == b.event_id {
-        return false;
-    }
+- The Rust PAKE core is not yet integrated into the Windows executable or Android APK.
+- No complete signed device identity, signed membership grant, persistent membership governance, key rotation or revocation protocol is integrated end-to-end.
+- No selected and implemented authenticated encrypted peer transport exists. A derived candidate Noise PSK is not an operational Noise channel.
+- Discovery remains presence-only.
+- No complete live Windows↔Android replication session, durable ACK protocol, anti-entropy, event-range recovery or multi-hop relay is verified.
+- The TypeScript topology contract currently models an authority input. The runtime must be redesigned/verified so neither Supabase nor any peer is a mandatory coordinator, while authorization and registry-epoch safety remain fail-closed.
+- The local mutation boundary must atomically commit business projection, immutable event, outbox/tombstone and relevant conflict state. A successful UI response must follow durable commit.
+- Cross-platform physical-device tests, crash/restart tests, partition tests, adversarial protocol tests and independent cryptographic review are outstanding.
 
-    let mut strictly_after = false;
-    for (node_id, a_sequence) in &a.clock {
-        let b_sequence = b.clock.get(node_id).copied().unwrap_or(0);
-        if b_sequence < *a_sequence {
-            return false;
-        }
-        if b_sequence > *a_sequence {
-            strictly_after = true;
-        }
-    }
-    for (node_id, b_sequence) in &b.clock {
-        if !a.clock.contains_key(node_id) && *b_sequence > 0 {
-            strictly_after = true;
-        }
-    }
-    strictly_after
-}
+## Required state machine
 
-/// Deterministic set-union merge. A duplicate event ID with different bytes is equivocation.
-pub fn merge_events(
-    local: &[P2pEvent],
-    incoming: &[P2pEvent],
-) -> Result<Vec<P2pEvent>, &'static str> {
-    let mut merged = BTreeMap::<String, P2pEvent>::new();
-    for event in local.iter().chain(incoming.iter()) {
-        event.validate()?;
-        if let Some(existing) = merged.get(&event.event_id) {
-            if existing != event {
-                return Err("P2P event ID collision or node equivocation");
-            }
-        } else {
-            merged.insert(event.event_id.clone(), event.clone());
-        }
-    }
-    Ok(merged.into_values().collect())
-}
+```text
+Install
+  -> initialize local database and stable local device identity
+  -> SINGLE_DEVICE local operation
+  -> discover untrusted peer presence
+  -> authorized inviter explicitly creates short-lived invitation
+  -> joining device enters ten-digit PIN
+  -> SPAKE2+ mutual key confirmation
+  -> inviter approves requested role and scope
+  -> signed admission grant is durably committed
+  -> membership epoch advances
+  -> MULTI_DEVICE replication becomes eligible
+```
 
-/// Keep only causally maximal events. Concurrent writes are deliberately retained.
-pub fn maximal_events(events: &[P2pEvent]) -> Vec<P2pEvent> {
-    let mut maximal: Vec<P2pEvent> = events
-        .iter()
-        .filter(|candidate| !events.iter().any(|other| happens_before(candidate, other)))
-        .cloned()
-        .collect();
-    maximal.sort_by(|a, b| {
-        a.node_id
-            .cmp(&b.node_id)
-            .then(a.sequence.cmp(&b.sequence))
-            .then(a.event_id.cmp(&b.event_id))
-    });
-    maximal
-}
+Any failure before durable admission leaves the joining installation untrusted and unable to mutate shared data. Restart, expiry, cancellation, lockout, revocation or scope mismatch invalidates the relevant enrollment session. A successful PAKE exchange alone does not grant membership.
 
-pub fn record_state(events: &[P2pEvent]) -> P2pRecordState {
-    if events.is_empty() {
-        return P2pRecordState::Missing;
-    }
-    let frontier = maximal_events(events);
-    if frontier.len() == 1 {
-        return P2pRecordState::Resolved(frontier.into_iter().next().expect("one event"));
-    }
-    P2pRecordState::Conflict(frontier)
-}
+## Delivery phases and acceptance criteria
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
+### Phase 0 — repository contract and audit
 
-    fn event(node: &str, sequence: u64, clock: &[(&str, u64)], payload: Option<Value>) -> P2pEvent {
-        P2pEvent {
-            protocol_version: 1,
-            event_id: format!("{node}:{sequence}"),
-            node_id: node.into(),
-            sequence,
-            workspace_id: "workspace-1".into(),
-            entity: "booking".into(),
-            entity_id: "booking-1".into(),
-            operation: if payload.is_some() {
-                P2pOperation::Upsert
-            } else {
-                P2pOperation::Delete
-            },
-            payload,
-            clock: clock
-                .iter()
-                .map(|(node, seq)| ((*node).to_string(), *seq))
-                .collect(),
-            created_at: "2026-11-22T12:00:00.000Z".into(),
-        }
-    }
+- Re-read current `main` and inspect the CRUD/data-contract matrix before every implementation slice.
+- Keep the data-contract and P2P mutation-boundary CI checks green.
+- Correct documentation ownership: implementation plans, data contracts and source code must not be stored under misleading filenames.
+- Maintain a durable project register with status, evidence, risks and next action.
 
-    #[test]
-    fn enforces_supported_entities_and_rfc3339_timestamps() {
-        let mut value = event("a", 1, &[("a", 1)], Some(json!({"x": 1})));
-        assert!(value.validate().is_ok());
+Acceptance: every supported entity has a documented local mutation, event, inbound projection, cloud path, migration and test contract.
 
-        value.entity = "unknown_entity".into();
-        assert!(value.validate().is_err());
+### Phase 1 — enrollment and device trust
 
-        for entity in [
-            "booking",
-            "resource",
-            "resource_group",
-            "establishment",
-            "task",
-            "stock_item",
-            "stock_movement",
-            "supplier",
-            "purchase_order",
-            "invoice",
-            "dynamic_rate",
-            "staff_member",
-            "establishment_profile",
-        ] {
-            value.entity = entity.into();
-            assert!(
-                value.validate().is_ok(),
-                "entity should be supported: {entity}"
-            );
-        }
+- Integrate the Rust PAKE core through a narrow opaque-handle API on Windows and Android.
+- Keep PIN, KDF intermediates, verifier secrets and session keys inside Rust-owned zeroizing memory.
+- Benchmark Argon2id on the slowest supported Android hardware.
+- Implement platform key storage (Windows DPAPI; Android Keystore where available).
+- Define canonical device identity, workspace/establishment scope binding, signed grants, role authorization, membership epochs, revocation and key rotation.
+- Persist membership state transactionally and make enrollment recovery idempotent.
+- Add rate limiting that survives process restart where appropriate without persisting the PIN.
 
-        value.entity = "booking".into();
-        value.created_at = "2026-02-30T12:00:00Z".into();
-        assert!(value.validate().is_err());
+Acceptance: Windows↔Android pairing succeeds with the same protocol vectors; wrong PIN, replay, expired invite, duplicate admission, revoked device, altered scope, stale epoch and interrupted admission are rejected safely.
 
-        value.created_at = "2026-11-22 12:00:00".into();
-        assert!(value.validate().is_err());
+### Phase 2 — SQLite/IndexedDB atomic mutation boundary
 
-        value.created_at = "2026-11-22T12:00:00.123+01:00".into();
-        assert!(value.validate().is_ok());
-    }
+For each local command, commit all required records in one database transaction:
+- business projection;
+- immutable origin event and sequence allocation;
+- outbox/tombstone;
+- conflict metadata and any dependent projection changes.
 
-    #[test]
-    fn validates_event_identity_and_clock() {
-        assert!(event("a", 1, &[("a", 1)], Some(json!({"x": 1})))
-            .validate()
-            .is_ok());
-        assert!(event("a", 1, &[("a", 2)], Some(json!({"x": 1})))
-            .validate()
-            .is_err());
-    }
+For inbound replication, commit:
+- validated event and deduplication key;
+- projection or durable conflict;
+- peer cursor / durable receipt;
+- derived indexes and invariant results.
 
-    #[test]
-    fn merges_idempotently_and_rejects_equivocation() {
-        let a = event("a", 1, &[("a", 1)], Some(json!({"x": 1})));
-        assert_eq!(
-            merge_events(std::slice::from_ref(&a), std::slice::from_ref(&a))
-                .unwrap()
-                .len(),
-            1
-        );
-        let forged = event("a", 1, &[("a", 1)], Some(json!({"x": 2})));
-        assert!(merge_events(&[a], &[forged]).is_err());
-    }
+Never ACK before the transaction commits. Retrying the same event must be idempotent. A crash must leave either the full transaction or none of it.
 
-    #[test]
-    fn causal_successor_replaces_older_frontier() {
-        let first = event("a", 1, &[("a", 1)], Some(json!({"x": 1})));
-        let second = event("b", 1, &[("a", 1), ("b", 1)], Some(json!({"x": 2})));
-        assert!(happens_before(&first, &second));
-        assert!(
-            matches!(record_state(&[first, second.clone()]), P2pRecordState::Resolved(found) if found == second)
-        );
-    }
+Acceptance: fault-injection tests at every write boundary, duplicate delivery, lost ACK, process kill, database reopen and migration rollback show no partial commit or data loss.
 
-    #[test]
-    fn concurrent_updates_remain_a_deterministic_conflict() {
-        let a = event(
-            "a",
-            2,
-            &[("a", 2), ("b", 1)],
-            Some(json!({"guest": "Alice"})),
-        );
-        let b = event("b", 2, &[("a", 1), ("b", 2)], Some(json!({"guest": "Bob"})));
-        let ab = merge_events(std::slice::from_ref(&a), std::slice::from_ref(&b)).unwrap();
-        let ba = merge_events(std::slice::from_ref(&b), std::slice::from_ref(&a)).unwrap();
-        assert_eq!(ab, ba);
-        assert!(matches!(record_state(&ab), P2pRecordState::Conflict(events) if events.len() == 2));
-    }
+### Phase 3 — authenticated peer transport and replication
 
-    #[test]
-    fn causal_order_requires_every_vector_clock_component_to_be_observed() {
-        let first = event(
-            "a",
-            2,
-            &[("a", 2), ("c", 5)],
-            Some(json!({"value": "causally prior"})),
-        );
-        let inconsistent_successor = event(
-            "b",
-            2,
-            &[("a", 2), ("b", 2), ("c", 4)],
-            Some(json!({"value": "missing transitive dependency"})),
-        );
+- Select a reviewed Noise protocol/ciphersuite and bind peer identity, protocol version, membership epoch and workspace scope into the handshake.
+- Add bounded framing, timeouts, backpressure, connection limits and cancellation.
+- Exchange event pages and durable cursors; request missing sequence ranges.
+- Implement anti-entropy summaries/checkpoints, reconnect recovery and controlled relay.
+- Detect node equivocation and reject event-ID reuse with different content.
+- Preserve concurrent causal maxima; do not silently apply last-write-wins to critical business records.
 
-        // Seeing A:2 alone is insufficient: A:2 itself had already observed C:5.
-        assert!(!happens_before(&first, &inconsistent_successor));
-        assert!(matches!(
-            record_state(&[first, inconsistent_successor]),
-            P2pRecordState::Conflict(events) if events.len() == 2
-        ));
-    }
+Acceptance: convergence is deterministic under duplicate, reordered, delayed and missing messages; network partitions and restart recover without event loss or unbounded echo.
 
-    #[test]
-    fn concurrent_delete_and_update_are_not_silently_resolved() {
-        let delete = event("a", 2, &[("a", 2), ("b", 1)], None);
-        let update = event(
-            "b",
-            2,
-            &[("a", 1), ("b", 2)],
-            Some(json!({"guest": "Updated"})),
-        );
-        assert!(matches!(
-            record_state(&[delete, update]),
-            P2pRecordState::Conflict(_)
-        ));
-    }
-}
+### Phase 4 — domain invariants and conflict resolution
 
+- Enforce booking overlap across distinct booking IDs and resources.
+- Keep conflict records separate from per-record causal conflicts.
+- Reconcile stock from immutable movement ledgers.
+- Keep invoice numbering and other globally exclusive operations provisional offline unless preallocated escrow rights are available.
+- Require explicit, auditable resolution events for incompatible critical changes.
+- Maintain equivalent behavior in TypeScript and Rust adapters.
 
-Windows SQLite parity: schema v8 now provides the same bounded outbound event page and
-exact offered-page durable ACK semantics as IndexedDB. Inbound peer cursors and outbound
-peer ACK cursors remain separate. Both adapters retain received events in their local event logs for reconciliation but do
-not forward third-party-origin events. Outbound pages contain only events authored by the
-local node until immutable event-origin signatures and verification are implemented.
-Neither adapter compacts the log before trusted peer membership/checkpoint safety exists.
+Acceptance: domain invariants run for both local commands and inbound events, with parity tests and durable resolution history.
 
-Windows SQLite schema v8 adds a tested outbound peer cursor and exact-offered-page ACK API, with independent per-peer state and workspace-scoped event selection.
+### Phase 5 — independent Supabase synchronization
 
-P2P page transfer now has a 4 MiB serialized-byte budget in addition to the 500-event inbound cap and 1 MiB per-event ceiling. Both IndexedDB and SQLite stop a page before exceeding the byte budget, so large payloads cannot create unbounded transport buffers.
+- Keep cloud push/pull independent from LAN peer sessions.
+- Use idempotency keys, origin/provenance and loop prevention.
+- Persist separate cloud and peer cursors/ACKs.
+- Ensure cloud outage does not block LAN replication and LAN outage does not block local persistence.
+- Never report cloud confirmation before the cloud transaction commits.
 
-Windows SQLite migration tests now verify schema v8 and the outbound ACK table, alongside the existing inbound cursor and record-frontier checks.
+Acceptance: cloud outage, LAN outage, simultaneous recovery and lost cloud ACK do not duplicate or lose committed business operations.
 
-IndexedDB schema v12 cleans any third-party events left in the outbound queue by the earlier prototype. SQLite outbound page selection likewise requires the local node identity and skips foreign-origin events. Multi-hop relay stays disabled until immutable origin signatures can be verified end to end.
+### Phase 6 — release validation
 
-The outbound page scanners skip third-party-origin events and advance their cursor across those rows, while sending only the local node's own events until event-origin signatures are available.
+Required topology matrix:
+- Windows ↔ Windows;
+- Windows ↔ Android;
+- Android ↔ Android;
+- three or more peers with relay;
+- Supabase online/offline independently.
 
-The Windows SQLite inbound adapter now mirrors the IndexedDB trust boundary: event nodeId must equal the authenticated peer ID, per-event size is capped at 1 MiB, and aggregate page size at 4 MiB. A forged origin or oversized page is rejected before any event or cursor mutation.
+Required fault matrix:
+- Wi-Fi isolation and VLAN changes;
+- packet loss, duplication, reordering and delay;
+- abrupt process termination during send/receive/commit;
+- device restart and database reopen;
+- stale membership epoch and revocation during partition;
+- clock skew and timezone changes;
+- corrupted, oversized and malicious protocol frames;
+- backup/restore and schema migration.
 
-Windows SQLite schema v9 adds an index on (workspace_id, node_id, local_order); outbound paging filters at SQL level to the local installation node. This avoids scanning/forwarding third-party events and keeps cursor progression aligned with the last local event sent.
+Release gate: all automated checks pass, physical-device evidence is recorded, security review is complete, and no unresolved data-loss or authorization bypass exists. Until then, production P2P stays disabled.
 
+## Current next action
 
-### Booking command durability — 2026-11-26
+Implement Phase 1 as a vertical slice: define the signed admission-grant and persistent membership-registry contract, add schema/migration and transaction tests, then integrate the Rust PAKE core into one native platform before porting the same ABI to the second platform. Do not begin business-data replication before this slice is proven.
 
-Booking create/edit/status/check-in/payment flows now await the IndexedDB commit before reporting success or mutating React state. Workspace-backed commands atomically persist the projection, Outbox intent and P2P event. The current bookings rows are re-read and overlap validation runs inside the same IndexedDB read-write transaction for creation, schedule edits and reactivation, closing the stale React-state race between tabs on one device. Pre-auth offline bookings remain durable local-only records and are not P2P replicated until workspace identity exists. Distributed overlap between separate offline devices remains unresolved and requires a dedicated P2P conflict registry and explicit resolution.
+## Evidence and status discipline
+
+Every status change must cite a commit, test name/result, CI run or reproducible device-test record. A source file or passing unit test alone does not prove end-to-end behavior. Update this plan only after inspecting the current `main` state; never infer completion from historical notes.
