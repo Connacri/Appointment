@@ -122,18 +122,43 @@ pub struct WindowsPakeEnrollment {
 impl WindowsPakeEnrollment {
     fn prune_expired_handles(&mut self) {
         let now = Instant::now();
-        let expired_invites = self.invites.iter()
+        let expired_invites = self
+            .invites
+            .iter()
             .filter_map(|(invite_id, invite)| invite.is_expired().then(|| invite_id.clone()))
             .collect::<Vec<_>>();
         for invite_id in expired_invites {
-            self.invites.remove(&invite_id);
-            self.verifiers.retain(|_, verifier| verifier.value.invite_id != invite_id);
+            if let Some(invite) = self.invites.remove(&invite_id) {
+                let _ = invite.cancel();
+            }
+            self.verifiers
+                .retain(|_, verifier| verifier.value.invite_id != invite_id);
         }
-        self.joiners.retain(|_, session| !session.is_expired(now));
+
+        let expired_verifier_invites = self
+            .verifiers
+            .iter()
+            .filter_map(|(_, verifier)| {
+                verifier
+                    .is_expired(now)
+                    .then(|| verifier.value.invite_id.clone())
+            })
+            .collect::<Vec<_>>();
+        for invite_id in expired_verifier_invites {
+            if let Some(invite) = self.invites.remove(&invite_id) {
+                let _ = invite.cancel();
+            }
+            self.verifiers
+                .retain(|_, verifier| verifier.value.invite_id != invite_id);
+        }
+
+        self.joiners
+            .retain(|_, session| !session.is_expired(now));
         self.verifiers.retain(|_, verifier| {
             !verifier.is_expired(now) && self.invites.contains_key(&verifier.value.invite_id)
         });
-        self.session_keys.retain(|_, session_key| !session_key.is_expired(now));
+        self.session_keys
+            .retain(|_, session_key| !session_key.is_expired(now));
     }
 
     /// Allows the host to reap abandoned PAKE state during its normal service
@@ -391,6 +416,10 @@ mod tests {
         let joiner_psk = joiner_key.derive_noise_psk().unwrap();
         let inviter_psk = inviter_key.derive_noise_psk().unwrap();
         assert_eq!(&*joiner_psk, &*inviter_psk);
+        assert!(joiner
+            .take_session_key(&joiner_confirmation.session_key_id)
+            .is_none());
+        assert!(inviter.take_session_key(&inviter_key_id).is_none());
     }
 
     #[test]
@@ -454,6 +483,142 @@ mod tests {
                 "inviter",
                 &wrong_scope
             )
+            .is_err());
+    }
+
+    #[test]
+    fn pending_invites_and_joiner_sessions_are_bounded() {
+        let mut inviter = WindowsPakeEnrollment::new();
+        for index in 0..MAX_PENDING_INVITES {
+            let joining_device_id = format!("joiner-{index}");
+            inviter
+                .create_invite(
+                    b"0123456789",
+                    &joining_device_id,
+                    "inviter",
+                    &binding(),
+                )
+                .unwrap();
+        }
+        assert!(inviter
+            .create_invite(
+                b"0123456789",
+                "joiner-overflow",
+                "inviter",
+                &binding(),
+            )
+            .is_err());
+
+        let mut one_inviter = WindowsPakeEnrollment::new();
+        let offer = one_inviter
+            .create_invite(b"0123456789", "joiner", "inviter", &binding())
+            .unwrap();
+        let mut joiner = WindowsPakeEnrollment::new();
+        for _ in 0..MAX_PENDING_JOINERS {
+            joiner
+                .start_join(
+                    b"0123456789",
+                    &offer.context_wire,
+                    "joiner",
+                    "inviter",
+                    &binding(),
+                )
+                .unwrap();
+        }
+        assert!(joiner
+            .start_join(
+                b"0123456789",
+                &offer.context_wire,
+                "joiner",
+                "inviter",
+                &binding(),
+            )
+            .is_err());
+        assert!(ensure_capacity(
+            MAX_PENDING_SESSION_KEYS,
+            MAX_PENDING_SESSION_KEYS,
+            "session keys"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn expired_joiner_and_session_key_handles_are_reaped() {
+        let mut inviter = WindowsPakeEnrollment::new();
+        let offer = inviter
+            .create_invite(b"0123456789", "joiner", "inviter", &binding())
+            .unwrap();
+        let mut joiner = WindowsPakeEnrollment::new();
+        let hello = joiner
+            .start_join(
+                b"0123456789",
+                &offer.context_wire,
+                "joiner",
+                "inviter",
+                &binding(),
+            )
+            .unwrap();
+        joiner.joiners.get_mut(&hello.session_id).unwrap().expires_at =
+            Instant::now() - Duration::from_secs(1);
+        joiner.reap_expired_handles();
+        assert!(!joiner.release_joiner(&hello.session_id));
+
+        let hello = joiner
+            .start_join(
+                b"0123456789",
+                &offer.context_wire,
+                "joiner",
+                "inviter",
+                &binding(),
+            )
+            .unwrap();
+        let verifier = inviter
+            .start_verifier(&offer.invite_id, &hello.share_p)
+            .unwrap();
+        let confirmation = joiner
+            .finish_join(&hello.session_id, &verifier.share_v, &verifier.confirm_v)
+            .unwrap();
+        joiner
+            .session_keys
+            .get_mut(&confirmation.session_key_id)
+            .unwrap()
+            .expires_at = Instant::now() - Duration::from_secs(1);
+        joiner.reap_expired_handles();
+        assert!(joiner
+            .take_session_key(&confirmation.session_key_id)
+            .is_none());
+    }
+
+    #[test]
+    fn expired_verifier_handle_cancels_its_invite() {
+        let mut inviter = WindowsPakeEnrollment::new();
+        let offer = inviter
+            .create_invite(b"0123456789", "joiner", "inviter", &binding())
+            .unwrap();
+        let mut joiner = WindowsPakeEnrollment::new();
+        let hello = joiner
+            .start_join(
+                b"0123456789",
+                &offer.context_wire,
+                "joiner",
+                "inviter",
+                &binding(),
+            )
+            .unwrap();
+        let verifier = inviter
+            .start_verifier(&offer.invite_id, &hello.share_p)
+            .unwrap();
+        inviter
+            .verifiers
+            .get_mut(&verifier.session_id)
+            .unwrap()
+            .expires_at = Instant::now() - Duration::from_secs(1);
+
+        inviter.reap_expired_handles();
+
+        assert!(!inviter.release_verifier(&verifier.session_id));
+        assert!(inviter
+            .start_verifier(&offer.invite_id, &hello.share_p)
             .is_err());
     }
 
