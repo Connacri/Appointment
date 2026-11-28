@@ -1,0 +1,45 @@
+name: PAKE Windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pake-core/**"
+      - ".github/workflows/pake-core-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pake-core-windows-main
+  cancel-in-progress: false
+
+jobs:
+  windows-native:
+    name: Test and build PAKE core on Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install Rust MSVC toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Run PAKE and RFC 9383 tests on Windows
+        run: cargo test --manifest-path pake-core/Cargo.toml --locked
+
+      - name: Build Windows x64 native library
+        run: cargo build --manifest-path pake-core/Cargo.toml --target x86_64-pc-windows-msvc --release --locked
+
+      - name: Verify native library artifact
+        shell: pwsh
+        run: |
+          $library = "pake-core/target/x86_64-pc-windows-msvc/release/appointment_pake_core.dll"
+          if (!(Test-Path $library)) { throw "Missing Windows PAKE core DLL: $library" }
+          if ((Get-Item $library).Length -le 0) { throw "Windows PAKE core DLL is empty" }
