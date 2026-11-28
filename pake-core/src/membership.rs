@@ -1191,7 +1191,7 @@ mod tests {
             target_device_id: b"admin-b".to_vec(),
             target_public_key: None,
             recovery_public_key: None,
-            role: None,
+            role: Some(MembershipRole::Operator),
             capabilities: 0,
             pake_transcript_hash: None,
             issued_at_ms: 1_795_000_000_001,
