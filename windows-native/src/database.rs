@@ -1822,6 +1822,7 @@ fn reconcile_booking_conflicts_in_transaction(
                    WHERE workspace_id=?1 AND entity='booking'
                      AND entity_id IN (?2,?3)
                      AND operation='upsert'
+                     AND json_extract(event_json,'$.payload.status')='cancelled'
                      AND json_extract(event_json,'$.payload.p2pConflictResolutionId')=?4
                  )",
                 params![
@@ -3873,7 +3874,25 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(local_events.len(), 3);
         assert_eq!(local_events[0].event.entity_id, first.id);
+        assert_eq!(
+            local_events[0]
+                .event
+                .payload
+                .as_ref()
+                .and_then(|payload| payload.get("p2pConflictResolutionId"))
+                .and_then(serde_json::Value::as_str),
+            Some(conflict.id.as_str())
+        );
         assert_eq!(local_events[1].event.entity_id, second.id);
+        assert_eq!(
+            local_events[1]
+                .event
+                .payload
+                .as_ref()
+                .and_then(|payload| payload.get("p2pConflictResolutionId"))
+                .and_then(serde_json::Value::as_str),
+            Some(conflict.id.as_str())
+        );
         assert_eq!(local_events[2].event.entity, "booking_conflict");
         assert!(
             local_events[2]
