@@ -942,7 +942,6 @@ fn read_optional_fixed<const N: usize>(
 mod tests {
     use super::*;
     use p256::ecdsa::{signature::Signer, SigningKey};
-    use p256::elliptic_curve::sec1::ToSec1Point;
 
     fn signing_key(seed: u8) -> SigningKey {
         SigningKey::from_slice(&[seed; 32]).unwrap()
@@ -962,7 +961,7 @@ mod tests {
     ) -> MembershipEventDraft {
         let trusted = [TrustedMembershipKey {
             device_id: b"device-root".to_vec(),
-            public_key,
+            public_key: admin_public_key,
         }];
         MembershipEventDraft {
             kind: MembershipEventKind::Genesis,
@@ -988,10 +987,13 @@ mod tests {
     fn genesis_event_round_trips_and_verifies_p256_signature() {
         let key = signing_key(7);
         let recovery_key = signing_key(8);
-        let public_key = public_key(&key);
+        let admin_public_key = public_key(&key);
         let recovery_public_key = public_key(&recovery_key);
-        let event =
-            MembershipEvent::from_draft(genesis_draft(public_key, recovery_public_key)).unwrap();
+        let event = MembershipEvent::from_draft(genesis_draft(
+            admin_public_key,
+            recovery_public_key,
+        ))
+        .unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let event = event
