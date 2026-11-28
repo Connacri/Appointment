@@ -227,3 +227,37 @@ validate null pointers and lengths, catch unwinding panics at the ABI boundary,
 define allocation/free ownership, reject stale/double-freed handles, and make
 cancel/finish/drop idempotent and race-safe. The session key must be consumed
 inside Rust by the future authenticated transport implementation.
+
+
+## 11. Public invite-context wire format (2026-11-28)
+
+The PAKE core now defines a canonical, bounded version-1 binary codec for the
+public context exchanged before SPAKE2+:
+
+- 8-byte magic `APPEPAKE`;
+- 16-bit big-endian version;
+- 16-byte random invite ID and 16-byte Argon2id salt;
+- 16-bit big-endian length + prover device ID (1–256 bytes);
+- 16-bit big-endian length + verifier device ID (1–256 bytes);
+- 32-bit big-endian length + binding context (0–4096 bytes).
+
+The total encoded frame is bounded before decoding. Unknown versions, bad magic,
+truncation, zero/oversized identity lengths, oversized binding context and trailing
+bytes are rejected. Round-trip and malformed-frame regression tests live in
+`pake-core/src/lib.rs`.
+
+This format contains public metadata only. It does not authenticate the sender,
+prove possession of a device key, authorize workspace membership or protect the
+frame in transit. The caller must independently authenticate the inviter and
+verify the expected device identities and scope before using the decoded context.
+
+Verification evidence:
+- Core formatting, unit/RFC tests, Clippy and locked dependency audit passed in
+  [run 46194379147](https://github.com/Connacri/Appointment/actions/runs/46194379147).
+- Windows x64 test/build passed for the codec commit in
+  [run 46194331649](https://github.com/Connacri/Appointment/actions/runs/46194331649);
+  the formatted follow-up Windows run is
+  [46194379125](https://github.com/Connacri/Appointment/actions/runs/46194379125).
+- Android ABI cross-compilation passed for the codec commit in
+  [run 46194331662](https://github.com/Connacri/Appointment/actions/runs/46194331662);
+  the formatted follow-up run must be checked before claiming parity.
