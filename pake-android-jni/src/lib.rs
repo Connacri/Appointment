@@ -483,8 +483,8 @@ mod tests {
     #[test]
     fn invalidating_invite_removes_its_in_flight_verifier_session() {
         let pin = b"0123456789";
-        let context = PakeContext::generate(b"joining-device", b"inviting-device", b"workspace-1")
-            .unwrap();
+        let context =
+            PakeContext::generate(b"joining-device", b"inviting-device", b"workspace-1").unwrap();
         let joiner_context = PakeContext::decode(&context.encode().unwrap()).unwrap();
         let invite = PakeInvite::create(pin, context).unwrap();
         let (share_p, _joiner) = PakeJoinerSession::start(pin, &joiner_context).unwrap();
@@ -502,7 +502,10 @@ mod tests {
 
         invalidate_invite_locked(&mut registry, 11);
 
-        assert!(registry.is_empty(), "invite and dependent verifier must be invalidated together");
+        assert!(
+            registry.is_empty(),
+            "invite and dependent verifier must be invalidated together"
+        );
     }
 
     #[test]
