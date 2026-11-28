@@ -653,3 +653,15 @@ Important limits remain:
 Do not claim complete global read-only enforcement or production multi-device authorization
 until the remaining UI surfaces, durable repositories and shared authority have passed their
 respective regression and integration tests.
+
+
+## 2026-11-28 continuation audit — verified deltas
+
+The earlier baseline and phase plan above remain historical context. The following corrections apply to the current repository state:
+
+- **Native conflict lifecycle:** Windows SQLite now contains a transactional local `resolve_p2p_booking_conflict` command and inbound decision application. The local transaction validates both source events/frontiers, applies cancellation projections, writes Outbox and immutable P2P cancellation/decision events, and updates the durable conflict snapshot atomically. Inbound application validates source references, cancellation markers, causal inclusion and resolved cancellation frontiers; unresolved prerequisites leave the conflict pending.
+- **Split-page delivery:** IndexedDB and native logic now address the case where the original conflict snapshot is not present when a peer receives source booking events, cancellation events and the decision across one or multiple pages. IndexedDB recent fixes also isolate resolution markers from booking business payloads and Outbox data. Regression source has been added, but physical cross-platform convergence and CI on the latest commits still need verification.
+- **Android PAKE bridge:** `pake-android-jni` now exports the shared Rust PAKE core through JNI; `PakeCorePlugin.java` exposes a Capacitor plugin registered by `MainActivity`; Gradle invokes `cargo ndk` with pinned NDK 27.2.12479018 for arm64-v8a and armeabi-v7a. This is native bridge integration only. No user-facing invitation/join flow, discovery orchestration, signed membership admission or production pairing has been demonstrated.
+- **Windows PAKE remains open:** the Windows native crate does not yet link `pake-core` and has no audited opaque C ABI. Keep Windows↔Android pairing blocked until both platforms use the same PAKE state machine and test vectors.
+- **Topology rule clarification:** a discovered peer is untrusted metadata. Its presence should prompt the already-authorized installation to offer an explicit invite; it must not by itself switch mutation policy to `MULTI_DEVICE`. The ten-digit PIN is displayed only by the inviter and entered on the joining installation. The transition is eligible only after mutual PAKE confirmation, explicit inviter approval and durable signed membership admission.
+- **Revised immediate work:** first define the signed establishment-scoped membership/admission event and durable registry contract (epoch/CAS, revocation, recovery and concurrent-admin governance); in parallel prepare the Windows opaque C ABI. Then connect Android UI orchestration and Windows PAKE integration. No business replication before signed membership and authenticated transport are operational.
