@@ -29,7 +29,11 @@ import {
   reconstructP2pBookingConflictFromDecision,
   type BookingConflictSnapshot,
 } from '../services/p2p/bookingConflictDetection';
-import { validateDeviceRegistry, type DeviceRegistry } from '../services/p2p/deviceTopology';
+import {
+  createInitialSingleDeviceRegistry,
+  validateDeviceRegistry,
+  type DeviceRegistry,
+} from '../services/p2p/deviceTopology';
 import {
   createP2pEvent,
   getP2pRecordState,
@@ -2090,13 +2094,28 @@ class IndexedDbStore {
     await this.openStore();
     if (!this.idb) throw new Error('Device registry requires durable IndexedDB storage.');
     const tx = this.idb.transaction(['p2pMeta'], 'readonly');
+    const store = tx.objectStore('p2pMeta');
     const key = `deviceRegistry:${workspaceId}:${establishmentId}`;
-    const request = tx.objectStore('p2pMeta').get(key);
-    const value = await new Promise<DeviceRegistry | null>((resolve, reject) => {
-      request.onsuccess = () => resolve((request.result as { value?: DeviceRegistry } | undefined)?.value ?? null);
-      request.onerror = () => reject(request.error ?? new Error('Device registry read failed.'));
-    });
+    const markerKey = `deviceRegistryInitialized:${workspaceId}:${establishmentId}`;
+    const request = store.get(key);
+    const markerRequest = store.get(markerKey);
+    const [value, marker] = await Promise.all([
+      new Promise<DeviceRegistry | null>((resolve, reject) => {
+        request.onsuccess = () => resolve((request.result as { value?: DeviceRegistry } | undefined)?.value ?? null);
+        request.onerror = () => reject(request.error ?? new Error('Device registry read failed.'));
+      }),
+      new Promise<{ workspaceId?: string; establishmentId?: string } | null>((resolve, reject) => {
+        markerRequest.onsuccess = () => resolve((markerRequest.result as { value?: { workspaceId?: string; establishmentId?: string } } | undefined)?.value ?? null);
+        markerRequest.onerror = () => reject(markerRequest.error ?? new Error('Device registry initialization marker read failed.'));
+      }),
+    ]);
     await waitForTransactionCompletion(tx, 'getDeviceRegistry');
+    if (marker && (marker.workspaceId !== workspaceId || marker.establishmentId !== establishmentId)) {
+      throw new Error('Stored device registry initialization marker scope mismatch.');
+    }
+    if (!value && marker) {
+      throw new Error('Device registry is missing after initialization; automatic re-enrollment is forbidden.');
+    }
     if (value) {
       validateDeviceRegistry(value);
       if (value.workspaceId !== workspaceId || value.establishmentId !== establishmentId) {
@@ -2119,14 +2138,22 @@ class IndexedDbStore {
     await this.openStore();
     if (!this.idb) throw new Error('Device registry requires durable IndexedDB storage.');
     const key = `deviceRegistry:${registry.workspaceId}:${registry.establishmentId}`;
+    const markerKey = `deviceRegistryInitialized:${registry.workspaceId}:${registry.establishmentId}`;
     const tx = this.createStrictTransaction(['p2pMeta']);
     const store = tx.objectStore('p2pMeta');
     const request = store.get(key);
+    const markerRequest = store.get(markerKey);
+    let current: DeviceRegistry | null = null;
+    let marker: { workspaceId?: string; establishmentId?: string; firstDeviceId?: string; initializedAt?: string } | null = null;
+    let currentLoaded = false;
+    let markerLoaded = false;
     let validationError: Error | null = null;
-    request.onsuccess = () => {
-      const current = (request.result as { value?: DeviceRegistry } | undefined)?.value ?? null;
-      if (expectedEpoch === null) {
-        if (current) validationError = new Error('Device registry already exists; refusing overwrite.');
+    const validateAndWrite = () => {
+      if (!currentLoaded || !markerLoaded) return;
+      if (marker && (marker.workspaceId !== registry.workspaceId || marker.establishmentId !== registry.establishmentId)) {
+        validationError = new Error('Device registry initialization marker scope mismatch.');
+      } else if (expectedEpoch === null) {
+        if (current || marker) validationError = new Error('Device registry already exists or was initialized; refusing re-enrollment.');
         else if (registry.epoch !== 1) validationError = new Error('Initial device registry epoch must be 1.');
       } else if (!current || current.epoch !== expectedEpoch || registry.epoch !== expectedEpoch + 1) {
         validationError = new Error('Device registry epoch changed; reload before retrying.');
@@ -2136,13 +2163,58 @@ class IndexedDbStore {
         return;
       }
       store.put({ key, value: registry });
+      if (!marker) {
+        store.put({
+          key: markerKey,
+          value: {
+            schemaVersion: 1,
+            workspaceId: registry.workspaceId,
+            establishmentId: registry.establishmentId,
+            firstDeviceId: registry.devices.find((device) => device.authorization === 'active')?.deviceId ?? '',
+            initializedAt: registry.updatedAt,
+          },
+        });
+      }
+    };
+    request.onsuccess = () => {
+      current = (request.result as { value?: DeviceRegistry } | undefined)?.value ?? null;
+      currentLoaded = true;
+      validateAndWrite();
+    };
+    markerRequest.onsuccess = () => {
+      marker = (markerRequest.result as { value?: typeof marker } | undefined)?.value ?? null;
+      markerLoaded = true;
+      validateAndWrite();
     };
     request.onerror = () => tx.abort();
+    markerRequest.onerror = () => tx.abort();
     try {
       await waitForTransactionCompletion(tx, 'putDeviceRegistry');
     } catch (error) {
       if (validationError) throw validationError;
       throw error;
+    }
+  }
+
+  /**
+   * Atomically bootstrap the first local device in SINGLE_DEVICE mode. Concurrent
+   * tabs race through the same IndexedDB compare-and-swap; only one can initialize.
+   */
+  public async initializeSingleDeviceRegistry(
+    workspaceId: string,
+    establishmentId: string,
+    deviceId: string,
+  ): Promise<DeviceRegistry> {
+    const existing = await this.getDeviceRegistry(workspaceId, establishmentId);
+    if (existing) return existing;
+    const registry = createInitialSingleDeviceRegistry(workspaceId, establishmentId, deviceId);
+    try {
+      await this.putDeviceRegistry(registry, null);
+      return registry;
+    } catch (writeError) {
+      const winner = await this.getDeviceRegistry(workspaceId, establishmentId).catch(() => null);
+      if (winner) return winner;
+      throw writeError;
     }
   }
 
