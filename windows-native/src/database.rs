@@ -3904,14 +3904,13 @@ mod tests {
                 >= 3
         );
         assert_eq!(db.pending_outbox("w-1", 10).unwrap().len(), 2);
-        assert!(
-            db.get_booking("w-1", &first.id)
-                .unwrap()
-                .unwrap()
-                .extra_fields
-                .get("p2pConflictResolutionId")
-                .is_none()
-        );
+        assert!(db
+            .get_booking("w-1", &first.id)
+            .unwrap()
+            .unwrap()
+            .extra_fields
+            .get("p2pConflictResolutionId")
+            .is_none());
         let mut outbox_statement = db
             .connection
             .prepare("SELECT payload FROM outbox WHERE workspace_id='w-1' AND entity='booking'")
@@ -3920,8 +3919,7 @@ mod tests {
             .query_map([], |row| row.get::<_, String>(0))
             .unwrap();
         for row in outbox_rows {
-            let payload: serde_json::Value =
-                serde_json::from_str(&row.unwrap()).unwrap();
+            let payload: serde_json::Value = serde_json::from_str(&row.unwrap()).unwrap();
             assert!(payload.get("p2pConflictResolutionId").is_none());
         }
     }
@@ -3972,8 +3970,7 @@ mod tests {
 
             let mut cancellation_payload = serde_json::to_value(&second).unwrap();
             cancellation_payload["status"] = serde_json::json!("cancelled");
-            cancellation_payload["p2pConflictResolutionId"] =
-                serde_json::json!(conflict.id);
+            cancellation_payload["p2pConflictResolutionId"] = serde_json::json!(conflict.id);
             let cancellation = remote_event(
                 "node-c",
                 1,
@@ -4026,12 +4023,10 @@ mod tests {
             assert_eq!(pending[0].id, conflict_id);
             let cancelled_booking = db.get_booking("w-1", &second_id).unwrap().unwrap();
             assert_eq!(cancelled_booking.status, BookingStatus::Cancelled);
-            assert!(
-                cancelled_booking
-                    .extra_fields
-                    .get("p2pConflictResolutionId")
-                    .is_none()
-            );
+            assert!(cancelled_booking
+                .extra_fields
+                .get("p2pConflictResolutionId")
+                .is_none());
 
             db.connection
                 .execute_batch(
