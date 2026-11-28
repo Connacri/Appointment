@@ -833,7 +833,7 @@ mod tests {
         draft.previous_actor_event_id = Some([3; 32]);
         draft.causal_frontier = vec![
             MembershipFrontierEntry {
-                device_id: b"device-a".to_vec(),
+                device_id: b"device-z".to_vec(),
                 sequence: 1,
             },
             MembershipFrontierEntry {
@@ -841,7 +841,7 @@ mod tests {
                 sequence: 1,
             },
             MembershipFrontierEntry {
-                device_id: b"device-z".to_vec(),
+                device_id: b"device-a".to_vec(),
                 sequence: 1,
             },
         ];
