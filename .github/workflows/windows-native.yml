@@ -1,9 +1,16 @@
 name: Windows Native (Rust)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "windows-native/**"
+      - "pake-core/**"
+      - ".github/workflows/windows-native.yml"
   pull_request:
     paths:
       - "windows-native/**"
+      - "pake-core/**"
       - ".github/workflows/windows-native.yml"
   workflow_dispatch:
 
