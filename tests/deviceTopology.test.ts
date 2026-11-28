@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildSingleDeviceTransition,
+  createInitialSingleDeviceRegistry,
   evaluateMutationAvailability,
   validateDeviceRegistry,
   type DeviceRegistry,
@@ -25,6 +26,28 @@ const ready = {
   coreDataHydrated: true,
   integrityChecksPassed: true,
 };
+
+test('creates a valid offline first-run single-device registry', () => {
+  const initial = createInitialSingleDeviceRegistry(
+    'workspace-local',
+    'establishment-1',
+    'device-first',
+    '2026-11-28T20:00:00.000Z',
+  );
+  assert.equal(initial.deploymentMode, 'SINGLE_DEVICE');
+  assert.equal(initial.epoch, 1);
+  assert.equal(initial.singleDeviceId, 'device-first');
+  assert.deepEqual(initial.devices, [{
+    deviceId: 'device-first',
+    role: 'admin',
+    authorization: 'active',
+    registeredAt: '2026-11-28T20:00:00.000Z',
+  }]);
+  assert.doesNotThrow(() => validateDeviceRegistry(initial));
+  assert.throws(() => createInitialSingleDeviceRegistry('', 'establishment-1', 'device-first'), /requires workspace/);
+  assert.throws(() => createInitialSingleDeviceRegistry('workspace-local', '', 'device-first'), /requires workspace/);
+  assert.throws(() => createInitialSingleDeviceRegistry('workspace-local', 'establishment-1', ''), /requires workspace/);
+});
 
 test('validates a multi-device registry and unique identities', () => {
   assert.doesNotThrow(() => validateDeviceRegistry(registry));
