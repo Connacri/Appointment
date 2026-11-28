@@ -8,6 +8,19 @@ use crate::p2p::{
     BookingConflictResolution, BookingConflictSnapshot, P2pEvent, P2pOperation, P2pRecordState,
 };
 
+/// Validated operator input for one atomic local booking-conflict resolution.
+#[derive(Debug, Clone, Copy)]
+pub struct BookingConflictResolutionCommand<'a> {
+    pub workspace_id: &'a str,
+    pub conflict_id: &'a str,
+    pub decision: &'a str,
+    pub chosen_booking_id: Option<&'a str>,
+    pub node_id: &'a str,
+    pub actor_id: &'a str,
+    pub reason: &'a str,
+    pub resolved_at: &'a str,
+}
+
 #[path = "database_entities.rs"]
 mod database_entities;
 #[path = "database_p2p.rs"]
@@ -961,15 +974,18 @@ impl PmsDatabase {
     /// is committed by one SQLite transaction.
     pub fn resolve_p2p_booking_conflict(
         &mut self,
-        workspace_id: &str,
-        conflict_id: &str,
-        decision: &str,
-        chosen_booking_id: Option<&str>,
-        node_id: &str,
-        actor_id: &str,
-        reason: &str,
-        resolved_at: &str,
+        command: BookingConflictResolutionCommand<'_>,
     ) -> Result<BookingConflictSnapshot, String> {
+        let BookingConflictResolutionCommand {
+            workspace_id,
+            conflict_id,
+            decision,
+            chosen_booking_id,
+            node_id,
+            actor_id,
+            reason,
+            resolved_at,
+        } = command;
         if workspace_id.trim().is_empty()
             || conflict_id.trim().is_empty()
             || node_id.trim().is_empty()
@@ -3807,16 +3823,16 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'injected local resolution failure'); END;",
             )
             .unwrap();
-        let failed = db.resolve_p2p_booking_conflict(
-            "w-1",
-            &conflict.id,
-            "reject_both",
-            None,
-            "node-c",
-            "user-1",
-            "Both overlapping bookings must be rejected",
-            "2026-11-28T22:20:00Z",
-        );
+        let failed = db.resolve_p2p_booking_conflict(BookingConflictResolutionCommand {
+            workspace_id: "w-1",
+            conflict_id: &conflict.id,
+            decision: "reject_both",
+            chosen_booking_id: None,
+            node_id: "node-c",
+            actor_id: "user-1",
+            reason: "Both overlapping bookings must be rejected",
+            resolved_at: "2026-11-28T22:20:00Z",
+        });
         assert!(failed.is_err());
         assert_eq!(
             db.get_booking("w-1", &first.id).unwrap().unwrap().status,
@@ -3841,16 +3857,16 @@ mod tests {
             .unwrap();
 
         let resolved = db
-            .resolve_p2p_booking_conflict(
-                "w-1",
-                &conflict.id,
-                "reject_both",
-                None,
-                "node-c",
-                "user-1",
-                "Both overlapping bookings must be rejected",
-                "2026-11-28T22:20:01Z",
-            )
+            .resolve_p2p_booking_conflict(BookingConflictResolutionCommand {
+                workspace_id: "w-1",
+                conflict_id: &conflict.id,
+                decision: "reject_both",
+                chosen_booking_id: None,
+                node_id: "node-c",
+                actor_id: "user-1",
+                reason: "Both overlapping bookings must be rejected",
+                resolved_at: "2026-11-28T22:20:01Z",
+            })
             .unwrap();
         assert_eq!(resolved.status, "rejected");
         let resolution = resolved.resolution.as_ref().unwrap();
@@ -3909,8 +3925,7 @@ mod tests {
             .unwrap()
             .unwrap()
             .extra_fields
-            .get("p2pConflictResolutionId")
-            .is_none());
+            ! .contains_key("p2pConflictResolutionId"));
         let mut outbox_statement = db
             .connection
             .prepare("SELECT payload FROM outbox WHERE workspace_id='w-1' AND entity='booking'")
@@ -4025,8 +4040,7 @@ mod tests {
             assert_eq!(cancelled_booking.status, BookingStatus::Cancelled);
             assert!(cancelled_booking
                 .extra_fields
-                .get("p2pConflictResolutionId")
-                .is_none());
+                ! .contains_key("p2pConflictResolutionId"));
 
             db.connection
                 .execute_batch(
