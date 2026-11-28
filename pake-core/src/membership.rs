@@ -359,11 +359,18 @@ impl MembershipEvent {
     pub fn verify_signatures(
         &self,
         trusted_keys: &[TrustedMembershipKey],
-        active_admin_count: usize,
     ) -> Result<usize, MembershipError> {
         if trusted_keys.is_empty() {
             return Err(MembershipError::InsufficientSignatures);
         }
+        let active_admin_count = if self.draft.kind == MembershipEventKind::RemoveAdmin {
+            trusted_keys
+                .len()
+                .checked_sub(1)
+                .ok_or(MembershipError::InsufficientSignatures)?
+        } else {
+            trusted_keys.len()
+        };
         if matches!(
             self.draft.kind,
             MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
@@ -1033,7 +1040,7 @@ mod tests {
             public_key: admin_public_key,
         }];
 
-        assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
+        assert_eq!(event.verify_signatures(&trusted).unwrap(), 1);
         let encoded = event.encode().unwrap();
         assert_eq!(MembershipEvent::decode(&encoded).unwrap(), event);
     }
@@ -1060,17 +1067,17 @@ mod tests {
             public_key: admin_public_key,
         }];
 
-        assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
+        assert_eq!(event.verify_signatures(&trusted).unwrap(), 1);
         let wrong_admin_set = [TrustedMembershipKey {
             device_id: b"other-device".to_vec(),
             public_key: admin_public_key,
         }];
         assert_eq!(
-            event.verify_signatures(&wrong_admin_set, 1),
+            event.verify_signatures(&wrong_admin_set),
             Err(MembershipError::AdminSetMismatch)
         );
         assert_eq!(
-            event.verify_signatures(&[], 1),
+            event.verify_signatures(&[]),
             Err(MembershipError::InsufficientSignatures)
         );
         let mut tampered = event.encode().unwrap();
@@ -1148,14 +1155,14 @@ mod tests {
             .with_signature(b"device-root".to_vec(), admin_signature)
             .unwrap();
         assert_eq!(
-            event.verify_signatures(&trusted, 1),
+            event.verify_signatures(&trusted),
             Err(MembershipError::RecoveryProofRequired)
         );
         let recovery_signature: Signature = recovery_key.sign(&event.recovery_proof_bytes());
         let recovery_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
             recovery_signature.to_bytes().into();
         let event = event.with_recovery_proof(recovery_signature).unwrap();
-        assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
+        assert_eq!(event.verify_signatures(&trusted).unwrap(), 1);
         assert_eq!(
             MembershipEvent::decode(&event.encode().unwrap()).unwrap(),
             event
@@ -1210,14 +1217,14 @@ mod tests {
             .with_signature(b"admin-a".to_vec(), actor_signature)
             .unwrap();
         assert_eq!(
-            target_signed.verify_signatures(&trusted, 1),
+            target_signed.verify_signatures(&trusted),
             Err(MembershipError::UnknownSigner)
         );
 
         let actor_signed = event
             .with_signature(b"admin-a".to_vec(), actor_signature)
             .unwrap();
-        assert_eq!(actor_signed.verify_signatures(&trusted, 1).unwrap(), 1);
+        assert_eq!(actor_signed.verify_signatures(&trusted).unwrap(), 1);
     }
 
     #[test]
