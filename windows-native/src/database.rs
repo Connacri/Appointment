@@ -1476,10 +1476,22 @@ fn reconcile_booking_conflicts_in_transaction(
         if !is_booking_conflict_superseded(&conflict, &pair_events) {
             continue;
         }
-        let replacement_ids = maximal_events(&pair_events)
-            .into_iter()
+        // Causal frontiers are per booking record. A later event for the
+        // second booking may causally include the first booking's event in its
+        // workspace clock; it must not erase that independent booking frontier.
+        let first_events = pair_events.iter()
+            .filter(|event| event.entity_id == conflict.first_booking_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        let second_events = pair_events.iter()
+            .filter(|event| event.entity_id == conflict.second_booking_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut replacement_ids = maximal_events(&first_events).into_iter()
+            .chain(maximal_events(&second_events))
             .map(|event| event.event_id)
             .collect::<Vec<_>>();
+        replacement_ids.sort();
         conflict.status = "superseded".into();
         conflict.superseded_at = Some(superseded_at.clone());
         conflict.superseded_by_event_ids = Some(replacement_ids);
