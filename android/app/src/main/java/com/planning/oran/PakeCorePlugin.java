@@ -102,7 +102,20 @@ public final class PakeCorePlugin extends Plugin {
     }
 
     private static long parseHandle(PluginCall call, String key) {
-        return Long.parseUnsignedLong(requiredString(call, key), 16);
+        String value = requiredString(call, key);
+        if (value.length() > 16) {
+            throw new IllegalArgumentException(key + " exceeds the native handle width");
+        }
+        for (int index = 0; index < value.length(); index++) {
+            char digit = value.charAt(index);
+            boolean hexadecimal = (digit >= '0' && digit <= '9')
+                || (digit >= 'a' && digit <= 'f')
+                || (digit >= 'A' && digit <= 'F');
+            if (!hexadecimal) {
+                throw new IllegalArgumentException(key + " must be an unsigned hexadecimal handle");
+            }
+        }
+        return Long.parseUnsignedLong(value, 16);
     }
 
     private static void reject(PluginCall call, String operation, Exception error) {
