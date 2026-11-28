@@ -1583,6 +1583,8 @@ class IndexedDbStore {
               };
               pendingRequest.onerror = abort;
             };
+            applyPendingConflicts();
+          };
           const pendingFrontiers: Array<{ entityId: string }> = [];
           const loadFrontier = (entityId: string, done: () => void): void => {
             const request = tx.objectStore('p2pRecordFrontiers').get([batch.workspaceId, 'booking', entityId]);
