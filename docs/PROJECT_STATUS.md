@@ -7,8 +7,8 @@
 ## 1. Current verified repository snapshot
 
 - Previous verified release: `v1.2.38` (workflow `46189949698`, completed successfully on 2026-11-28; signed Android APK/AAB, native Windows x64 package and GitHub Release published).
-- Latest code HEAD verified for this handoff: `e81b5ed7663e65eb0936ff413e13871b0149bf76` — `chore(release): v1.2.39`.
-- Current release candidate: `v1.2.39`; workflow `46190094324` is building Android and Windows artifacts after all required quality gates passed.
+- Latest audited code HEAD before this status update: `e3033f5c3a3f2593f761b8d0b7816f07a95980cc` — `docs(p2p): record enrollment implementation audit`.
+- Release `v1.2.39` was published successfully by workflow `46190094324`: all required quality gates, signed Android APK/AAB, native Windows EXE and GitHub Release publication passed.
 - Recent implementation includes the Rust overlap detector, deterministic cross-runtime conflict IDs, date parsing parity, SQLite schema v10 conflict snapshots and transactional supersession.
 - GitHub open issues: none returned by the repository query; issue #31 is closed but its cross-platform recovery acceptance criteria remain incomplete.
 - GitHub open pull requests: none returned by the repository query. Historical PRs #27–#29 were closed without merge; do not count them as implementation evidence.
@@ -159,6 +159,15 @@ At the start of every new conversation or agent session:
 - Production release run `46071173225` failed at native Windows Clippy because `malformed` at `windows-native/src/p2p.rs:650` was unnecessarily declared `mut`. The correction is included in the current follow-up commit; rerun evidence is pending. Rust tests/formatting and Android packaging passed in the original run; Windows build and release publication were skipped.
 - Native conflict audit: `p2p_record_frontiers` stores per-record causal frontiers only. `apply_received_p2p_batch` does not invoke `detect_p2p_booking_conflicts`; no SQLite business-conflict registry/migration or native resolution path was found. The pure detector is not durable lifecycle support.
 - Next actions: verify the Clippy fix in the Windows release workflow; implement durable SQLite booking-conflict lifecycle and native resolution parity; keep cross-platform recovery issue #31 open in the engineering register until acceptance is demonstrated.
+
+
+### 2026-11-28 — PIN enrollment implementation audit
+- Revalidated `main`; release workflow `46190094324` completed successfully, including regression tests, production build, TypeScript, data contract, P2P mutation boundary, signed Android APK/AAB, native Windows EXE and GitHub Release publication (`v1.2.39`).
+- Current discovery is presence-only: Windows Rust multicast + Win32 event loop and Android Capacitor multicast plugin. Both announce an installation UUID and sanitized device name; neither proves workspace membership or device identity.
+- `LanDiscoveryStatus.tsx` only displays peers. It does not call AppContext, trigger `MULTI_DEVICE_PENDING`, create PIN invitations or initiate pairing. The current topology contract has no pending runtime state or signed membership event chain.
+- No interoperable PAKE implementation or persistent device signing-key enrollment is present in the current Rust/Android dependency stacks. Do not add a custom handshake or display a PIN as if it were a secure admission mechanism.
+- Commit `e3033f5c3a3f2593f761b8d0b7816f07a95980cc` records this audit and the required implementation order in `docs/ARCHITECTURE.md`.
+- Next: select and verify a vetted PAKE/key-agreement implementation interoperable between Windows and Android; then add persistent device signing keys and signed establishment-scoped membership events before connecting PIN invites to discovery/AppContext. Keep all shared business mutations and P2P replication fail-closed until durable admission is proven.
 
 ---
 
