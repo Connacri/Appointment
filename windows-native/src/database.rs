@@ -5,8 +5,7 @@ use uuid::Uuid;
 use crate::domain::Booking;
 use crate::p2p::{
     detect_p2p_booking_conflicts, is_booking_conflict_superseded, maximal_events, record_state,
-    BookingConflictResolution, BookingConflictSnapshot, P2pEvent, P2pOperation,
-    P2pRecordState,
+    BookingConflictResolution, BookingConflictSnapshot, P2pEvent, P2pOperation, P2pRecordState,
 };
 
 #[path = "database_entities.rs"]
@@ -1556,7 +1555,6 @@ fn reconcile_booking_conflicts_in_transaction(
     Ok(())
 }
 
-
 fn event_clock_includes(event: &P2pEvent, referenced_event_id: &str) -> bool {
     let Some((node_id, sequence)) = referenced_event_id.rsplit_once(':') else {
         return false;
@@ -1608,7 +1606,9 @@ fn materialize_conflicts_for_received_decisions(
             )
             .map_err(|error| error.to_string())?;
         let rows = statement
-            .query_map(params![workspace_id, conflict_id], |row| row.get::<_, String>(0))
+            .query_map(params![workspace_id, conflict_id], |row| {
+                row.get::<_, String>(0)
+            })
             .map_err(|error| error.to_string())?;
         let mut decision_events = Vec::new();
         for row in rows {
@@ -1641,7 +1641,11 @@ fn materialize_conflicts_for_received_decisions(
             continue;
         };
         if source_ids.len() != 2
-            || source_ids.iter().collect::<std::collections::BTreeSet<_>>().len() != 2
+            || source_ids
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != 2
         {
             continue;
         }
@@ -1658,9 +1662,11 @@ fn materialize_conflicts_for_received_decisions(
                 )
                 .optional()
                 .map_err(|error| error.to_string())?;
-            let Some(raw) = raw else { valid_sources = false; break };
-            let source: P2pEvent =
-                serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+            let Some(raw) = raw else {
+                valid_sources = false;
+                break;
+            };
+            let source: P2pEvent = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
             if source.workspace_id != workspace_id
                 || source.entity != "booking"
                 || source.operation != P2pOperation::Upsert
@@ -1745,7 +1751,9 @@ fn apply_booking_conflict_resolutions_in_transaction(
             )
             .map_err(|error| error.to_string())?;
         let event_rows = event_statement
-            .query_map(params![workspace_id, conflict.id], |row| row.get::<_, String>(0))
+            .query_map(params![workspace_id, conflict.id], |row| {
+                row.get::<_, String>(0)
+            })
             .map_err(|error| error.to_string())?;
         let mut resolution_events = Vec::new();
         for row in event_rows {
@@ -1763,15 +1771,27 @@ fn apply_booking_conflict_resolutions_in_transaction(
         if event.operation != P2pOperation::Upsert {
             continue;
         }
-        let Some(payload) = event.payload.as_ref().and_then(serde_json::Value::as_object) else {
+        let Some(payload) = event
+            .payload
+            .as_ref()
+            .and_then(serde_json::Value::as_object)
+        else {
             continue;
         };
 
         let string_field = |name: &str| payload.get(name).and_then(serde_json::Value::as_str);
-        let Some(reason) = string_field("reason") else { continue };
-        let Some(resolved_at) = string_field("resolvedAt") else { continue };
-        let Some(actor_node_id) = string_field("actorNodeId") else { continue };
-        let Some(decision) = string_field("decision") else { continue };
+        let Some(reason) = string_field("reason") else {
+            continue;
+        };
+        let Some(resolved_at) = string_field("resolvedAt") else {
+            continue;
+        };
+        let Some(actor_node_id) = string_field("actorNodeId") else {
+            continue;
+        };
+        let Some(decision) = string_field("decision") else {
+            continue;
+        };
         let chosen_booking_id = payload
             .get("chosenBookingId")
             .and_then(serde_json::Value::as_str)
@@ -1795,18 +1815,26 @@ fn apply_booking_conflict_resolutions_in_transaction(
         else {
             continue;
         };
-        let supplied_source_ids = source_ids.iter().map(String::as_str).collect::<std::collections::BTreeSet<_>>();
+        let supplied_source_ids = source_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
 
         let expected_cancelled_ids = match decision {
             "keep_booking" => {
-                let Some(chosen) = chosen_booking_id.as_deref() else { continue };
+                let Some(chosen) = chosen_booking_id.as_deref() else {
+                    continue;
+                };
                 if chosen != conflict.first_booking_id && chosen != conflict.second_booking_id {
                     continue;
                 }
-                [conflict.first_booking_id.as_str(), conflict.second_booking_id.as_str()]
-                    .into_iter()
-                    .filter(|id| *id != chosen)
-                    .collect::<std::collections::BTreeSet<_>>()
+                [
+                    conflict.first_booking_id.as_str(),
+                    conflict.second_booking_id.as_str(),
+                ]
+                .into_iter()
+                .filter(|id| *id != chosen)
+                .collect::<std::collections::BTreeSet<_>>()
             }
             "reject_both" if payload.get("chosenBookingId") == Some(&serde_json::Value::Null) => [
                 conflict.first_booking_id.as_str(),
@@ -1842,8 +1870,14 @@ fn apply_booking_conflict_resolutions_in_transaction(
             continue;
         };
 
-        let cancelled_set = cancelled_ids.iter().map(String::as_str).collect::<std::collections::BTreeSet<_>>();
-        let cancellation_set = cancellation_event_ids.iter().map(String::as_str).collect::<std::collections::BTreeSet<_>>();
+        let cancelled_set = cancelled_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        let cancellation_set = cancellation_event_ids
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
         if event.workspace_id != workspace_id
             || event.entity_id != conflict.id
             || actor_node_id != event.node_id
@@ -1860,7 +1894,9 @@ fn apply_booking_conflict_resolutions_in_transaction(
             || cancellation_event_ids.len() != expected_cancelled_ids.len()
             || cancellation_set.len() != cancellation_event_ids.len()
             || !source_ids.iter().all(|id| event_clock_includes(&event, id))
-            || !cancellation_event_ids.iter().all(|id| event_clock_includes(&event, id))
+            || !cancellation_event_ids
+                .iter()
+                .all(|id| event_clock_includes(&event, id))
         {
             continue;
         }
@@ -1879,7 +1915,10 @@ fn apply_booking_conflict_resolutions_in_transaction(
                 )
                 .optional()
                 .map_err(|error| error.to_string())?;
-            let Some(raw) = raw else { source_valid = false; break };
+            let Some(raw) = raw else {
+                source_valid = false;
+                break;
+            };
             let source: P2pEvent = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
             if source.entity != "booking"
                 || source.entity_id != *booking_id
@@ -1894,7 +1933,8 @@ fn apply_booking_conflict_resolutions_in_transaction(
         }
 
         let mut prerequisites_ready = true;
-        for (booking_id, cancellation_id) in cancelled_ids.iter().zip(cancellation_event_ids.iter()) {
+        for (booking_id, cancellation_id) in cancelled_ids.iter().zip(cancellation_event_ids.iter())
+        {
             let raw: Option<String> = tx
                 .query_row(
                     "SELECT event_json FROM p2p_events WHERE workspace_id=?1 AND event_id=?2",
@@ -1903,16 +1943,22 @@ fn apply_booking_conflict_resolutions_in_transaction(
                 )
                 .optional()
                 .map_err(|error| error.to_string())?;
-            let Some(raw) = raw else { prerequisites_ready = false; break };
+            let Some(raw) = raw else {
+                prerequisites_ready = false;
+                break;
+            };
             let cancellation: P2pEvent =
                 serde_json::from_str(&raw).map_err(|error| error.to_string())?;
             if cancellation.workspace_id != workspace_id
                 || cancellation.entity != "booking"
                 || cancellation.entity_id != *booking_id
                 || cancellation.operation != P2pOperation::Upsert
-                || cancellation.payload.as_ref()
+                || cancellation
+                    .payload
+                    .as_ref()
                     .and_then(|value| value.get("status"))
-                    .and_then(serde_json::Value::as_str) != Some("cancelled")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("cancelled")
             {
                 prerequisites_ready = false;
                 break;
@@ -1937,7 +1983,10 @@ fn apply_booking_conflict_resolutions_in_transaction(
             }
             let frontier_events: Vec<P2pEvent> =
                 serde_json::from_str(&frontier_json).map_err(|error| error.to_string())?;
-            if !frontier_events.iter().any(|item| item.event_id == *cancellation_id) {
+            if !frontier_events
+                .iter()
+                .any(|item| item.event_id == *cancellation_id)
+            {
                 prerequisites_ready = false;
                 break;
             }
@@ -1966,7 +2015,12 @@ fn apply_booking_conflict_resolutions_in_transaction(
         }
 
         let mut snapshot = conflict.clone();
-        snapshot.status = if decision == "keep_booking" { "resolved" } else { "rejected" }.into();
+        snapshot.status = if decision == "keep_booking" {
+            "resolved"
+        } else {
+            "rejected"
+        }
+        .into();
         snapshot.resolution = Some(BookingConflictResolution {
             decision: decision.into(),
             chosen_booking_id,
@@ -3375,11 +3429,12 @@ mod tests {
         assert_eq!(local_server_version, 7);
     }
 
-
     #[test]
     fn inbound_conflict_resolution_waits_for_cancellation_and_commits_atomically() {
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("appointment-conflict-resolution.sqlite3");
+        let path = directory
+            .path()
+            .join("appointment-conflict-resolution.sqlite3");
         let (conflict_id, first_id, second_id, decision, cancellation) = {
             let mut db = PmsDatabase::open(&path).unwrap();
             db.ensure_workspace("w-1", "user-1", "Workspace 1").unwrap();
@@ -3387,31 +3442,55 @@ mod tests {
             let second = overlapping_booking("booking-resolution-b");
             let source_events = [
                 remote_event(
-                    "node-b", 1, &[("node-b", 1)], "booking", &first.id,
-                    P2pOperation::Upsert, Some(serde_json::to_value(&first).unwrap()),
+                    "node-b",
+                    1,
+                    &[("node-b", 1)],
+                    "booking",
+                    &first.id,
+                    P2pOperation::Upsert,
+                    Some(serde_json::to_value(&first).unwrap()),
                 ),
                 remote_event(
-                    "node-b", 2, &[("node-b", 2)], "booking", &second.id,
-                    P2pOperation::Upsert, Some(serde_json::to_value(&second).unwrap()),
+                    "node-b",
+                    2,
+                    &[("node-b", 2)],
+                    "booking",
+                    &second.id,
+                    P2pOperation::Upsert,
+                    Some(serde_json::to_value(&second).unwrap()),
                 ),
             ];
             db.apply_received_p2p_batch(P2pInboundBatch {
-                workspace_id: "w-1", peer_id: "node-b", expected_cursor: 0,
-                next_cursor: 2, events: &source_events,
-            }).unwrap();
-            let conflict = db.list_p2p_booking_conflicts("w-1", Some("pending"), 10)
-                .unwrap().remove(0);
+                workspace_id: "w-1",
+                peer_id: "node-b",
+                expected_cursor: 0,
+                next_cursor: 2,
+                events: &source_events,
+            })
+            .unwrap();
+            let conflict = db
+                .list_p2p_booking_conflicts("w-1", Some("pending"), 10)
+                .unwrap()
+                .remove(0);
 
             let mut cancelled = second.clone();
             cancelled.status = BookingStatus::Cancelled;
             let cancellation = remote_event(
-                "node-c", 1, &[("node-b", 2), ("node-c", 1)],
-                "booking", &second.id, P2pOperation::Upsert,
+                "node-c",
+                1,
+                &[("node-b", 2), ("node-c", 1)],
+                "booking",
+                &second.id,
+                P2pOperation::Upsert,
                 Some(serde_json::to_value(&cancelled).unwrap()),
             );
             let decision = remote_event(
-                "node-c", 2, &[("node-b", 2), ("node-c", 2)],
-                "booking_conflict", &conflict.id, P2pOperation::Upsert,
+                "node-c",
+                2,
+                &[("node-b", 2), ("node-c", 2)],
+                "booking_conflict",
+                &conflict.id,
+                P2pOperation::Upsert,
                 Some(serde_json::json!({
                     "id": conflict.id,
                     "conflictId": conflict.id,
@@ -3433,22 +3512,33 @@ mod tests {
         {
             let mut db = PmsDatabase::open(&path).unwrap();
             db.apply_received_p2p_batch(P2pInboundBatch {
-                workspace_id: "w-1", peer_id: "node-c", expected_cursor: 0,
-                next_cursor: 1, events: std::slice::from_ref(&decision),
-            }).unwrap();
-            let pending = db.list_p2p_booking_conflicts("w-1", Some("pending"), 10).unwrap();
+                workspace_id: "w-1",
+                peer_id: "node-c",
+                expected_cursor: 0,
+                next_cursor: 1,
+                events: std::slice::from_ref(&decision),
+            })
+            .unwrap();
+            let pending = db
+                .list_p2p_booking_conflicts("w-1", Some("pending"), 10)
+                .unwrap();
             assert_eq!(pending.len(), 1);
             assert_eq!(pending[0].id, conflict_id);
 
-            db.connection.execute_batch(
-                "CREATE TRIGGER fail_conflict_resolution
+            db.connection
+                .execute_batch(
+                    "CREATE TRIGGER fail_conflict_resolution
                  BEFORE UPDATE OF status ON p2p_booking_conflicts
                  WHEN NEW.status IN ('resolved','rejected')
-                 BEGIN SELECT RAISE(ABORT, 'injected resolution persistence failure'); END;"
-            ).unwrap();
+                 BEGIN SELECT RAISE(ABORT, 'injected resolution persistence failure'); END;",
+                )
+                .unwrap();
             let failed = db.apply_received_p2p_batch(P2pInboundBatch {
-                workspace_id: "w-1", peer_id: "node-c", expected_cursor: 1,
-                next_cursor: 2, events: std::slice::from_ref(&cancellation),
+                workspace_id: "w-1",
+                peer_id: "node-c",
+                expected_cursor: 1,
+                next_cursor: 2,
+                events: std::slice::from_ref(&cancellation),
             });
             assert!(failed.is_err());
             let cursor: i64 = db.connection.query_row(
@@ -3456,40 +3546,77 @@ mod tests {
                 [], |row| row.get(0)
             ).unwrap();
             assert_eq!(cursor, 1);
-            assert_eq!(db.get_booking("w-1", &second_id).unwrap().unwrap().status, BookingStatus::Confirmed);
-            assert_eq!(db.list_p2p_booking_conflicts("w-1", Some("pending"), 10).unwrap().len(), 1);
-            db.connection.execute_batch("DROP TRIGGER fail_conflict_resolution;").unwrap();
+            assert_eq!(
+                db.get_booking("w-1", &second_id).unwrap().unwrap().status,
+                BookingStatus::Confirmed
+            );
+            assert_eq!(
+                db.list_p2p_booking_conflicts("w-1", Some("pending"), 10)
+                    .unwrap()
+                    .len(),
+                1
+            );
+            db.connection
+                .execute_batch("DROP TRIGGER fail_conflict_resolution;")
+                .unwrap();
 
             // Retry the exact page: cancellation projection, resolution snapshot
             // and peer cursor must commit together.
             db.apply_received_p2p_batch(P2pInboundBatch {
-                workspace_id: "w-1", peer_id: "node-c", expected_cursor: 1,
-                next_cursor: 2, events: std::slice::from_ref(&cancellation),
-            }).unwrap();
-            let resolved = db.list_p2p_booking_conflicts("w-1", Some("resolved"), 10).unwrap();
+                workspace_id: "w-1",
+                peer_id: "node-c",
+                expected_cursor: 1,
+                next_cursor: 2,
+                events: std::slice::from_ref(&cancellation),
+            })
+            .unwrap();
+            let resolved = db
+                .list_p2p_booking_conflicts("w-1", Some("resolved"), 10)
+                .unwrap();
             assert_eq!(resolved.len(), 1);
             assert_eq!(resolved[0].id, conflict_id);
             let resolution = resolved[0].resolution.as_ref().unwrap();
             assert_eq!(resolution.decision, "keep_booking");
-            assert_eq!(resolution.chosen_booking_id.as_deref(), Some(first_id.as_str()));
+            assert_eq!(
+                resolution.chosen_booking_id.as_deref(),
+                Some(first_id.as_str())
+            );
             assert_eq!(resolution.event_id, decision.event_id);
-            assert_eq!(db.get_booking("w-1", &second_id).unwrap().unwrap().status, BookingStatus::Cancelled);
+            assert_eq!(
+                db.get_booking("w-1", &second_id).unwrap().unwrap().status,
+                BookingStatus::Cancelled
+            );
 
             // Exact event replay is idempotent and does not duplicate the event log.
             let replay = [decision.clone(), cancellation.clone()];
-            let report = db.apply_received_p2p_batch(P2pInboundBatch {
-                workspace_id: "w-1", peer_id: "node-c", expected_cursor: 2,
-                next_cursor: 3, events: &replay,
-            }).unwrap();
+            let report = db
+                .apply_received_p2p_batch(P2pInboundBatch {
+                    workspace_id: "w-1",
+                    peer_id: "node-c",
+                    expected_cursor: 2,
+                    next_cursor: 3,
+                    events: &replay,
+                })
+                .unwrap();
             assert_eq!(report.appended_events, 0);
-            assert_eq!(db.list_p2p_booking_conflicts("w-1", Some("resolved"), 10).unwrap().len(), 1);
+            assert_eq!(
+                db.list_p2p_booking_conflicts("w-1", Some("resolved"), 10)
+                    .unwrap()
+                    .len(),
+                1
+            );
         }
 
         // Terminal decision metadata and source history survive a real reopen.
         let reopened = PmsDatabase::open(&path).unwrap();
-        let resolved = reopened.list_p2p_booking_conflicts("w-1", Some("resolved"), 10).unwrap();
+        let resolved = reopened
+            .list_p2p_booking_conflicts("w-1", Some("resolved"), 10)
+            .unwrap();
         assert_eq!(resolved.len(), 1);
-        assert_eq!(resolved[0].resolution.as_ref().unwrap().event_id, decision.event_id);
+        assert_eq!(
+            resolved[0].resolution.as_ref().unwrap().event_id,
+            decision.event_id
+        );
     }
 
     #[test]
