@@ -456,6 +456,21 @@ impl MembershipEvent {
     pub fn encode(&self) -> Result<Vec<u8>, MembershipError> {
         let mut bytes = self.signing_bytes()?;
         validate_signature_order(&self.signatures)?;
+        if self.signatures.is_empty()
+            || !self
+                .signatures
+                .iter()
+                .any(|signature| signature.signer_device_id == self.draft.actor_device_id)
+        {
+            return Err(MembershipError::InvalidSignatureSet);
+        }
+        if matches!(
+            self.draft.kind,
+            MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
+        ) != self.recovery_proof_signature.is_some()
+        {
+            return Err(MembershipError::RecoveryProofRequired);
+        }
         append_bytes(&mut bytes, &self.event_id)?;
         match self.recovery_proof_signature.as_ref() {
             Some(signature) => {
@@ -579,6 +594,20 @@ impl MembershipEvent {
             return Err(MembershipError::InvalidEncoding);
         }
         validate_signature_order(&signatures)?;
+        if signatures.is_empty()
+            || !signatures
+                .iter()
+                .any(|signature| signature.signer_device_id == event.draft.actor_device_id)
+        {
+            return Err(MembershipError::InvalidSignatureSet);
+        }
+        if matches!(
+            kind,
+            MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
+        ) != recovery_proof_signature.is_some()
+        {
+            return Err(MembershipError::RecoveryProofRequired);
+        }
         Ok(Self {
             draft: event.draft,
             event_id,
