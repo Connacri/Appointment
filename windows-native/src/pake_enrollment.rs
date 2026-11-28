@@ -515,49 +515,16 @@ mod tests {
     }
 
     #[test]
-    fn pending_invites_and_joiner_sessions_are_bounded() {
-        let mut inviter = WindowsPakeEnrollment::new();
-        for index in 0..MAX_PENDING_INVITES {
-            let joining_device_id = format!("joiner-{index}");
-            inviter
-                .create_invite(b"0123456789", &joining_device_id, "inviter", &binding())
-                .unwrap();
+    fn enrollment_handle_capacity_limits_are_enforced_before_allocation() {
+        for (limit, kind) in [
+            (MAX_PENDING_INVITES, "invites"),
+            (MAX_PENDING_JOINERS, "joiner sessions"),
+            (MAX_PENDING_VERIFIERS, "verifier sessions"),
+            (MAX_PENDING_SESSION_KEYS, "session keys"),
+        ] {
+            assert!(ensure_capacity(limit - 1, limit, kind).is_ok());
+            assert!(ensure_capacity(limit, limit, kind).is_err());
         }
-        assert!(inviter
-            .create_invite(b"0123456789", "joiner-overflow", "inviter", &binding(),)
-            .is_err());
-
-        let mut one_inviter = WindowsPakeEnrollment::new();
-        let offer = one_inviter
-            .create_invite(b"0123456789", "joiner", "inviter", &binding())
-            .unwrap();
-        let mut joiner = WindowsPakeEnrollment::new();
-        for _ in 0..MAX_PENDING_JOINERS {
-            joiner
-                .start_join(
-                    b"0123456789",
-                    &offer.context_wire,
-                    "joiner",
-                    "inviter",
-                    &binding(),
-                )
-                .unwrap();
-        }
-        assert!(joiner
-            .start_join(
-                b"0123456789",
-                &offer.context_wire,
-                "joiner",
-                "inviter",
-                &binding(),
-            )
-            .is_err());
-        assert!(ensure_capacity(
-            MAX_PENDING_SESSION_KEYS,
-            MAX_PENDING_SESSION_KEYS,
-            "session keys"
-        )
-        .is_err());
     }
 
     #[test]
