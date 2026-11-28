@@ -330,11 +330,18 @@ impl MembershipEvent {
     ) -> Result<usize, MembershipError> {
         let required_signatures =
             required_membership_signatures(self.draft.kind, active_admin_count)?;
-        if required_signatures > trusted_keys.len() {
-            return Err(MembershipError::InsufficientSignatures);
-        }
         if membership_admin_set_digest(trusted_keys)? != self.draft.admin_set_digest {
             return Err(MembershipError::AdminSetMismatch);
+        }
+        let eligible_keys = trusted_keys
+            .iter()
+            .filter(|key| {
+                self.draft.kind != MembershipEventKind::RemoveAdmin
+                    || key.device_id != self.draft.target_device_id
+            })
+            .collect::<Vec<_>>();
+        if required_signatures > eligible_keys.len() {
+            return Err(MembershipError::InsufficientSignatures);
         }
         let bytes = self.signing_bytes()?;
         validate_signature_order(&self.signatures)?;
@@ -347,7 +354,7 @@ impl MembershipEvent {
         }
         let mut verified = 0usize;
         for signature in &self.signatures {
-            let trusted = trusted_keys
+            let trusted = eligible_keys
                 .iter()
                 .find(|key| key.device_id == signature.signer_device_id)
                 .ok_or(MembershipError::UnknownSigner)?;
@@ -903,6 +910,57 @@ mod tests {
             MembershipEvent::from_draft(draft).err(),
             Some(MembershipError::InvalidFrontier)
         );
+    }
+
+    #[test]
+    fn administrator_removal_quorum_excludes_the_target_administrator() {
+        let actor_key = signing_key(21);
+        let target_key = signing_key(23);
+        let trusted = [
+            TrustedMembershipKey {
+                device_id: b"admin-a".to_vec(),
+                public_key: public_key(&actor_key),
+            },
+            TrustedMembershipKey {
+                device_id: b"admin-b".to_vec(),
+                public_key: public_key(&target_key),
+            },
+        ];
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::RemoveAdmin,
+            workspace_id: b"workspace-1".to_vec(),
+            establishment_id: b"establishment-1".to_vec(),
+            actor_device_id: b"admin-a".to_vec(),
+            actor_sequence: 1,
+            previous_actor_event_id: None,
+            causal_frontier: Vec::new(),
+            admin_set_digest: membership_admin_set_digest(&trusted).unwrap(),
+            target_device_id: b"admin-b".to_vec(),
+            target_public_key: None,
+            role: None,
+            capabilities: 0,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_000_001,
+            reason: b"administrator rotation".to_vec(),
+        };
+        let event = MembershipEvent::from_draft(draft).unwrap();
+        let target_signature: Signature = target_key.sign(&event.signing_bytes().unwrap());
+        let target_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = target_signature.to_bytes().into();
+        let target_signed = event
+            .clone()
+            .with_signature(b"admin-b".to_vec(), target_signature)
+            .unwrap();
+        assert_eq!(
+            target_signed.verify_signatures(&trusted, 1),
+            Err(MembershipError::UnknownSigner)
+        );
+
+        let actor_signature: Signature = actor_key.sign(&event.signing_bytes().unwrap());
+        let actor_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = actor_signature.to_bytes().into();
+        let actor_signed = event
+            .with_signature(b"admin-a".to_vec(), actor_signature)
+            .unwrap();
+        assert_eq!(actor_signed.verify_signatures(&trusted, 1).unwrap(), 1);
     }
 
     #[test]
