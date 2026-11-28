@@ -241,10 +241,10 @@ fn catch_native_panic<T>(operation: impl FnOnce() -> T) -> Result<T, ()> {
     catch_unwind(AssertUnwindSafe(operation)).map_err(|_| ())
 }
 
-fn with_env_catching<'local, T>(
+fn with_env_catching<'local, T: Default + 'local>(
     mut unowned_env: EnvUnowned<'local>,
     operation: impl FnOnce(&mut Env<'local>) -> JniResult<T>,
-) -> JniResult<T> {
+) -> T {
     unowned_env
         .with_env(|env| match catch_native_panic(|| operation(env)) {
             Ok(result) => result,
