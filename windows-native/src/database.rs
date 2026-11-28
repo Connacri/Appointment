@@ -2065,7 +2065,7 @@ mod tests {
                     "booking",
                     &first.id,
                     P2pOperation::Upsert,
-                    Some(serde_json::to_value(first).unwrap()),
+                    Some(serde_json::to_value(&first).unwrap()),
                 ),
                 remote_event(
                     "node-b",
@@ -2074,7 +2074,7 @@ mod tests {
                     "booking",
                     &second.id,
                     P2pOperation::Upsert,
-                    Some(serde_json::to_value(second).unwrap()),
+                    Some(serde_json::to_value(&second).unwrap()),
                 ),
             ];
             db.apply_received_p2p_batch(P2pInboundBatch {
@@ -2116,7 +2116,7 @@ mod tests {
                 "booking",
                 &first.id,
                 P2pOperation::Upsert,
-                Some(serde_json::to_value(first).unwrap()),
+                Some(serde_json::to_value(&first).unwrap()),
             ),
             remote_event(
                 "node-b",
@@ -2125,7 +2125,7 @@ mod tests {
                 "booking",
                 &second.id,
                 P2pOperation::Upsert,
-                Some(serde_json::to_value(second.clone()).unwrap()),
+                Some(serde_json::to_value(&second).unwrap()),
             ),
         ];
         db.apply_received_p2p_batch(P2pInboundBatch {
@@ -2153,7 +2153,7 @@ mod tests {
             "booking",
             &moved.id,
             P2pOperation::Upsert,
-            Some(serde_json::to_value(moved).unwrap()),
+            Some(serde_json::to_value(&moved).unwrap()),
         );
         db.apply_received_p2p_batch(P2pInboundBatch {
             workspace_id: "w-1",
@@ -2200,7 +2200,7 @@ mod tests {
                 "booking",
                 &first.id,
                 P2pOperation::Upsert,
-                Some(serde_json::to_value(first).unwrap()),
+                Some(serde_json::to_value(&first).unwrap()),
             ),
             remote_event(
                 "node-b",
@@ -2209,7 +2209,7 @@ mod tests {
                 "booking",
                 &second.id,
                 P2pOperation::Upsert,
-                Some(serde_json::to_value(second).unwrap()),
+                Some(serde_json::to_value(&second).unwrap()),
             ),
         ];
         assert!(db
