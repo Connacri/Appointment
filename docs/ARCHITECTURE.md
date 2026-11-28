@@ -110,10 +110,14 @@ events; it never shares database files.
   concurrent conflicts and advance the peer cursor in one transaction. A verified
   Outbox ACK re-evaluates blocked frontiers transactionally.
 - Native inbound batches use one SQLite transaction for event append, causal-frontier
-  calculation, projection application, conflict persistence and peer-cursor advancement.
-  Pending local Outbox writes block remote overwrite. A projection failure rolls back
-  the received events and cursor. Remote application uses a separate path and must not
-  generate a new local event.
+  calculation, projection application, **per-record causal-frontier** persistence and
+  peer-cursor advancement. This is not the same as the cross-booking domain-conflict
+  registry: the Rust booking-overlap detector currently exists as pure logic, but the
+  SQLite inbound transaction does not yet invoke it or persist booking-conflict snapshots.
+  Native conflict-resolution events and UI parity are also outstanding. Pending local
+  Outbox writes block remote overwrite. A projection failure rolls back the received
+  events and cursor. Remote application uses a separate path and must not generate a
+  new local event.
 - Causally superseded events leave the materialized frontier. Concurrent events remain
   explicit conflicts; no generic last-write-wins rule is allowed for bookings,
   inventory or financial records. Tombstones are retained; safe compaction requires
