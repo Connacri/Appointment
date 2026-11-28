@@ -849,10 +849,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     try {
-      const [registry, localDeviceId] = await Promise.all([
-        indexedDb.getDeviceRegistry(workspaceId, establishmentId),
-        indexedDb.getP2pNodeId(),
-      ]);
+      const localDeviceId = await indexedDb.getP2pNodeId();
+      let registry = await indexedDb.getDeviceRegistry(workspaceId, establishmentId);
+      if (!registry) {
+        // First install is local single-device by default. The IndexedDB CAS and
+        // initialization sentinel prevent a deleted registry from silently re-enrolling.
+        registry = await indexedDb.initializeSingleDeviceRegistry(
+          workspaceId,
+          establishmentId,
+          localDeviceId,
+        );
+      }
       if (requestId !== deviceRegistryLoadSeqRef.current) return;
       setDeviceRegistry(registry);
       setDeviceMutationAvailability(evaluateMutationAvailability({
@@ -877,39 +884,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [refreshDeviceMutationAvailability]);
 
   const configureSingleDeviceTopology = async (): Promise<void> => {
-    if (!supabase || !workspace.activeWorkspaceId) {
-      throw new Error('La configuration initiale du registre nécessite une session Supabase authentifiée et un workspace vérifié.');
-    }
-    const { data: authData, error: authError } = await supabase.auth.getUser();
-    if (authError || !authData.user) throw new Error('Authentification administrateur Supabase requise.');
-    const workspaceRows = await listWorkspaces();
-    const membership = workspaceRows.find((row: any) =>
-      row.id === workspace.activeWorkspaceId &&
-      row.owner_id === authData.user.id &&
-      Array.isArray(row.workspace_members) &&
-      row.workspace_members.some((member: any) => member.role === 'owner'),
-    );
-    if (!membership) throw new Error('Seul le propriétaire authentifié du workspace peut initialiser le registre des appareils.');
-
+    const workspaceId = workspace.activeWorkspaceId?.trim();
+    if (!workspaceId) throw new Error('Un workspace local doit être initialisé avant le registre des appareils.');
     const establishmentId = resolveMutationEstablishmentId();
     if (!establishmentId || establishmentId === 'all') {
       throw new Error('Sélectionnez un établissement réel avant de configurer les appareils.');
     }
-    const existing = await indexedDb.getDeviceRegistry(workspace.activeWorkspaceId, establishmentId);
+    const existing = await indexedDb.getDeviceRegistry(workspaceId, establishmentId);
     if (existing) throw new Error('Un registre existe déjà. Sa modification nécessite une procédure de transition authentifiée.');
     const deviceId = await indexedDb.getP2pNodeId();
-    const now = new Date().toISOString();
-    const registry: DeviceRegistry = {
-      schemaVersion: 1,
-      workspaceId: workspace.activeWorkspaceId,
+    const registry = await indexedDb.initializeSingleDeviceRegistry(
+      workspaceId,
       establishmentId,
-      deploymentMode: 'SINGLE_DEVICE',
-      epoch: 1,
-      singleDeviceId: deviceId,
-      updatedAt: now,
-      devices: [{ deviceId, role: 'admin', authorization: 'active', registeredAt: now }],
-    };
-    await indexedDb.putDeviceRegistry(registry, null);
+      deviceId,
+    );
     deviceRegistryLoadSeqRef.current += 1;
     setDeviceRegistry(registry);
     setDeviceMutationAvailability(evaluateMutationAvailability({
@@ -923,7 +911,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     logEvent({
       category: 'system', action: 'system.device_topology_initialized', severity: 'success',
       title: 'Installation mono-appareil configurée',
-      description: 'Le propriétaire authentifié a explicitement enregistré cet appareil comme unique appareil autorisé.',
+      description: 'Le premier appareil a été enregistré localement comme unique appareil autorisé, sans dépendance à Supabase.',
       metadata: { deploymentMode: 'SINGLE_DEVICE', epoch: 1, deviceId, establishmentId },
     });
   };
