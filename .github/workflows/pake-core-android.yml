@@ -1,0 +1,57 @@
+name: PAKE Android Cross Compile
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pake-core/**"
+      - ".github/workflows/pake-core-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pake-core-android-main
+  cancel-in-progress: false
+
+jobs:
+  android-abis:
+    name: Build PAKE core for Android ABIs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install pinned Android NDK
+        run: sdkmanager --install "ndk;27.2.12479018"
+
+      - name: Install Rust targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+
+      - name: Cross-compile shared PAKE core
+        run: |
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -t x86_64 \
+            -o /tmp/pake-jni-libs \
+            build --manifest-path pake-core/Cargo.toml --release --locked
+
+      - name: Verify ABI artifacts
+        run: |
+          set -euo pipefail
+          test -s /tmp/pake-jni-libs/arm64-v8a/libappointment_pake_core.so
+          test -s /tmp/pake-jni-libs/armeabi-v7a/libappointment_pake_core.so
+          test -s /tmp/pake-jni-libs/x86_64/libappointment_pake_core.so
