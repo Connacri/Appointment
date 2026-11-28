@@ -227,3 +227,16 @@ The event protocol, native persistence and Android discovery are covered by auto
 unit/build gates. These gates do not prove authenticated transport or production
 convergence. Do not enable business replication until every release gate above is
 implemented and verified.
+
+### Enrollment implementation audit — 2026-11-28
+
+The current discovery implementation is presence-only:
+- Windows native uses `windows-native/src/p2p_discovery.rs` and the Win32 message loop.
+- Android uses `LanDiscoveryPlugin.java` through `LanDiscoveryBridge.ts`.
+- Both advertise a stable installation UUID and sanitized device name over IPv4 multicast. Neither sends workspace scope, credentials, public keys or a PIN.
+- `LanDiscoveryStatus.tsx` displays detected peers only. It does not notify AppContext, create an enrollment request, or authorize mutations.
+- `deviceTopology.ts` has no `MULTI_DEVICE_PENDING` runtime state and the current registry schema contains no signed enrollment-event chain.
+- The Windows native and Android projects currently have no shared PAKE implementation or device-key enrollment protocol. The Rust native dependency list and the Java plugin must not be extended with a home-grown cryptographic handshake.
+- The browser build cannot use the current multicast discovery plugin. Browser participation remains a separate transport project.
+
+Implementation order is therefore gated: (1) select and verify one interoperable PAKE/key-agreement implementation usable by Windows and Android, including test vectors and dependency/licence review; (2) add persistent device signing keys and a signed establishment-scoped membership event format; (3) implement the PIN invite state machine and bounded authenticated pairing channel; (4) connect discovery to AppContext and the compact enrollment UI; (5) commit membership atomically before enabling any shared mutation or P2P replication. Until then, peer discovery must remain informational and the existing mutation gate must fail closed.
