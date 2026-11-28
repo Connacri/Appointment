@@ -36,10 +36,15 @@ jobs:
         run: cargo fmt --manifest-path pake-core/Cargo.toml -- --check
 
       - name: Run PAKE core and RFC 9383 tests
-        run: cargo test --manifest-path pake-core/Cargo.toml
+        run: cargo test --manifest-path pake-core/Cargo.toml --locked
 
       - name: Run Clippy
-        run: cargo clippy --manifest-path pake-core/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --manifest-path pake-core/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Audit locked Rust dependencies
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file pake-core/Cargo.lock
 
       - name: Commit generated lockfile after successful verification
         shell: bash

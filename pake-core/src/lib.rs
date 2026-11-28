@@ -20,6 +20,8 @@ use zeroize::{Zeroize, Zeroizing};
 extern crate alloc;
 
 const PIN_LENGTH: usize = 10;
+const P256_POINT_LENGTH: usize = 65;
+const CONFIRMATION_LENGTH: usize = 32;
 const SALT_LENGTH: usize = 16;
 const INVITE_ID_LENGTH: usize = 16;
 const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
@@ -45,7 +47,9 @@ pub enum PakeCoreError {
     EntropyUnavailable,
     /// Argon2id or scalar derivation failed.
     KdfFailure,
-    /// SPAKE2+ rejected a message, point, confirmation or state transition.
+    /// An externally supplied PAKE message has an invalid length.
+    InvalidMessage,
+    /// SPAKE2+ rejected a point, confirmation or state transition.
     ProtocolFailure,
 }
 
@@ -199,6 +203,9 @@ impl PakeInvite {
         share_p: &[u8],
         rng: &mut impl CryptoRng,
     ) -> Result<(Vec<u8>, Vec<u8>, PakeVerifierSession), PakeCoreError> {
+        if share_p.len() != P256_POINT_LENGTH {
+            return Err(PakeCoreError::InvalidMessage);
+        }
         let context = self.context.transcript_context()?;
         let context_hash = context_hash(&context)?;
         let (share_v, confirm_v, state) = Verifier::<Spake2PlusP256>::start(
@@ -273,6 +280,9 @@ impl PakeJoinerSession {
         share_v: &[u8],
         confirm_v: &[u8],
     ) -> Result<(Vec<u8>, SessionKey), PakeCoreError> {
+        if share_v.len() != P256_POINT_LENGTH || confirm_v.len() != CONFIRMATION_LENGTH {
+            return Err(PakeCoreError::InvalidMessage);
+        }
         let state = self.state.take().ok_or(PakeCoreError::ProtocolFailure)?;
         let output = state
             .finish(share_v, confirm_v)
@@ -301,6 +311,9 @@ impl PakeVerifierSession {
     /// This consumes the session; application data must not be sent before this
     /// method succeeds.
     pub fn finish(mut self, confirm_p: &[u8]) -> Result<SessionKey, PakeCoreError> {
+        if confirm_p.len() != CONFIRMATION_LENGTH {
+            return Err(PakeCoreError::InvalidMessage);
+        }
         let state = self.state.take().ok_or(PakeCoreError::ProtocolFailure)?;
         let output = state
             .finish(confirm_p)
@@ -532,6 +545,32 @@ mod tests {
         assert_eq!(
             joiner.finish(&share_v, &confirm_v).err(),
             Some(PakeCoreError::ProtocolFailure)
+        );
+    }
+
+    #[test]
+    fn malformed_pake_message_lengths_are_rejected_before_crypto_parsing() {
+        let ctx = context();
+        let invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
+        assert_eq!(
+            invite.start(&[0u8; P256_POINT_LENGTH - 1]).err(),
+            Some(PakeCoreError::InvalidMessage)
+        );
+
+        let mut joiner_rng = deterministic_rng(8);
+        let mut inviter_rng = deterministic_rng(9);
+        let (share_p, joiner) =
+            PakeJoinerSession::start_with_rng(PIN, &ctx, &mut joiner_rng).unwrap();
+        let (share_v, confirm_v, verifier) =
+            invite.start_with_rng(&share_p, &mut inviter_rng).unwrap();
+
+        assert_eq!(
+            joiner.finish(&share_v, &confirm_v[..CONFIRMATION_LENGTH - 1]).err(),
+            Some(PakeCoreError::InvalidMessage)
+        );
+        assert_eq!(
+            verifier.finish(&[0u8; CONFIRMATION_LENGTH - 1]).err(),
+            Some(PakeCoreError::InvalidMessage)
         );
     }
 
