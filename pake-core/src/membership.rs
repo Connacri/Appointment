@@ -23,6 +23,17 @@ pub const MAX_MEMBERSHIP_SIGNATURES: usize = 16;
 pub const MAX_MEMBERSHIP_REASON_LENGTH: usize = 512;
 /// Maximum encoded membership-event length.
 pub const MAX_MEMBERSHIP_EVENT_LENGTH: usize = 32 * 1024;
+/// Device can receive and apply protocol-v1 P2P events.
+pub const MEMBERSHIP_CAPABILITY_P2P_EVENTS: u64 = 1 << 0;
+/// Device understands immutable booking-conflict resolution events.
+pub const MEMBERSHIP_CAPABILITY_BOOKING_CONFLICTS: u64 = 1 << 1;
+/// Device understands atomic purchase-order and stock events.
+pub const MEMBERSHIP_CAPABILITY_STOCK_EVENTS: u64 = 1 << 2;
+/// Capability bits recognized by membership protocol v1.
+pub const MEMBERSHIP_SUPPORTED_CAPABILITIES: u64 =
+    MEMBERSHIP_CAPABILITY_P2P_EVENTS
+        | MEMBERSHIP_CAPABILITY_BOOKING_CONFLICTS
+        | MEMBERSHIP_CAPABILITY_STOCK_EVENTS;
 
 const MEMBERSHIP_MAGIC: &[u8; 8] = b"APPMEMB1";
 
@@ -140,6 +151,8 @@ pub struct MembershipEventDraft {
     pub target_public_key: Option<[u8; MEMBERSHIP_PUBLIC_KEY_LENGTH]>,
     /// Target role for genesis/admission/role-change events.
     pub role: Option<MembershipRole>,
+    /// Capabilities advertised by the target device.
+    pub capabilities: u64,
     /// Hash of the mutually confirmed PAKE transcript for admission events.
     pub pake_transcript_hash: Option<[u8; 32]>,
     /// Unix timestamp in milliseconds.
@@ -407,6 +420,7 @@ impl MembershipEvent {
             0 => None,
             value => Some(MembershipRole::try_from(value - 1)?),
         };
+        let capabilities = read_u64(wire, &mut cursor)?;
         let pake_transcript_hash = read_optional_32(wire, &mut cursor)?;
         let issued_at_ms = read_u64(wire, &mut cursor)?;
         let reason = read_bytes_u16_allow_empty(wire, &mut cursor, MAX_MEMBERSHIP_REASON_LENGTH)?;
@@ -422,6 +436,7 @@ impl MembershipEvent {
             target_device_id,
             target_public_key,
             role,
+            capabilities,
             pake_transcript_hash,
             issued_at_ms,
             reason,
@@ -468,6 +483,7 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         || draft.admin_set_digest.iter().all(|byte| *byte == 0)
         || draft.reason.len() > MAX_MEMBERSHIP_REASON_LENGTH
         || draft.causal_frontier.len() > MAX_MEMBERSHIP_FRONTIER_ENTRIES
+        || draft.capabilities & !MEMBERSHIP_SUPPORTED_CAPABILITIES != 0
         || (draft.actor_sequence == 1 && draft.previous_actor_event_id.is_some())
         || (draft.actor_sequence > 1 && draft.previous_actor_event_id.is_none())
     {
@@ -494,6 +510,12 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
     if let Some(public_key) = draft.target_public_key.as_ref() {
         VerifyingKey::from_sec1_bytes(public_key)
             .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+    }
+    if draft.target_public_key.is_some() && draft.capabilities == 0 {
+        return Err(MembershipError::InvalidField);
+    }
+    if draft.target_public_key.is_none() && draft.capabilities != 0 {
+        return Err(MembershipError::InvalidField);
     }
     let target_is_actor = draft.target_device_id == draft.actor_device_id;
     match draft.kind {
@@ -586,6 +608,7 @@ fn encode_unsigned(draft: &MembershipEventDraft) -> Result<Vec<u8>, MembershipEr
     append_bytes_u16(&mut bytes, &draft.target_device_id)?;
     append_optional_fixed(&mut bytes, draft.target_public_key.as_ref());
     bytes.push(draft.role.map_or(0, |role| role as u8 + 1));
+    append_u64(&mut bytes, draft.capabilities);
     append_optional_32(&mut bytes, draft.pake_transcript_hash);
     append_u64(&mut bytes, draft.issued_at_ms);
     append_bytes_u16(&mut bytes, &draft.reason)?;
@@ -784,6 +807,7 @@ mod tests {
             target_device_id: b"device-root".to_vec(),
             target_public_key: Some(public_key),
             role: Some(MembershipRole::Administrator),
+            capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
             pake_transcript_hash: None,
             issued_at_ms: 1_795_000_000_000,
             reason: Vec::new(),
@@ -868,6 +892,7 @@ mod tests {
         draft.target_device_id = b"device-new".to_vec();
         draft.target_public_key = Some(public_key(&key_b));
         draft.role = Some(MembershipRole::Operator);
+        draft.capabilities = MEMBERSHIP_SUPPORTED_CAPABILITIES;
         draft.pake_transcript_hash = Some([5; 32]);
         assert_eq!(
             MembershipEvent::from_draft(draft).err(),
@@ -884,6 +909,7 @@ mod tests {
         draft.target_device_id = b"device-new".to_vec();
         draft.target_public_key = Some(public_key(&key));
         draft.role = Some(MembershipRole::Administrator);
+        draft.capabilities = MEMBERSHIP_SUPPORTED_CAPABILITIES;
         draft.pake_transcript_hash = Some([4; 32]);
         assert_eq!(
             MembershipEvent::from_draft(draft).err(),
