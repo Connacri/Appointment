@@ -144,6 +144,12 @@ fn insert_handle_locked(
     Err(BridgeError::HandleCollision)
 }
 
+fn ensure_handle_slot() -> NativeResult<()> {
+    let mut registry = lock_handles()?;
+    prune_expired_handles_locked(&mut registry);
+    ensure_registry_capacity(registry.len())
+}
+
 fn insert_handle(value: NativeHandle) -> NativeResult<i64> {
     let mut registry = lock_handles()?;
     insert_handle_locked(&mut registry, value)
@@ -271,6 +277,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCreateInvite<
         require_array_len(env, &id_prover_array, 1, MAX_IDENTITY_LENGTH)?;
         require_array_len(env, &id_verifier_array, 1, MAX_IDENTITY_LENGTH)?;
         require_array_len(env, &binding_context_array, 0, MAX_BINDING_CONTEXT_LENGTH)?;
+        ensure_handle_slot().map_err(|error| map_bridge_error(env, error))?;
 
         let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
         let id_prover = env.convert_byte_array(&id_prover_array)?;
@@ -304,6 +311,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
     with_env_catching(unowned_env, |env| -> JniResult<_> {
         require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
         require_array_len(env, &context_wire_array, 1, MAX_CONTEXT_WIRE_LENGTH)?;
+        ensure_handle_slot().map_err(|error| map_bridge_error(env, error))?;
 
         let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
         let context_wire = env.convert_byte_array(&context_wire_array)?;
@@ -336,6 +344,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartVerifier
         let share_p = env.convert_byte_array(&share_p_array)?;
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
+        ensure_registry_capacity(registry.len()).map_err(|error| map_bridge_error(env, error))?;
 
         let start_result = {
             let invite = match registry.get(&invite_handle) {
