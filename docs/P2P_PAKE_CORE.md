@@ -189,3 +189,41 @@ Until these decisions and verification gates are closed, status remains **Rust P
 - [PAKE core CI](https://github.com/Connacri/Appointment/actions/workflows/pake-core.yml)
 - [RUSTSEC-2026-0387 — crypto-bigint timing variability](https://rustsec.org/advisories/RUSTSEC-2026-0387)
 - [opaque-ke 4.0.1 audit scope and release](https://docs.rs/crate/opaque-ke/4.0.1)
+
+
+## 10. Owned session handles — FFI preparation (2026-11-28)
+
+The Rust inviter lifecycle was refactored in commit
+`5d930ec35681ac640c817d37814f77f8807aa192` so a verifier session owns an
+`Arc<Mutex<InviteState>>` handle instead of borrowing from `PakeInvite`.
+This permits a native host to store invite/session objects behind opaque handles
+without keeping a Rust borrow alive across asynchronous calls.
+
+The refactor adds:
+- one active verifier attempt per invite (`InviteBusy` on overlap);
+- an attempt identifier checked again at verifier completion;
+- attempt-budget consumption for accepted attempts, including abandoned sessions;
+- explicit cancellation that invalidates the invite and wipes the verifier scalar;
+- invalidation when the invite is dropped;
+- compile-time `Send + 'static` assertions for invite, joiner session, verifier
+  session and session key.
+
+Commit `f712f1f9853153a6f2a4d14896c935337c41ea14` applies Rust formatting after
+the first refactor workflow failed at `cargo fmt --check`. The core verification
+rerun `46194075718` was still running when this note was written. Treat the
+refactor as **CI pending** until the test, Clippy and locked dependency-audit steps
+finish successfully.
+
+**This is not yet an FFI implementation.** The crate still has no exported
+`extern "C"` functions, stable ABI/version negotiation, opaque pointer registry,
+panic containment, buffer ownership/free contract, JNI wrapper, or host lifecycle
+integration. Do not claim Windows/Android pairing integration from `Send + 'static`
+tests or cross-compilation alone.
+
+The next adapter must expose only bounded public messages and opaque operation
+handles. It must not expose `PakeContext` internals, PIN/KDF material, verifier
+scalars, `SharedSecret` or derived Noise PSKs. Every exported entry point must
+validate null pointers and lengths, catch unwinding panics at the ABI boundary,
+define allocation/free ownership, reject stale/double-freed handles, and make
+cancel/finish/drop idempotent and race-safe. The session key must be consumed
+inside Rust by the future authenticated transport implementation.
