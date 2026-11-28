@@ -32,6 +32,10 @@ test('validates a multi-device registry and unique identities', () => {
     ...registry,
     devices: [...registry.devices, registry.devices[0]],
   }), /duplicate device ID/);
+  assert.throws(() => validateDeviceRegistry({
+    ...registry,
+    devices: [registry.devices[0], { ...registry.devices[1], authorization: 'revoked', revokedAt: '2026-11-27T10:00:00.000Z' }],
+  }), /at least two active devices/);
 });
 
 test('multi-device goes read-only when Supabase and authenticated P2P are absent', () => {
@@ -108,9 +112,10 @@ test('single-device also remains read-only until core hydration completes', () =
 });
 
 test('only an authorized administrator can explicitly transition to single-device', () => {
-  const next = buildSingleDeviceTransition(registry, 'pc-a', 'pc-a', 'admin', '2026-11-27T11:00:00.000Z');
+  const next = buildSingleDeviceTransition(registry, 'pc-a', 'pc-a', '2026-11-27T11:00:00.000Z');
   assert.equal(next.epoch, 5);
   assert.equal(next.singleDeviceId, 'pc-a');
   assert.equal(next.devices.find((device) => device.deviceId === 'pc-b')?.authorization, 'revoked');
-  assert.throws(() => buildSingleDeviceTransition(registry, 'pc-a', 'pc-b', 'operator'), /Only an administrator/);
+  assert.throws(() => buildSingleDeviceTransition(registry, 'pc-a', 'pc-b'), /Only an administrator/);
+  assert.throws(() => buildSingleDeviceTransition(registry, 'pc-a', 'unknown-device'), /not authorized/);
 });
