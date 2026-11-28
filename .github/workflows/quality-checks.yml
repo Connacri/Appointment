@@ -19,6 +19,7 @@ on:
       - "tsconfig*.json"
       - "vite.config.*"
       - ".github/workflows/quality-checks.yml"
+      - ".github/workflows/windows-native.yml"
   workflow_call:
   workflow_dispatch:
   pull_request:
