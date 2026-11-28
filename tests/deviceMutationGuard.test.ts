@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const app = readFileSync(new URL('../src/context/AppContext.tsx', import.meta.url), 'utf8');
+const indexedDb = readFileSync(new URL('../src/db/indexedDb.ts', import.meta.url), 'utf8');
 const billing = readFileSync(new URL('../src/components/BillingInvoicingView.tsx', import.meta.url), 'utf8');
 const proUsb = readFileSync(new URL('../src/components/ProUsbLockSystemView.tsx', import.meta.url), 'utf8');
 const bookingModal = readFileSync(new URL('../src/components/BookingModal.tsx', import.meta.url), 'utf8');
@@ -62,6 +63,15 @@ test('invoice, dynamic pricing and role configuration writes are guarded', () =>
 test('raw booking and resource setters cannot bypass the mutation policy', () => {
   assert.match(app, /setBookings: \(next\) => \{ assertBusinessMutationAllowed\(true\); setBookings\(next\); \}/);
   assert.match(app, /setResourceGroups: \(next\) => \{ assertBusinessMutationAllowed\(true\); setResourceGroups\(next\); \}/);
+});
+
+test('first-run device topology bootstraps locally and cannot silently recreate a deleted registry', () => {
+  assert.match(section('const refreshDeviceMutationAvailability', 'const assertCriticalMutationAllowed'), /initializeSingleDeviceRegistry/);
+  assert.doesNotMatch(section('const configureSingleDeviceTopology', 'const assertCriticalMutationAllowed'), /supabase\.auth/);
+  assert.match(indexedDb, /deviceRegistryInitialized:/);
+  assert.match(indexedDb, /Device registry is missing after initialization; automatic re-enrollment is forbidden/);
+  assert.match(indexedDb, /expectedEpoch === null[\s\S]*?current \|\| marker/);
+  assert.match(indexedDb, /initializeSingleDeviceRegistry/);
 });
 
 test('initial establishment setup is the only no-registry bootstrap exception', () => {
