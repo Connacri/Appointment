@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { detectP2pBookingConflicts, isBookingConflictSuperseded } from '../src/services/p2p/bookingConflictDetection';
+import {
+  detectP2pBookingConflicts,
+  isBookingConflictSuperseded,
+  reconstructP2pBookingConflictFromDecision,
+} from '../src/services/p2p/bookingConflictDetection';
 import type { P2pEvent } from '../src/services/p2p/protocol';
 
 function bookingEvent(nodeId: string, bookingId: string, payload: Record<string, unknown>, sequence = 1): P2pEvent {
@@ -139,6 +143,29 @@ test('keeps a conflict pending when its marked cancellation arrives before the d
     payload: { ...(cancellation.payload as object), p2pConflictResolutionId: 'another-conflict' },
   };
   assert.equal(isBookingConflictSuperseded(conflict, [originalA, unrelatedCancellation]), true);
+});
+
+test('reconstructs a missing conflict from immutable source events named by a decision', () => {
+  const originalA = stay('A', '2026-12-01', '2026-12-05');
+  const originalB = stay('B', '2026-12-03', '2026-12-04');
+  const [conflict] = detectP2pBookingConflicts([originalA, originalB]);
+  assert.ok(conflict);
+
+  const decision: P2pEvent = {
+    ...bookingEvent('node-C', conflict.id, {}, 2),
+    entity: 'booking_conflict',
+    payload: {
+      id: conflict.id,
+      conflictId: conflict.id,
+      sourceEventIds: [conflict.firstEventId, conflict.secondEventId],
+    },
+    clock: { 'node-A': 1, 'node-B': 1, 'node-C': 2 },
+  };
+  assert.deepEqual(
+    reconstructP2pBookingConflictFromDecision([originalA, originalB], decision),
+    conflict,
+  );
+  assert.equal(reconstructP2pBookingConflictFromDecision([originalA], decision), null);
 });
 
 test('does not supersede a conflict when one booking frontier is unavailable', () => {
