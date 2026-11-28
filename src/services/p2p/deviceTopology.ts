@@ -110,8 +110,13 @@ export function validateDeviceRegistry(registry: DeviceRegistry): void {
     if (!registry.singleDeviceId || active.length !== 1 || active[0].deviceId !== registry.singleDeviceId) {
       throw new Error('SINGLE_DEVICE must identify exactly one active device.');
     }
-  } else if (registry.singleDeviceId) {
-    throw new Error('MULTI_DEVICE cannot declare a singleDeviceId.');
+  } else {
+    if (registry.singleDeviceId) {
+      throw new Error('MULTI_DEVICE cannot declare a singleDeviceId.');
+    }
+    if (active.length < 2) {
+      throw new Error('MULTI_DEVICE must contain at least two active devices.');
+    }
   }
 }
 
@@ -162,18 +167,16 @@ export function buildSingleDeviceTransition(
   current: DeviceRegistry,
   retainedDeviceId: string,
   actorDeviceId: string,
-  actorRole: DeviceRole,
   now = new Date().toISOString(),
 ): DeviceRegistry {
   validateDeviceRegistry(current);
-  if (actorRole !== 'admin') throw new Error('Only an administrator can change deployment mode.');
   if (current.deploymentMode !== 'MULTI_DEVICE') throw new Error('Registry is not in MULTI_DEVICE mode.');
   if (!current.devices.some((device) => device.deviceId === retainedDeviceId && device.authorization === 'active')) {
     throw new Error('The retained device must be currently authorized.');
   }
-  if (!current.devices.some((device) => device.deviceId === actorDeviceId && device.authorization === 'active')) {
-    throw new Error('The administrator device is not authorized.');
-  }
+  const actor = current.devices.find((device) => device.deviceId === actorDeviceId && device.authorization === 'active');
+  if (!actor) throw new Error('The administrator device is not authorized.');
+  if (actor.role !== 'admin') throw new Error('Only an administrator can change deployment mode.');
   if (!ISO_TIMESTAMP.test(now) || !Number.isFinite(Date.parse(now))) throw new Error('Transition timestamp must be valid UTC.');
 
   const next: DeviceRegistry = {
