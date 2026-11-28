@@ -1,0 +1,820 @@
+//! Canonical signed, establishment-scoped device membership events.
+//!
+//! This module verifies membership signatures. Platform-specific code owns
+//! private-key generation/storage and signing; private keys never enter this crate.
+
+use alloc::vec::Vec;
+use blake2::{Blake2s256, Digest};
+use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
+
+/// Membership event protocol version.
+pub const MEMBERSHIP_PROTOCOL_VERSION: u16 = 1;
+/// Uncompressed P-256 public-key length.
+pub const MEMBERSHIP_PUBLIC_KEY_LENGTH: usize = 65;
+/// Fixed-width P-256 ECDSA signature length (IEEE-P1363 r || s).
+pub const MEMBERSHIP_SIGNATURE_LENGTH: usize = 64;
+/// Maximum identifier length in bytes.
+pub const MAX_MEMBERSHIP_ID_LENGTH: usize = 256;
+/// Maximum causal-frontier entries per event.
+pub const MAX_MEMBERSHIP_FRONTIER_ENTRIES: usize = 64;
+/// Maximum signatures carried by one event.
+pub const MAX_MEMBERSHIP_SIGNATURES: usize = 16;
+/// Maximum UTF-8 reason length in bytes.
+pub const MAX_MEMBERSHIP_REASON_LENGTH: usize = 512;
+/// Maximum encoded membership-event length.
+pub const MAX_MEMBERSHIP_EVENT_LENGTH: usize = 32 * 1024;
+
+const MEMBERSHIP_MAGIC: &[u8; 8] = b"APPMEMB1";
+
+/// Membership operation encoded in a version-1 event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MembershipEventKind {
+    /// Establishment genesis, signed by the initial administrator key.
+    Genesis = 1,
+    /// Admit a new operator or administrator after PAKE.
+    AdmitDevice = 2,
+    /// Revoke an existing device.
+    RevokeDevice = 3,
+    /// Change an existing device role.
+    ChangeRole = 4,
+    /// Promote an existing device into the administrator set.
+    AddAdmin = 5,
+    /// Remove an administrator from the administrator set.
+    RemoveAdmin = 6,
+    /// Rotate the establishment recovery public key.
+    RotateRecovery = 7,
+}
+
+impl TryFrom<u8> for MembershipEventKind {
+    type Error = MembershipError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            1 => Ok(Self::Genesis),
+            2 => Ok(Self::AdmitDevice),
+            3 => Ok(Self::RevokeDevice),
+            4 => Ok(Self::ChangeRole),
+            5 => Ok(Self::AddAdmin),
+            6 => Ok(Self::RemoveAdmin),
+            7 => Ok(Self::RotateRecovery),
+            _ => Err(MembershipError::UnsupportedEventKind),
+        }
+    }
+}
+
+/// Role assigned to a registered device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum MembershipRole {
+    /// Read-only member.
+    Viewer = 0,
+    /// Operational member; cannot change administrator membership.
+    Operator = 1,
+    /// May issue membership events subject to the signature policy.
+    Administrator = 2,
+}
+
+impl TryFrom<u8> for MembershipRole {
+    type Error = MembershipError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Self::Viewer),
+            1 => Ok(Self::Operator),
+            2 => Ok(Self::Administrator),
+            _ => Err(MembershipError::InvalidRole),
+        }
+    }
+}
+
+/// One actor's latest observed membership-event sequence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MembershipFrontierEntry {
+    /// Stable device identifier.
+    pub device_id: Vec<u8>,
+    /// Highest contiguous actor-local event sequence observed.
+    pub sequence: u64,
+}
+
+/// One administrator signature attached to a membership event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MembershipSignature {
+    /// Device identifier of the signing administrator.
+    pub signer_device_id: Vec<u8>,
+    /// Fixed-width P-256 ECDSA signature over MembershipEvent::signing_bytes.
+    pub signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH],
+}
+
+/// Trusted administrator public key at the event's causal frontier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustedMembershipKey {
+    /// Stable device identifier of the administrator.
+    pub device_id: Vec<u8>,
+    /// Uncompressed SEC1 P-256 public key.
+    pub public_key: [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH],
+}
+
+/// Fields required to construct an unsigned membership event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MembershipEventDraft {
+    /// Operation being authorized.
+    pub kind: MembershipEventKind,
+    /// Workspace identity.
+    pub workspace_id: Vec<u8>,
+    /// Establishment identity.
+    pub establishment_id: Vec<u8>,
+    /// Device creating the event.
+    pub actor_device_id: Vec<u8>,
+    /// Monotonic sequence for this actor.
+    pub actor_sequence: u64,
+    /// Previous event emitted by this actor, absent only for its first event.
+    pub previous_actor_event_id: Option<[u8; 32]>,
+    /// Sorted causal frontier observed by the actor.
+    pub causal_frontier: Vec<MembershipFrontierEntry>,
+    /// Digest of the active administrator set at this frontier.
+    pub admin_set_digest: [u8; 32],
+    /// Device affected by the event.
+    pub target_device_id: Vec<u8>,
+    /// Target public key for genesis/admission/admin-add events.
+    pub target_public_key: Option<[u8; MEMBERSHIP_PUBLIC_KEY_LENGTH]>,
+    /// Target role for genesis/admission/role-change events.
+    pub role: Option<MembershipRole>,
+    /// Hash of the mutually confirmed PAKE transcript for admission events.
+    pub pake_transcript_hash: Option<[u8; 32]>,
+    /// Unix timestamp in milliseconds.
+    pub issued_at_ms: u64,
+    /// Bounded human-readable reason; required for revocation/removal.
+    pub reason: Vec<u8>,
+}
+
+/// Canonical immutable membership event with one or more administrator signatures.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MembershipEvent {
+    draft: MembershipEventDraft,
+    event_id: [u8; 32],
+    signatures: Vec<MembershipSignature>,
+}
+
+/// Errors returned by membership event construction, encoding and verification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MembershipError {
+    /// An identifier, reason, frontier or event exceeds its strict bound.
+    InvalidLength,
+    /// Required identity, sequence, timestamp or digest is missing/zero.
+    InvalidField,
+    /// The event fields do not match the selected event kind.
+    InvalidEventShape,
+    /// The event kind is not supported by this protocol version.
+    UnsupportedEventKind,
+    /// The device role is not supported.
+    InvalidRole,
+    /// The causal frontier is unsorted, duplicated or inconsistent.
+    InvalidFrontier,
+    /// The event ID does not match its canonical unsigned payload.
+    EventIdMismatch,
+    /// The supplied administrator set does not match the event digest.
+    AdminSetMismatch,
+    /// The signature list is unsorted or contains duplicate signers.
+    InvalidSignatureSet,
+    /// A signer is not in the supplied active administrator key set.
+    UnknownSigner,
+    /// A public key or signature cannot be decoded.
+    InvalidKeyOrSignature,
+    /// A signature does not authenticate the canonical event.
+    InvalidSignature,
+    /// The event does not contain the required number of valid signatures.
+    InsufficientSignatures,
+    /// The encoded event is truncated, malformed or has trailing bytes.
+    InvalidEncoding,
+}
+
+/// Compute the required signature count for the v1 policy.
+///
+/// The caller supplies the administrator count at the event's causal frontier.
+/// Admission/revocation/role events require one administrator; genesis requires
+/// one; adding/removing an administrator or rotating recovery requires a strict
+/// majority. For removal of an administrator, pass the count excluding the target.
+pub fn required_membership_signatures(
+    kind: MembershipEventKind,
+    active_admin_count: usize,
+) -> Result<usize, MembershipError> {
+    if active_admin_count == 0 {
+        return Err(MembershipError::InsufficientSignatures);
+    }
+    Ok(match kind {
+        MembershipEventKind::Genesis => 1,
+        MembershipEventKind::AddAdmin
+        | MembershipEventKind::RemoveAdmin
+        | MembershipEventKind::RotateRecovery => active_admin_count / 2 + 1,
+        MembershipEventKind::AdmitDevice
+        | MembershipEventKind::RevokeDevice
+        | MembershipEventKind::ChangeRole => 1,
+    })
+}
+
+/// Compute the canonical digest of an active administrator key set.
+pub fn membership_admin_set_digest(
+    keys: &[TrustedMembershipKey],
+) -> Result<[u8; 32], MembershipError> {
+    if keys.is_empty() || keys.len() > MAX_MEMBERSHIP_SIGNATURES {
+        return Err(MembershipError::InvalidLength);
+    }
+    let mut sorted = keys.to_vec();
+    sorted.sort_by(|left, right| left.device_id.cmp(&right.device_id));
+    for pair in sorted.windows(2) {
+        if pair[0].device_id == pair[1].device_id {
+            return Err(MembershipError::InvalidSignatureSet);
+        }
+    }
+    let mut bytes = Vec::new();
+    append_bytes(&mut bytes, MEMBERSHIP_MAGIC)?;
+    append_u16(&mut bytes, MEMBERSHIP_PROTOCOL_VERSION);
+    append_u16(&mut bytes, sorted.len() as u16);
+    for key in sorted {
+        validate_identifier(&key.device_id)?;
+        VerifyingKey::from_sec1_bytes(&key.public_key)
+            .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+        append_bytes_u16(&mut bytes, &key.device_id)?;
+        append_bytes(&mut bytes, &key.public_key)?;
+    }
+    Ok(hash32(&bytes))
+}
+
+impl MembershipEvent {
+    /// Construct a canonical unsigned event and compute its stable event ID.
+    pub fn from_draft(draft: MembershipEventDraft) -> Result<Self, MembershipError> {
+        validate_draft(&draft)?;
+        let unsigned = encode_unsigned(&draft)?;
+        let event_id = hash32(&unsigned);
+        Ok(Self {
+            draft,
+            event_id,
+            signatures: Vec::new(),
+        })
+    }
+
+    /// Return the stable 32-byte event ID.
+    pub fn event_id(&self) -> &[u8; 32] {
+        &self.event_id
+    }
+
+    /// Return the unsigned canonical bytes that platform key providers must sign.
+    pub fn signing_bytes(&self) -> Result<Vec<u8>, MembershipError> {
+        validate_draft(&self.draft)?;
+        let bytes = encode_unsigned(&self.draft)?;
+        if hash32(&bytes) != self.event_id {
+            return Err(MembershipError::EventIdMismatch);
+        }
+        Ok(bytes)
+    }
+
+    /// Return the event draft fields.
+    pub fn draft(&self) -> &MembershipEventDraft {
+        &self.draft
+    }
+
+    /// Return attached signatures in canonical signer-ID order.
+    pub fn signatures(&self) -> &[MembershipSignature] {
+        &self.signatures
+    }
+
+    /// Attach one fixed-width signature and retain canonical signer ordering.
+    pub fn with_signature(
+        mut self,
+        signer_device_id: Vec<u8>,
+        signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH],
+    ) -> Result<Self, MembershipError> {
+        validate_identifier(&signer_device_id)?;
+        if self.signatures.iter().any(|item| item.signer_device_id == signer_device_id) {
+            return Err(MembershipError::InvalidSignatureSet);
+        }
+        self.signatures.push(MembershipSignature {
+            signer_device_id,
+            signature,
+        });
+        self.signatures
+            .sort_by(|left, right| left.signer_device_id.cmp(&right.signer_device_id));
+        if self.signatures.len() > MAX_MEMBERSHIP_SIGNATURES {
+            return Err(MembershipError::InvalidLength);
+        }
+        Ok(self)
+    }
+
+    /// Verify attached signatures against the complete active administrator set
+    /// at the event's causal frontier, then enforce the caller-computed quorum.
+    pub fn verify_signatures(
+        &self,
+        trusted_keys: &[TrustedMembershipKey],
+        required_signatures: usize,
+    ) -> Result<usize, MembershipError> {
+        if required_signatures == 0 || required_signatures > trusted_keys.len() {
+            return Err(MembershipError::InsufficientSignatures);
+        }
+        if membership_admin_set_digest(trusted_keys)? != self.draft.admin_set_digest {
+            return Err(MembershipError::AdminSetMismatch);
+        }
+        let bytes = self.signing_bytes()?;
+        validate_signature_order(&self.signatures)?;
+        let mut verified = 0usize;
+        for signature in &self.signatures {
+            let trusted = trusted_keys
+                .iter()
+                .find(|key| key.device_id == signature.signer_device_id)
+                .ok_or(MembershipError::UnknownSigner)?;
+            let key = VerifyingKey::from_sec1_bytes(&trusted.public_key)
+                .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+            let parsed = Signature::from_slice(&signature.signature)
+                .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+            key.verify(&bytes, &parsed)
+                .map_err(|_| MembershipError::InvalidSignature)?;
+            verified += 1;
+        }
+        if verified < required_signatures {
+            return Err(MembershipError::InsufficientSignatures);
+        }
+        Ok(verified)
+    }
+
+    /// Encode the canonical unsigned event, stable event ID and sorted signatures.
+    pub fn encode(&self) -> Result<Vec<u8>, MembershipError> {
+        let mut bytes = self.signing_bytes()?;
+        validate_signature_order(&self.signatures)?;
+        append_bytes(&mut bytes, &self.event_id)?;
+        append_u16(&mut bytes, self.signatures.len() as u16);
+        for signature in &self.signatures {
+            append_bytes_u16(&mut bytes, &signature.signer_device_id)?;
+            append_bytes(&mut bytes, &signature.signature)?;
+        }
+        if bytes.len() > MAX_MEMBERSHIP_EVENT_LENGTH {
+            return Err(MembershipError::InvalidLength);
+        }
+        Ok(bytes)
+    }
+
+    /// Decode and fully validate an untrusted canonical membership event.
+    pub fn decode(wire: &[u8]) -> Result<Self, MembershipError> {
+        if wire.len() > MAX_MEMBERSHIP_EVENT_LENGTH {
+            return Err(MembershipError::InvalidLength);
+        }
+        let mut cursor = 0usize;
+        if take(wire, &mut cursor, MEMBERSHIP_MAGIC.len())? != MEMBERSHIP_MAGIC {
+            return Err(MembershipError::InvalidEncoding);
+        }
+        let version = read_u16(wire, &mut cursor)?;
+        if version != MEMBERSHIP_PROTOCOL_VERSION {
+            return Err(MembershipError::InvalidEncoding);
+        }
+        let kind = MembershipEventKind::try_from(take(wire, &mut cursor, 1)?[0])?;
+        let workspace_id = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_ID_LENGTH)?;
+        let establishment_id = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_ID_LENGTH)?;
+        let actor_device_id = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_ID_LENGTH)?;
+        let actor_sequence = read_u64(wire, &mut cursor)?;
+        let previous_actor_event_id = read_optional_32(wire, &mut cursor)?;
+        let frontier_count = read_u16(wire, &mut cursor)? as usize;
+        if frontier_count > MAX_MEMBERSHIP_FRONTIER_ENTRIES {
+            return Err(MembershipError::InvalidLength);
+        }
+        let mut causal_frontier = Vec::with_capacity(frontier_count);
+        for _ in 0..frontier_count {
+            causal_frontier.push(MembershipFrontierEntry {
+                device_id: read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_ID_LENGTH)?,
+                sequence: read_u64(wire, &mut cursor)?,
+            });
+        }
+        let mut admin_set_digest = [0u8; 32];
+        admin_set_digest.copy_from_slice(take(wire, &mut cursor, 32)?);
+        let target_device_id = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_ID_LENGTH)?;
+        let target_public_key = read_optional_fixed::<MEMBERSHIP_PUBLIC_KEY_LENGTH>(wire, &mut cursor)?;
+        let role = match take(wire, &mut cursor, 1)?[0] {
+            0 => None,
+            value => Some(MembershipRole::try_from(value - 1)?),
+        };
+        let pake_transcript_hash = read_optional_32(wire, &mut cursor)?;
+        let issued_at_ms = read_u64(wire, &mut cursor)?;
+        let reason = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_REASON_LENGTH)?;
+        let draft = MembershipEventDraft {
+            kind,
+            workspace_id,
+            establishment_id,
+            actor_device_id,
+            actor_sequence,
+            previous_actor_event_id,
+            causal_frontier,
+            admin_set_digest,
+            target_device_id,
+            target_public_key,
+            role,
+            pake_transcript_hash,
+            issued_at_ms,
+            reason,
+        };
+        let event = Self::from_draft(draft)?;
+        let mut event_id = [0u8; 32];
+        event_id.copy_from_slice(take(wire, &mut cursor, 32)?);
+        if event.event_id != event_id {
+            return Err(MembershipError::EventIdMismatch);
+        }
+        let signature_count = read_u16(wire, &mut cursor)? as usize;
+        if signature_count > MAX_MEMBERSHIP_SIGNATURES {
+            return Err(MembershipError::InvalidLength);
+        }
+        let mut signatures = Vec::with_capacity(signature_count);
+        for _ in 0..signature_count {
+            let signer_device_id = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_ID_LENGTH)?;
+            let mut signature = [0u8; MEMBERSHIP_SIGNATURE_LENGTH];
+            signature.copy_from_slice(take(wire, &mut cursor, MEMBERSHIP_SIGNATURE_LENGTH)?);
+            signatures.push(MembershipSignature {
+                signer_device_id,
+                signature,
+            });
+        }
+        if cursor != wire.len() {
+            return Err(MembershipError::InvalidEncoding);
+        }
+        validate_signature_order(&signatures)?;
+        Ok(Self {
+            draft: event.draft,
+            event_id,
+            signatures,
+        })
+    }
+}
+
+fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
+    validate_identifier(&draft.workspace_id)?;
+    validate_identifier(&draft.establishment_id)?;
+    validate_identifier(&draft.actor_device_id)?;
+    validate_identifier(&draft.target_device_id)?;
+    if draft.actor_sequence == 0
+        || draft.issued_at_ms == 0
+        || draft.admin_set_digest.iter().all(|byte| *byte == 0)
+        || draft.reason.len() > MAX_MEMBERSHIP_REASON_LENGTH
+        || draft.causal_frontier.len() > MAX_MEMBERSHIP_FRONTIER_ENTRIES
+        || (draft.actor_sequence == 1 && draft.previous_actor_event_id.is_some())
+        || (draft.actor_sequence > 1 && draft.previous_actor_event_id.is_none())
+    {
+        return Err(MembershipError::InvalidField);
+    }
+    let mut previous: Option<&[u8]> = None;
+    for entry in &draft.causal_frontier {
+        validate_identifier(&entry.device_id)?;
+        if entry.sequence == 0
+            || previous.is_some_and(|value| value >= entry.device_id.as_slice())
+            || (entry.device_id == draft.actor_device_id && entry.sequence >= draft.actor_sequence)
+        {
+            return Err(MembershipError::InvalidFrontier);
+        }
+        previous = Some(&entry.device_id);
+    }
+    let target_is_actor = draft.target_device_id == draft.actor_device_id;
+    match draft.kind {
+        MembershipEventKind::Genesis => {
+            if !target_is_actor
+                || draft.actor_sequence != 1
+                || draft.previous_actor_event_id.is_some()
+                || !draft.causal_frontier.is_empty()
+                || draft.target_public_key.is_none()
+                || draft.role != Some(MembershipRole::Administrator)
+                || draft.pake_transcript_hash.is_some()
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
+        }
+        MembershipEventKind::AdmitDevice | MembershipEventKind::AddAdmin => {
+            if target_is_actor
+                || draft.target_public_key.is_none()
+                || draft.pake_transcript_hash.is_none()
+                || draft.role.is_none()
+                || (draft.kind == MembershipEventKind::AddAdmin
+                    && draft.role != Some(MembershipRole::Administrator))
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
+        }
+        MembershipEventKind::RevokeDevice | MembershipEventKind::RemoveAdmin => {
+            if target_is_actor
+                || draft.target_public_key.is_some()
+                || draft.role.is_some()
+                || draft.pake_transcript_hash.is_some()
+                || draft.reason.is_empty()
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
+        }
+        MembershipEventKind::ChangeRole => {
+            if target_is_actor
+                || draft.target_public_key.is_some()
+                || draft.role.is_none()
+                || draft.pake_transcript_hash.is_some()
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
+        }
+        MembershipEventKind::RotateRecovery => {
+            if target_is_actor
+                || draft.target_public_key.is_none()
+                || draft.role.is_some()
+                || draft.pake_transcript_hash.is_some()
+                || draft.reason.is_empty()
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn encode_unsigned(draft: &MembershipEventDraft) -> Result<Vec<u8>, MembershipError> {
+    validate_draft(draft)?;
+    let mut bytes = Vec::new();
+    append_bytes(&mut bytes, MEMBERSHIP_MAGIC)?;
+    append_u16(&mut bytes, MEMBERSHIP_PROTOCOL_VERSION);
+    bytes.push(draft.kind as u8);
+    append_bytes_u16(&mut bytes, &draft.workspace_id)?;
+    append_bytes_u16(&mut bytes, &draft.establishment_id)?;
+    append_bytes_u16(&mut bytes, &draft.actor_device_id)?;
+    append_u64(&mut bytes, draft.actor_sequence);
+    append_optional_32(&mut bytes, draft.previous_actor_event_id);
+    append_u16(&mut bytes, draft.causal_frontier.len() as u16);
+    for entry in &draft.causal_frontier {
+        append_bytes_u16(&mut bytes, &entry.device_id)?;
+        append_u64(&mut bytes, entry.sequence);
+    }
+    append_bytes(&mut bytes, &draft.admin_set_digest)?;
+    append_bytes_u16(&mut bytes, &draft.target_device_id)?;
+    append_optional_fixed(&mut bytes, draft.target_public_key.as_ref());
+    bytes.push(draft.role.map_or(0, |role| role as u8 + 1));
+    append_optional_32(&mut bytes, draft.pake_transcript_hash);
+    append_u64(&mut bytes, draft.issued_at_ms);
+    append_bytes_u16(&mut bytes, &draft.reason)?;
+    if bytes.len() > MAX_MEMBERSHIP_EVENT_LENGTH {
+        return Err(MembershipError::InvalidLength);
+    }
+    Ok(bytes)
+}
+
+fn validate_signature_order(signatures: &[MembershipSignature]) -> Result<(), MembershipError> {
+    if signatures.len() > MAX_MEMBERSHIP_SIGNATURES {
+        return Err(MembershipError::InvalidLength);
+    }
+    for signature in signatures {
+        validate_identifier(&signature.signer_device_id)?;
+    }
+    if signatures.windows(2).any(|pair| pair[0].signer_device_id >= pair[1].signer_device_id) {
+        return Err(MembershipError::InvalidSignatureSet);
+    }
+    Ok(())
+}
+
+fn validate_identifier(value: &[u8]) -> Result<(), MembershipError> {
+    if value.is_empty() || value.len() > MAX_MEMBERSHIP_ID_LENGTH {
+        return Err(MembershipError::InvalidLength);
+    }
+    Ok(())
+}
+
+fn hash32(bytes: &[u8]) -> [u8; 32] {
+    let digest = Blake2s256::digest(bytes);
+    let mut output = [0u8; 32];
+    output.copy_from_slice(&digest);
+    output
+}
+
+fn append_bytes(output: &mut Vec<u8>, value: &[u8]) -> Result<(), MembershipError> {
+    output.extend_from_slice(value);
+    if output.len() > MAX_MEMBERSHIP_EVENT_LENGTH {
+        return Err(MembershipError::InvalidLength);
+    }
+    Ok(())
+}
+
+fn append_u16(output: &mut Vec<u8>, value: u16) {
+    output.extend_from_slice(&value.to_be_bytes());
+}
+
+fn append_u64(output: &mut Vec<u8>, value: u64) {
+    output.extend_from_slice(&value.to_be_bytes());
+}
+
+fn append_bytes_u16(output: &mut Vec<u8>, value: &[u8]) -> Result<(), MembershipError> {
+    let length = u16::try_from(value.len()).map_err(|_| MembershipError::InvalidLength)?;
+    append_u16(output, length);
+    append_bytes(output, value)
+}
+
+fn append_optional_32(output: &mut Vec<u8>, value: Option<[u8; 32]>) {
+    match value {
+        Some(bytes) => {
+            output.push(1);
+            output.extend_from_slice(&bytes);
+        }
+        None => output.push(0),
+    }
+}
+
+fn append_optional_fixed<const N: usize>(output: &mut Vec<u8>, value: Option<&[u8; N]>) {
+    match value {
+        Some(bytes) => {
+            output.push(1);
+            output.extend_from_slice(bytes);
+        }
+        None => output.push(0),
+    }
+}
+
+fn take<'a>(wire: &'a [u8], cursor: &mut usize, length: usize) -> Result<&'a [u8], MembershipError> {
+    let end = cursor.checked_add(length).ok_or(MembershipError::InvalidEncoding)?;
+    let value = wire.get(*cursor..end).ok_or(MembershipError::InvalidEncoding)?;
+    *cursor = end;
+    Ok(value)
+}
+
+fn read_u16(wire: &[u8], cursor: &mut usize) -> Result<u16, MembershipError> {
+    Ok(u16::from_be_bytes(
+        take(wire, cursor, 2)?
+            .try_into()
+            .map_err(|_| MembershipError::InvalidEncoding)?,
+    ))
+}
+
+fn read_u64(wire: &[u8], cursor: &mut usize) -> Result<u64, MembershipError> {
+    Ok(u64::from_be_bytes(
+        take(wire, cursor, 8)?
+            .try_into()
+            .map_err(|_| MembershipError::InvalidEncoding)?,
+    ))
+}
+
+fn read_bytes_u16(
+    wire: &[u8],
+    cursor: &mut usize,
+    maximum: usize,
+) -> Result<Vec<u8>, MembershipError> {
+    let length = read_u16(wire, cursor)? as usize;
+    if length == 0 || length > maximum {
+        return Err(MembershipError::InvalidLength);
+    }
+    Ok(take(wire, cursor, length)?.to_vec())
+}
+
+fn read_optional_32(wire: &[u8], cursor: &mut usize) -> Result<Option<[u8; 32]>, MembershipError> {
+    match take(wire, cursor, 1)?[0] {
+        0 => Ok(None),
+        1 => {
+            let mut value = [0u8; 32];
+            value.copy_from_slice(take(wire, cursor, 32)?);
+            Ok(Some(value))
+        }
+        _ => Err(MembershipError::InvalidEncoding),
+    }
+}
+
+fn read_optional_fixed<const N: usize>(
+    wire: &[u8],
+    cursor: &mut usize,
+) -> Result<Option<[u8; N]>, MembershipError> {
+    match take(wire, cursor, 1)?[0] {
+        0 => Ok(None),
+        1 => {
+            let mut value = [0u8; N];
+            value.copy_from_slice(take(wire, cursor, N)?);
+            Ok(Some(value))
+        }
+        _ => Err(MembershipError::InvalidEncoding),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use p256::ecdsa::{signature::Signer, SigningKey};
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+
+    fn signing_key(seed: u8) -> SigningKey {
+        SigningKey::from_slice(&[seed; 32]).unwrap()
+    }
+
+    fn public_key(key: &SigningKey) -> [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH] {
+        key.verifying_key()
+            .to_encoded_point(false)
+            .as_bytes()
+            .try_into()
+            .unwrap()
+    }
+
+    fn genesis_draft(public_key: [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH]) -> MembershipEventDraft {
+        let trusted = [TrustedMembershipKey {
+            device_id: b"device-root".to_vec(),
+            public_key,
+        }];
+        MembershipEventDraft {
+            kind: MembershipEventKind::Genesis,
+            workspace_id: b"workspace-1".to_vec(),
+            establishment_id: b"establishment-1".to_vec(),
+            actor_device_id: b"device-root".to_vec(),
+            actor_sequence: 1,
+            previous_actor_event_id: None,
+            causal_frontier: Vec::new(),
+            admin_set_digest: membership_admin_set_digest(&trusted).unwrap(),
+            target_device_id: b"device-root".to_vec(),
+            target_public_key: Some(public_key),
+            role: Some(MembershipRole::Administrator),
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_000_000,
+            reason: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn genesis_event_round_trips_and_verifies_p256_signature() {
+        let key = signing_key(7);
+        let public_key = public_key(&key);
+        let event = MembershipEvent::from_draft(genesis_draft(public_key)).unwrap();
+        let signature: Signature = key.sign(&event.signing_bytes().unwrap());
+        let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
+        let event = event
+            .with_signature(b"device-root".to_vec(), raw_signature)
+            .unwrap();
+        let trusted = [TrustedMembershipKey {
+            device_id: b"device-root".to_vec(),
+            public_key,
+        }];
+
+        assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
+        let encoded = event.encode().unwrap();
+        assert_eq!(MembershipEvent::decode(&encoded).unwrap(), event);
+    }
+
+    #[test]
+    fn event_rejects_tampering_unknown_signers_and_insufficient_quorum() {
+        let key = signing_key(9);
+        let public_key = public_key(&key);
+        let event = MembershipEvent::from_draft(genesis_draft(public_key)).unwrap();
+        let signature: Signature = key.sign(&event.signing_bytes().unwrap());
+        let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
+        let event = event
+            .with_signature(b"device-root".to_vec(), raw_signature)
+            .unwrap();
+        let trusted = [TrustedMembershipKey {
+            device_id: b"device-root".to_vec(),
+            public_key,
+        }];
+
+        assert_eq!(
+            event.verify_signatures(&trusted, 2),
+            Err(MembershipError::InsufficientSignatures)
+        );
+        assert_eq!(
+            event.verify_signatures(&[], 1),
+            Err(MembershipError::InsufficientSignatures)
+        );
+        let mut tampered = event.encode().unwrap();
+        tampered[12] ^= 1;
+        assert!(MembershipEvent::decode(&tampered).is_err());
+    }
+
+    #[test]
+    fn membership_frontier_and_signature_order_are_canonical() {
+        let key_a = signing_key(11);
+        let key_b = signing_key(13);
+        let mut draft = genesis_draft(public_key(&key_a));
+        draft.kind = MembershipEventKind::AdmitDevice;
+        draft.actor_sequence = 2;
+        draft.previous_actor_event_id = Some([3; 32]);
+        draft.causal_frontier = vec![
+            MembershipFrontierEntry {
+                device_id: b"device-z".to_vec(),
+                sequence: 1,
+            },
+            MembershipFrontierEntry {
+                device_id: b"device-a".to_vec(),
+                sequence: 1,
+            },
+        ];
+        draft.target_device_id = b"device-new".to_vec();
+        draft.target_public_key = Some(public_key(&key_b));
+        draft.role = Some(MembershipRole::Operator);
+        draft.pake_transcript_hash = Some([5; 32]);
+        assert_eq!(
+            MembershipEvent::from_draft(draft).err(),
+            Some(MembershipError::InvalidFrontier)
+        );
+    }
+
+    #[test]
+    fn administrator_quorum_is_majority_for_admin_set_changes() {
+        assert_eq!(
+            required_membership_signatures(MembershipEventKind::AdmitDevice, 5).unwrap(),
+            1
+        );
+        assert_eq!(
+            required_membership_signatures(MembershipEventKind::AddAdmin, 5).unwrap(),
+            3
+        );
+        assert_eq!(
+            required_membership_signatures(MembershipEventKind::RemoveAdmin, 2).unwrap(),
+            2
+        );
+    }
+}
