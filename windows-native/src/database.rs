@@ -3920,12 +3920,12 @@ mod tests {
                 >= 3
         );
         assert_eq!(db.pending_outbox("w-1", 10).unwrap().len(), 2);
-        assert!(db
+        assert!(!db
             .get_booking("w-1", &first.id)
             .unwrap()
             .unwrap()
             .extra_fields
-            ! .contains_key("p2pConflictResolutionId"));
+            .contains_key("p2pConflictResolutionId"));
         let mut outbox_statement = db
             .connection
             .prepare("SELECT payload FROM outbox WHERE workspace_id='w-1' AND entity='booking'")
@@ -4038,9 +4038,9 @@ mod tests {
             assert_eq!(pending[0].id, conflict_id);
             let cancelled_booking = db.get_booking("w-1", &second_id).unwrap().unwrap();
             assert_eq!(cancelled_booking.status, BookingStatus::Cancelled);
-            assert!(cancelled_booking
+            assert!(!cancelled_booking
                 .extra_fields
-                ! .contains_key("p2pConflictResolutionId"));
+                .contains_key("p2pConflictResolutionId"));
 
             db.connection
                 .execute_batch(
