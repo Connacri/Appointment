@@ -159,6 +159,11 @@ fn bridge_error(env: &mut Env<'_>, error: BridgeError) -> JniError {
             jni_str!("java/lang/IllegalArgumentException"),
             jni_str!("Invalid native PAKE handle"),
         ),
+        BridgeError::RegistryFull => throw(
+            env,
+            jni_str!("java/lang/IllegalStateException"),
+            jni_str!("Native PAKE handle capacity reached"),
+        ),
         BridgeError::Core(
             PakeCoreError::InviteLocked
             | PakeCoreError::InviteConsumed
@@ -198,14 +203,18 @@ fn require_array_len(
     Ok(())
 }
 
+fn catch_native_panic<T>(operation: impl FnOnce() -> T) -> Result<T, ()> {
+    catch_unwind(AssertUnwindSafe(operation)).map_err(|_| ())
+}
+
 fn with_env_catching<'local, T>(
     mut unowned_env: EnvUnowned<'local>,
     operation: impl FnOnce(&mut Env<'local>) -> JniResult<T>,
 ) -> JniResult<T> {
     unowned_env
-        .with_env(|env| match catch_unwind(AssertUnwindSafe(|| operation(env))) {
+        .with_env(|env| match catch_native_panic(|| operation(env)) {
             Ok(result) => result,
-            Err(_) => Err(throw(
+            Err(()) => Err(throw(
                 env,
                 jni_str!("java/lang/IllegalStateException"),
                 jni_str!("Native PAKE operation failed safely"),
@@ -497,6 +506,21 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_capacity_is_bounded() {
+        assert!(ensure_registry_capacity(MAX_NATIVE_HANDLES - 1).is_ok());
+        assert!(matches!(
+            ensure_registry_capacity(MAX_NATIVE_HANDLES),
+            Err(BridgeError::RegistryFull)
+        ));
+    }
+
+    #[test]
+    fn panics_are_converted_to_errors_before_crossing_the_jni_boundary() {
+        assert_eq!(catch_native_panic(|| 42), Ok(42));
+        assert!(catch_native_panic(|| panic!("simulated native panic")).is_err());
+    }
 
     #[test]
     fn handle_wire_encoding_preserves_signed_jlong_bits() {
