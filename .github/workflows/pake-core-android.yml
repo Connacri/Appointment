@@ -43,13 +43,14 @@ jobs:
         run: cargo install cargo-ndk --locked --version 4.1.2
 
       - name: Cross-compile shared PAKE core
+        working-directory: pake-core
         run: |
           cargo ndk \
             -t arm64-v8a \
             -t armeabi-v7a \
             -t x86_64 \
             -o /tmp/pake-jni-libs \
-            build --manifest-path pake-core/Cargo.toml --release --locked
+            build --release --locked
 
       - name: Verify ABI artifacts
         run: |
