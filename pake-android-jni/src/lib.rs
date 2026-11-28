@@ -3,8 +3,8 @@
 
 use appointment_pake_core::{
     PakeContext, PakeCoreError, PakeInvite, PakeJoinerSession, PakeVerifierSession, SessionKey,
-    CONFIRMATION_LENGTH, MAX_BINDING_CONTEXT_LENGTH, MAX_CONTEXT_WIRE_LENGTH,
-    MAX_IDENTITY_LENGTH, P256_POINT_LENGTH, PIN_LENGTH,
+    CONFIRMATION_LENGTH, MAX_BINDING_CONTEXT_LENGTH, MAX_CONTEXT_WIRE_LENGTH, MAX_IDENTITY_LENGTH,
+    P256_POINT_LENGTH, PIN_LENGTH,
 };
 use getrandom::fill;
 use jni::{
@@ -107,9 +107,7 @@ fn bridge_error(env: &mut Env<'_>, error: BridgeError) -> JniError {
             jni_str!("java/lang/IllegalArgumentException"),
             jni_str!("Invalid PIN: expected ten ASCII digits"),
         ),
-        BridgeError::Core(
-            PakeCoreError::InvalidContext | PakeCoreError::InvalidMessage,
-        )
+        BridgeError::Core(PakeCoreError::InvalidContext | PakeCoreError::InvalidMessage)
         | BridgeError::InvalidArrayLength => throw(
             env,
             jni_str!("java/lang/IllegalArgumentException"),
@@ -173,12 +171,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCreateInvite<
             require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
             require_array_len(env, &id_prover_array, 1, MAX_IDENTITY_LENGTH)?;
             require_array_len(env, &id_verifier_array, 1, MAX_IDENTITY_LENGTH)?;
-            require_array_len(
-                env,
-                &binding_context_array,
-                0,
-                MAX_BINDING_CONTEXT_LENGTH,
-            )?;
+            require_array_len(env, &binding_context_array, 0, MAX_BINDING_CONTEXT_LENGTH)?;
 
             let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
             let id_prover = env.convert_byte_array(&id_prover_array)?;
@@ -319,11 +312,9 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'l
             let (confirm_p, session_key) = joiner
                 .finish(&share_v, &confirm_v)
                 .map_err(|error| map_core_error(env, error))?;
-            let key_handle = insert_handle_locked(
-                &mut registry,
-                NativeHandle::SessionKey(session_key),
-            )
-            .map_err(|error| map_bridge_error(env, error))?;
+            let key_handle =
+                insert_handle_locked(&mut registry, NativeHandle::SessionKey(session_key))
+                    .map_err(|error| map_bridge_error(env, error))?;
 
             let mut output = Vec::with_capacity(8 + confirm_p.len());
             append_handle(&mut output, key_handle);
