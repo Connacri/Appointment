@@ -242,11 +242,9 @@ pub fn membership_admin_set_digest(
     }
     let mut sorted = keys.to_vec();
     sorted.sort_by(|left, right| left.device_id.cmp(&right.device_id));
-    for left in 0..sorted.len() {
-        for right in (left + 1)..sorted.len() {
-            if sorted[left].device_id == sorted[right].device_id
-                || sorted[left].public_key == sorted[right].public_key
-            {
+    for (index, left) in sorted.iter().enumerate() {
+        for right in sorted.iter().skip(index + 1) {
+            if left.device_id == right.device_id || left.public_key == right.public_key {
                 return Err(MembershipError::InvalidSignatureSet);
             }
         }
@@ -320,6 +318,7 @@ impl MembershipEvent {
             self.draft.kind,
             MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
         ) || self.draft.recovery_public_key.is_none()
+            || self.recovery_proof_signature.is_some()
         {
             return Err(MembershipError::InvalidEventShape);
         }
@@ -554,6 +553,14 @@ impl MembershipEvent {
             }
             _ => return Err(MembershipError::InvalidEncoding),
         };
+        if recovery_proof_signature.is_some()
+            && !matches!(
+                kind,
+                MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
+            )
+        {
+            return Err(MembershipError::InvalidEncoding);
+        }
         let signature_count = read_u16(wire, &mut cursor)? as usize;
         if signature_count > MAX_MEMBERSHIP_SIGNATURES {
             return Err(MembershipError::InvalidLength);
