@@ -49,18 +49,6 @@ jobs:
         with:
           workspaces: windows-native -> target
 
-      - name: Diagnose native Cargo.lock resolution
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo metadata --format-version 1 >/dev/null
-          if git diff --quiet -- Cargo.lock; then
-            echo "Cargo.lock is current."
-          else
-            echo "::warning::Cargo.lock requires a dependency graph update."
-            git --no-pager diff -- Cargo.lock
-          fi
-
       - name: Verify Rust formatting
         run: cargo fmt --all -- --check
 
