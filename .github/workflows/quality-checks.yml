@@ -1,6 +1,23 @@
 name: Quality Checks
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "scripts/**"
+      - "pake-core/**"
+      - "windows-native/**"
+      - "android/**"
+      - "supabase/**"
+      - "docs/**"
+      - "AGENTS.md"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig*.json"
+      - "vite.config.*"
+      - ".github/workflows/quality-checks.yml"
   workflow_call:
   workflow_dispatch:
   pull_request:
