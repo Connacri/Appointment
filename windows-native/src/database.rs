@@ -2683,7 +2683,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(schema_version, 9);
+        assert_eq!(schema_version, 10);
     }
 
     #[test]
@@ -3006,7 +3006,7 @@ mod tests {
     }
 
     #[test]
-    fn local_schema_v9_tracks_inbound_cursors_outbound_acks_and_node_order_index() {
+    fn local_schema_v10_tracks_inbound_cursors_outbound_acks_and_booking_conflicts() {
         let db = database();
         let outbox_sql: String = db
             .connection
@@ -3086,7 +3086,15 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 9);
+        let booking_conflicts_exists: bool = db
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='p2p_booking_conflicts')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(version, 10);
         assert!(outbox_sql.contains("'conflict'"));
         assert!(
             entity_records_exists,
@@ -3119,6 +3127,10 @@ mod tests {
         assert!(
             node_order_index_exists,
             "v9 must index locally authored events for bounded outbound paging"
+        );
+        assert!(
+            booking_conflicts_exists,
+            "v10 must create the durable cross-booking conflict registry"
         );
     }
 
