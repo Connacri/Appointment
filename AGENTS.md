@@ -11,6 +11,13 @@ Capacitor. Local browser storage is primary (IndexedDB); Supabase is an optional
 project-scoped backend/synchronisation service. Confirm the current implementation
 in source code and `docs/ARCHITECTURE.md` before changing architecture.
 
+**Mandatory continuity register:** At the start of every session, read
+`docs/PROJECT_STATUS.md`. It is the canonical record of completed, partial, open and
+blocked workstreams, architecture decisions, evidence and next actions. Revalidate it
+against current `main`; update it in the same change whenever work status materially
+changes. Never treat a previous conversation or a status entry as proof that current
+code/CI still passes.
+
 ## 2. Blocking safety rules
 
 - Never commit secrets, credentials, tokens, keystores, service-account files or
@@ -27,6 +34,8 @@ in source code and `docs/ARCHITECTURE.md` before changing architecture.
 - Do not add paid services or remove user-facing functionality without approval.
 - Keep public privacy and account-deletion information accurate. Never claim an
   account-deletion or backend operation exists unless the implementation does.
+- Do not infer completion from a closed issue/PR or a release tag. Check acceptance
+  criteria, merged code, tests and actual CI evidence.
 
 ## 3. Engineering rules
 
@@ -56,8 +65,7 @@ in source code and `docs/ARCHITECTURE.md` before changing architecture.
 - Do not invent imported buildings, rooms, reservations or source database values.
   Preserve source data and report incomplete or ambiguous imports.
 
-
-## Mandatory data-contract alignment (all agents)
+### Mandatory data-contract alignment (all agents)
 
 Before any change touching business data, models, IndexedDB, imports, repositories,
 Supabase/PostgreSQL, synchronization, or data-driven UI, read `docs/DATA_CONTRACT.md`
@@ -115,21 +123,25 @@ actual GitHub Actions run and published artifacts.
 
 ## 7. Git and delivery
 
+- Work directly on `main`. Do not create branches or pull requests unless the
+  repository owner explicitly authorizes an exception for that task.
 - Keep each commit to one logical change. Use Conventional Commits with an
   imperative subject of at most 72 characters.
 - Prefer specific file staging; never blindly stage the entire working tree.
 - Before committing, inspect status and the complete staged diff for secrets and
   unrelated changes.
-- For non-trivial work, use a focused branch/PR when review is requested. Do not
-  force-push to `main`.
+- Never force-push or rewrite published history.
 - Final report: **Changed · Checks run and results · CI/deployment verified or
   not verified · Risks/limitations · Follow-up**. Include links when available.
+- Update `docs/PROJECT_STATUS.md` with evidence and the next exact action.
 
 ## 8. Reference map — load on demand
 
 | Task | Source of truth |
 |---|---|
+| Cross-session status, completed work, backlog and handoff | `docs/PROJECT_STATUS.md` |
 | Application structure and data flow | `docs/ARCHITECTURE.md` |
+| Domain/data invariants and P2P plan | `docs/DATA_CONTRACT.md` |
 | Locales, translation keys and RTL | `docs/I18N.md`, `src/i18n/translations.ts` |
 | Data inventory, privacy and deletion behavior | `docs/COMPLIANCE.md` |
 | Release process and artifacts | `docs/RELEASE.md`, `.github/workflows/release-and-deploy.yml` |
