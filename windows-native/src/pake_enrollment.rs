@@ -445,7 +445,7 @@ mod tests {
         let inviter_psk = inviter_key.derive_noise_psk().unwrap();
         assert_eq!(&*joiner_psk, &*inviter_psk);
         assert!(joiner
-            .take_session_key(&joiner_confirmation.session_key_id)
+            .take_session_key(&join_confirmation.session_key_id)
             .is_none());
         assert!(inviter.take_session_key(&inviter_key_id).is_none());
     }
