@@ -819,6 +819,7 @@ fn read_optional_fixed<const N: usize>(
 mod tests {
     use super::*;
     use p256::ecdsa::{signature::Signer, SigningKey};
+    use p256::elliptic_curve::sec1::ToSec1Point;
 
     fn signing_key(seed: u8) -> SigningKey {
         SigningKey::from_slice(&[seed; 32]).unwrap()
