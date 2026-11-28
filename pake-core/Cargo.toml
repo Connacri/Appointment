@@ -1,0 +1,26 @@
+[package]
+name = "appointment-pake-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Shared Rust SPAKE2+ enrollment core for Appointment Windows and Android"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+blake2 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+getrandom = { version = "=0.4.3", features = ["sys_rng"] }
+pakery-core = { version = "=0.6.2", default-features = false }
+pakery-crypto = { version = "=0.6.2", default-features = false, features = ["std", "p256", "spake2plus"] }
+pakery-spake2plus = "=0.6.2"
+rand_core = "=0.10.1"
+zeroize = { version = "=1.9.1", features = ["derive"] }
+
+[dev-dependencies]
+hex = "=0.4.3"
+pakery-spake2plus = { version = "=0.6.2", features = ["test-utils"] }
+rand_chacha = "=0.10.0"

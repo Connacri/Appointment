@@ -1,0 +1,509 @@
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+//! Shared SPAKE2+ enrollment core for Appointment.
+//!
+//! This crate implements only the PIN-to-SPAKE2+ protocol layer. It does not
+//! authorize a device, persist membership, provide a transport, or enable PMS
+//! mutations. Callers must enforce invite expiry, one-time use, attempt limits,
+//! inviter approval, signed admission and durable membership before activation.
+
+use alloc::vec::Vec;
+use argon2::{Algorithm, Argon2, Block, Params, Version};
+use pakery_core::crypto::CpaceGroup;
+use pakery_core::SharedSecret;
+use pakery_crypto::{P256Group, Spake2PlusP256};
+use pakery_spake2plus::{compute_verifier, Prover, ProverState, Verifier, VerifierState};
+use rand_core::CryptoRng;
+use zeroize::{Zeroize, Zeroizing};
+
+extern crate alloc;
+
+const PIN_LENGTH: usize = 10;
+const SALT_LENGTH: usize = 16;
+const INVITE_ID_LENGTH: usize = 16;
+const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
+const ARGON2_ITERATIONS: u32 = 3;
+const ARGON2_PARALLELISM: u32 = 4;
+const ARGON2_OUTPUT_LENGTH: usize = 80;
+const MAX_IDENTITY_LENGTH: usize = 256;
+const MAX_BINDING_CONTEXT_LENGTH: usize = 4096;
+const MAX_PROTOCOL_CONTEXT_LENGTH: usize = 8192;
+const PROTOCOL_CONTEXT_PREFIX: &[u8] = b"appointment:p2p:enrollment:spake2plus:v1";
+const KDF_PROFILE_ID: &[u8] = b"argon2id-v1:m=65536,t=3,p=4,out=80";
+
+type SecretScalar = Zeroizing<<P256Group as CpaceGroup>::Scalar>;
+
+/// Errors returned by the enrollment PAKE core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PakeCoreError {
+    /// The PIN is not exactly ten ASCII decimal digits.
+    InvalidPin,
+    /// A device identity or protocol context is outside its strict size bounds.
+    InvalidContext,
+    /// The operating-system CSPRNG failed.
+    EntropyUnavailable,
+    /// Argon2id or scalar derivation failed.
+    KdfFailure,
+    /// SPAKE2+ rejected a message, point, confirmation or state transition.
+    ProtocolFailure,
+}
+
+/// Public, versioned SPAKE2+ context exchanged with the joining device.
+///
+/// The context binds a fresh invite ID and salt, both stable device identities,
+/// the KDF profile and caller-supplied canonical scope metadata. The caller
+/// should include the establishment/workspace digest and membership frontier
+/// in binding_context; do not put secrets or the PIN there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PakeContext {
+    invite_id: [u8; INVITE_ID_LENGTH],
+    salt: [u8; SALT_LENGTH],
+    id_prover: Vec<u8>,
+    id_verifier: Vec<u8>,
+    binding_context: Vec<u8>,
+}
+
+impl PakeContext {
+    /// Generate a fresh invite ID and 128-bit Argon2id salt using the OS CSPRNG.
+    ///
+    /// id_prover is the joining installation identity; id_verifier is the
+    /// already-authorized inviter identity. Create this context only after the
+    /// joining device ID is known and the inviter has approved its fingerprint.
+    pub fn generate(
+        id_prover: &[u8],
+        id_verifier: &[u8],
+        binding_context: &[u8],
+    ) -> Result<Self, PakeCoreError> {
+        let mut invite_id = [0u8; INVITE_ID_LENGTH];
+        let mut salt = [0u8; SALT_LENGTH];
+        getrandom::fill(&mut invite_id).map_err(|_| PakeCoreError::EntropyUnavailable)?;
+        getrandom::fill(&mut salt).map_err(|_| PakeCoreError::EntropyUnavailable)?;
+        Self::from_parts(invite_id, salt, id_prover, id_verifier, binding_context)
+    }
+
+    /// Reconstruct public context received from the inviter.
+    ///
+    /// The caller must authenticate the source and compare the device IDs to
+    /// the locally expected identities before starting the PAKE exchange.
+    pub fn from_parts(
+        invite_id: [u8; INVITE_ID_LENGTH],
+        salt: [u8; SALT_LENGTH],
+        id_prover: &[u8],
+        id_verifier: &[u8],
+        binding_context: &[u8],
+    ) -> Result<Self, PakeCoreError> {
+        if id_prover.is_empty()
+            || id_verifier.is_empty()
+            || id_prover.len() > MAX_IDENTITY_LENGTH
+            || id_verifier.len() > MAX_IDENTITY_LENGTH
+            || binding_context.len() > MAX_BINDING_CONTEXT_LENGTH
+            || invite_id.iter().all(|byte| *byte == 0)
+            || salt.iter().all(|byte| *byte == 0)
+        {
+            return Err(PakeCoreError::InvalidContext);
+        }
+
+        Ok(Self {
+            invite_id,
+            salt,
+            id_prover: id_prover.to_vec(),
+            id_verifier: id_verifier.to_vec(),
+            binding_context: binding_context.to_vec(),
+        })
+    }
+
+    /// Return the opaque 128-bit invite identifier.
+    pub fn invite_id(&self) -> &[u8; INVITE_ID_LENGTH] {
+        &self.invite_id
+    }
+
+    /// Return the public per-invite Argon2id salt.
+    pub fn salt(&self) -> &[u8; SALT_LENGTH] {
+        &self.salt
+    }
+
+    /// Return the joining device identity bound into the PAKE transcript.
+    pub fn id_prover(&self) -> &[u8] {
+        &self.id_prover
+    }
+
+    /// Return the inviter device identity bound into the PAKE transcript.
+    pub fn id_verifier(&self) -> &[u8] {
+        &self.id_verifier
+    }
+
+    /// Return caller-supplied canonical scope metadata.
+    pub fn binding_context(&self) -> &[u8] {
+        &self.binding_context
+    }
+
+    fn transcript_context(&self) -> Result<Vec<u8>, PakeCoreError> {
+        let mut context = Vec::with_capacity(
+            PROTOCOL_CONTEXT_PREFIX.len()
+                + KDF_PROFILE_ID.len()
+                + INVITE_ID_LENGTH
+                + SALT_LENGTH
+                + self.binding_context.len()
+                + 64,
+        );
+        append_field(&mut context, PROTOCOL_CONTEXT_PREFIX)?;
+        append_field(&mut context, b"P256-SHA256-HKDF-SHA256-HMAC-SHA256")?;
+        append_field(&mut context, KDF_PROFILE_ID)?;
+        append_field(&mut context, &self.invite_id)?;
+        append_field(&mut context, &self.salt)?;
+        append_field(&mut context, &self.binding_context)?;
+        if context.len() > MAX_PROTOCOL_CONTEXT_LENGTH {
+            return Err(PakeCoreError::InvalidContext);
+        }
+        Ok(context)
+    }
+}
+
+/// Inviter-side SPAKE2+ verifier record, held in memory for one invite.
+///
+/// It retains only w0 and L = w1*G, not the plaintext PIN or w1.
+pub struct PakeInvite {
+    w0: SecretScalar,
+    verifier_point: Vec<u8>,
+    context: PakeContext,
+}
+
+impl PakeInvite {
+    /// Derive an augmented SPAKE2+ verifier from a ten-digit PIN.
+    ///
+    /// The caller must enforce a five-minute lifetime, a five-failure limit,
+    /// one-time invite consumption and explicit inviter approval.
+    pub fn create(pin: &[u8], context: PakeContext) -> Result<Self, PakeCoreError> {
+        let (w0, w1) = derive_pin_scalars(pin, &context)?;
+        let verifier_point = compute_verifier::<Spake2PlusP256>(&w1);
+        Ok(Self {
+            w0,
+            verifier_point,
+            context,
+        })
+    }
+
+    /// Process the joiner's first SPAKE2+ message using the OS CSPRNG.
+    pub fn start(
+        &self,
+        share_p: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>, PakeVerifierSession), PakeCoreError> {
+        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        self.start_with_rng(share_p, &mut rng)
+    }
+
+    /// Deterministic-RNG entry point for cross-platform protocol tests.
+    pub fn start_with_rng(
+        &self,
+        share_p: &[u8],
+        rng: &mut impl CryptoRng,
+    ) -> Result<(Vec<u8>, Vec<u8>, PakeVerifierSession), PakeCoreError> {
+        let context = self.context.transcript_context()?;
+        let (share_v, confirm_v, state) = Verifier::<Spake2PlusP256>::start(
+            share_p,
+            &self.w0,
+            &self.verifier_point,
+            &context,
+            &self.context.id_prover,
+            &self.context.id_verifier,
+            rng,
+        )
+        .map_err(|_| PakeCoreError::ProtocolFailure)?;
+
+        Ok((
+            share_v,
+            confirm_v,
+            PakeVerifierSession { state: Some(state) },
+        ))
+    }
+}
+
+/// Joiner-side SPAKE2+ state after sending the first public share.
+pub struct PakeJoinerSession {
+    state: Option<ProverState<Spake2PlusP256>>,
+}
+
+impl PakeJoinerSession {
+    /// Start SPAKE2+ using the OS CSPRNG.
+    pub fn start(
+        pin: &[u8],
+        context: &PakeContext,
+    ) -> Result<(Vec<u8>, Self), PakeCoreError> {
+        let mut rng = rand_core::UnwrapErr(getrandom::SysRng);
+        Self::start_with_rng(pin, context, &mut rng)
+    }
+
+    /// Deterministic-RNG entry point for cross-platform protocol tests.
+    pub fn start_with_rng(
+        pin: &[u8],
+        context: &PakeContext,
+        rng: &mut impl CryptoRng,
+    ) -> Result<(Vec<u8>, Self), PakeCoreError> {
+        let (w0, w1) = derive_pin_scalars(pin, context)?;
+        let protocol_context = context.transcript_context()?;
+        let (share_p, state) = Prover::<Spake2PlusP256>::start(
+            &w0,
+            &w1,
+            &protocol_context,
+            &context.id_prover,
+            &context.id_verifier,
+            rng,
+        )
+        .map_err(|_| PakeCoreError::ProtocolFailure)?;
+
+        Ok((share_p, Self { state: Some(state) }))
+    }
+
+    /// Verify the inviter's key confirmation and return the joiner's confirmation.
+    ///
+    /// This consumes the session. A second call or replay requires a new PAKE
+    /// execution and a new ephemeral scalar.
+    pub fn finish(
+        mut self,
+        share_v: &[u8],
+        confirm_v: &[u8],
+    ) -> Result<(Vec<u8>, SessionKey), PakeCoreError> {
+        let state = self.state.take().ok_or(PakeCoreError::ProtocolFailure)?;
+        let output = state
+            .finish(share_v, confirm_v)
+            .map_err(|_| PakeCoreError::ProtocolFailure)?;
+        let confirm_p = output.confirm_p.clone();
+        let session_key = output.into_session_key();
+        Ok((confirm_p, SessionKey(session_key)))
+    }
+}
+
+/// Inviter-side SPAKE2+ state awaiting the joiner's key confirmation.
+pub struct PakeVerifierSession {
+    state: Option<VerifierState>,
+}
+
+impl PakeVerifierSession {
+    /// Verify the joiner's confirmation and return the established shared secret.
+    ///
+    /// This consumes the session; application data must not be sent before this
+    /// method succeeds.
+    pub fn finish(mut self, confirm_p: &[u8]) -> Result<SessionKey, PakeCoreError> {
+        let state = self.state.take().ok_or(PakeCoreError::ProtocolFailure)?;
+        let output = state
+            .finish(confirm_p)
+            .map_err(|_| PakeCoreError::ProtocolFailure)?;
+        Ok(SessionKey(output.into_session_key()))
+    }
+}
+
+/// Opaque PAKE shared secret. It is deliberately not exposed to JavaScript or JNI.
+pub struct SessionKey(SharedSecret);
+
+impl SessionKey {
+    #[cfg(test)]
+    fn as_bytes_for_test(&self) -> &[u8] {
+        self.0.as_bytes()
+    }
+}
+
+fn derive_pin_scalars(
+    pin: &[u8],
+    context: &PakeContext,
+) -> Result<(SecretScalar, SecretScalar), PakeCoreError> {
+    if pin.len() != PIN_LENGTH || !pin.iter().all(u8::is_ascii_digit) {
+        return Err(PakeCoreError::InvalidPin);
+    }
+
+    let mut kdf_input = Zeroizing::new(Vec::with_capacity(
+        pin.len() + context.id_prover.len() + context.id_verifier.len() + 24,
+    ));
+    append_field(&mut kdf_input, pin)?;
+    append_field(&mut kdf_input, &context.id_prover)?;
+    append_field(&mut kdf_input, &context.id_verifier)?;
+
+    let params = Params::new(
+        ARGON2_MEMORY_KIB,
+        ARGON2_ITERATIONS,
+        ARGON2_PARALLELISM,
+        Some(ARGON2_OUTPUT_LENGTH),
+    )
+    .map_err(|_| PakeCoreError::KdfFailure)?;
+    let block_count = params.block_count();
+    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+
+    // Allocate and wipe Argon2's memory matrix ourselves. The upstream
+    // pakery::Argon2idKsf intentionally uses a fixed OPAQUE salt and is not
+    // suitable for this per-invite SPAKE2+ profile.
+    let mut blocks: Zeroizing<Vec<Block>> = Zeroizing::new(Vec::new());
+    blocks
+        .try_reserve_exact(block_count)
+        .map_err(|_| PakeCoreError::KdfFailure)?;
+    blocks.resize(block_count, Block::new());
+
+    let mut output = Zeroizing::new(alloc::vec![0u8; ARGON2_OUTPUT_LENGTH]);
+    argon2
+        .hash_password_into_with_memory(
+            &kdf_input,
+            &context.salt,
+            output.as_mut_slice(),
+            blocks.as_mut_slice(),
+        )
+        .map_err(|_| PakeCoreError::KdfFailure)?;
+
+    // RFC 9383 section 3.2 requires 80 bytes for P-256: two 320-bit integers.
+    // pakery's P256Group reducer accepts exactly 64 bytes, so preserve each
+    // 40-byte integer by left-padding it with 24 zero bytes.
+    let mut w0_wide = Zeroizing::new([0u8; 64]);
+    let mut w1_wide = Zeroizing::new([0u8; 64]);
+    w0_wide[24..].copy_from_slice(&output[..40]);
+    w1_wide[24..].copy_from_slice(&output[40..]);
+
+    let w0 = <P256Group as CpaceGroup>::scalar_from_wide_bytes(&w0_wide[..])
+        .map_err(|_| PakeCoreError::KdfFailure)?;
+    let w1 = <P256Group as CpaceGroup>::scalar_from_wide_bytes(&w1_wide[..])
+        .map_err(|_| PakeCoreError::KdfFailure)?;
+
+    w0_wide.zeroize();
+    w1_wide.zeroize();
+    Ok((Zeroizing::new(w0), Zeroizing::new(w1)))
+}
+
+fn append_field(target: &mut Vec<u8>, value: &[u8]) -> Result<(), PakeCoreError> {
+    let length = u64::try_from(value.len()).map_err(|_| PakeCoreError::InvalidContext)?;
+    target.extend_from_slice(&length.to_le_bytes());
+    target.extend_from_slice(value);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand_chacha::ChaCha20Rng;
+    use rand_core::SeedableRng;
+
+    const PIN: &[u8] = b"0042718395";
+
+    fn context() -> PakeContext {
+        PakeContext::from_parts(
+            [0x11; INVITE_ID_LENGTH],
+            [0x22; SALT_LENGTH],
+            b"joining-device-uuid",
+            b"inviter-device-uuid",
+            b"workspace-digest-v1|establishment-digest-v1|membership-frontier-0",
+        )
+        .unwrap()
+    }
+
+    fn deterministic_rng(seed: u8) -> ChaCha20Rng {
+        ChaCha20Rng::from_seed([seed; 32])
+    }
+
+    #[test]
+    fn pin_requires_exactly_ten_ascii_digits() {
+        let ctx = context();
+        assert_eq!(
+            PakeInvite::create(b"123456789", ctx.clone()).err(),
+            Some(PakeCoreError::InvalidPin)
+        );
+        assert_eq!(
+            PakeInvite::create(b"12345678901", ctx.clone()).err(),
+            Some(PakeCoreError::InvalidPin)
+        );
+        assert_eq!(
+            PakeInvite::create(b"12345A7890", ctx).err(),
+            Some(PakeCoreError::InvalidPin)
+        );
+    }
+
+    #[test]
+    fn context_rejects_empty_or_oversized_identity_and_zero_salt() {
+        assert_eq!(
+            PakeContext::from_parts([1; 16], [0; 16], b"joiner", b"inviter", b"scope").err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+        assert_eq!(
+            PakeContext::from_parts([1; 16], [2; 16], b"", b"inviter", b"scope").err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+        assert_eq!(
+            PakeContext::from_parts(
+                [1; 16],
+                [2; 16],
+                &[0x41; MAX_IDENTITY_LENGTH + 1],
+                b"inviter",
+                b"scope"
+            )
+            .err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+    }
+
+    #[test]
+    fn honest_enrollment_derives_identical_session_secrets() {
+        let ctx = context();
+        let invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
+        let mut joiner_rng = deterministic_rng(1);
+        let mut inviter_rng = deterministic_rng(2);
+
+        let (share_p, joiner) =
+            PakeJoinerSession::start_with_rng(PIN, &ctx, &mut joiner_rng).unwrap();
+        let (share_v, confirm_v, verifier) =
+            invite.start_with_rng(&share_p, &mut inviter_rng).unwrap();
+        let (confirm_p, joiner_key) = joiner.finish(&share_v, &confirm_v).unwrap();
+        let inviter_key = verifier.finish(&confirm_p).unwrap();
+
+        assert_eq!(
+            joiner_key.as_bytes_for_test(),
+            inviter_key.as_bytes_for_test()
+        );
+    }
+
+    #[test]
+    fn wrong_pin_fails_key_confirmation() {
+        let ctx = context();
+        let invite = PakeInvite::create(PIN, ctx.clone()).unwrap();
+        let mut joiner_rng = deterministic_rng(3);
+        let mut inviter_rng = deterministic_rng(4);
+
+        let (share_p, joiner) =
+            PakeJoinerSession::start_with_rng(b"0042718396", &ctx, &mut joiner_rng).unwrap();
+        let (share_v, confirm_v, _verifier) =
+            invite.start_with_rng(&share_p, &mut inviter_rng).unwrap();
+
+        assert_eq!(
+            joiner.finish(&share_v, &confirm_v).err(),
+            Some(PakeCoreError::ProtocolFailure)
+        );
+    }
+
+    #[test]
+    fn context_mismatch_fails_key_confirmation() {
+        let inviter_context = context();
+        let joiner_context = PakeContext::from_parts(
+            *inviter_context.invite_id(),
+            *inviter_context.salt(),
+            inviter_context.id_prover(),
+            inviter_context.id_verifier(),
+            b"different-establishment-digest",
+        )
+        .unwrap();
+        let invite = PakeInvite::create(PIN, inviter_context).unwrap();
+        let mut joiner_rng = deterministic_rng(5);
+        let mut inviter_rng = deterministic_rng(6);
+
+        let (share_p, joiner) =
+            PakeJoinerSession::start_with_rng(PIN, &joiner_context, &mut joiner_rng).unwrap();
+        let (share_v, confirm_v, _verifier) =
+            invite.start_with_rng(&share_p, &mut inviter_rng).unwrap();
+
+        assert_eq!(
+            joiner.finish(&share_v, &confirm_v).err(),
+            Some(PakeCoreError::ProtocolFailure)
+        );
+    }
+
+    #[test]
+    fn generated_contexts_have_fresh_invite_ids_and_salts() {
+        let first = PakeContext::generate(b"joiner", b"inviter", b"scope").unwrap();
+        let second = PakeContext::generate(b"joiner", b"inviter", b"scope").unwrap();
+        assert_ne!(first.invite_id(), second.invite_id());
+        assert_ne!(first.salt(), second.salt());
+    }
+}
