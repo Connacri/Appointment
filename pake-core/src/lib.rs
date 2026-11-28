@@ -21,9 +21,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 extern crate alloc;
 
-const PIN_LENGTH: usize = 10;
-const P256_POINT_LENGTH: usize = 65;
-const CONFIRMATION_LENGTH: usize = 32;
+pub const PIN_LENGTH: usize = 10;
+pub const P256_POINT_LENGTH: usize = 65;
+pub const CONFIRMATION_LENGTH: usize = 32;
 const SALT_LENGTH: usize = 16;
 const MAX_FAILED_ATTEMPTS: u8 = 5;
 const INVITE_LIFETIME: Duration = Duration::from_secs(300);
@@ -32,12 +32,12 @@ const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
 const ARGON2_ITERATIONS: u32 = 3;
 const ARGON2_PARALLELISM: u32 = 4;
 const ARGON2_OUTPUT_LENGTH: usize = 80;
-const MAX_IDENTITY_LENGTH: usize = 256;
-const MAX_BINDING_CONTEXT_LENGTH: usize = 4096;
+pub const MAX_IDENTITY_LENGTH: usize = 256;
+pub const MAX_BINDING_CONTEXT_LENGTH: usize = 4096;
 const MAX_PROTOCOL_CONTEXT_LENGTH: usize = 8192;
 const CONTEXT_WIRE_MAGIC: &[u8; 8] = b"APPEPAKE";
 const CONTEXT_WIRE_VERSION: u16 = 1;
-const MAX_CONTEXT_WIRE_LENGTH: usize = 8
+pub const MAX_CONTEXT_WIRE_LENGTH: usize = 8
     + 2
     + INVITE_ID_LENGTH
     + SALT_LENGTH
