@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-native-${{ github.ref }}
@@ -48,19 +48,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: windows-native -> target
-
-      - name: Resolve and commit native dependency lockfile
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo metadata --format-version 1
-          if ! git diff --quiet -- Cargo.lock; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add Cargo.lock
-            git commit -m "build(windows): lock native PAKE dependencies"
-            git push origin HEAD:main
-          fi
 
       - name: Verify Rust formatting
         run: cargo fmt --all -- --check
