@@ -341,9 +341,15 @@ impl MembershipEvent {
         if membership_admin_set_digest(trusted_keys)? != self.draft.admin_set_digest {
             return Err(MembershipError::AdminSetMismatch);
         }
-        let target_is_admin = trusted_keys
+        let target_admin_key = trusted_keys
             .iter()
-            .any(|key| key.device_id == self.draft.target_device_id);
+            .find(|key| key.device_id == self.draft.target_device_id);
+        let target_is_admin = target_admin_key.is_some();
+        if self.draft.kind == MembershipEventKind::Genesis
+            && target_admin_key.map(|key| key.public_key) != self.draft.target_public_key
+        {
+            return Err(MembershipError::InvalidEventShape);
+        }
         match self.draft.kind {
             MembershipEventKind::AdmitDevice
             | MembershipEventKind::RevokeDevice
