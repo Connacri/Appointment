@@ -326,12 +326,8 @@ impl SessionKey {
     /// it through JNI/Capacitor, log it, persist it or use it as a database key.
     pub fn derive_noise_psk(&self) -> Result<Zeroizing<[u8; 32]>, PakeCoreError> {
         let prk = HkdfSha256::extract(&self.context_hash, self.secret.as_bytes());
-        let expanded = HkdfSha256::expand(
-            &prk,
-            b"appointment:p2p:noise-psk:v1",
-            32,
-        )
-        .map_err(|_| PakeCoreError::KdfFailure)?;
+        let expanded = HkdfSha256::expand(&prk, b"appointment:p2p:noise-psk:v1", 32)
+            .map_err(|_| PakeCoreError::KdfFailure)?;
         let mut psk = Zeroizing::new([0u8; 32]);
         psk.copy_from_slice(&expanded);
         Ok(psk)
@@ -340,9 +336,7 @@ impl SessionKey {
 
 fn context_hash(context: &[u8]) -> Result<[u8; 32], PakeCoreError> {
     let digest = Sha256Hash::digest(context);
-    digest
-        .try_into()
-        .map_err(|_| PakeCoreError::KdfFailure)
+    digest.try_into().map_err(|_| PakeCoreError::KdfFailure)
 }
 
 fn derive_pin_scalars(
