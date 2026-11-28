@@ -543,7 +543,10 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         MembershipEventKind::ChangeRole => {
             if target_is_actor
                 || draft.target_public_key.is_some()
-                || !matches!(draft.role, Some(MembershipRole::Viewer | MembershipRole::Operator))
+                || !matches!(
+                    draft.role,
+                    Some(MembershipRole::Viewer | MembershipRole::Operator)
+                )
                 || draft.pake_transcript_hash.is_some()
             {
                 return Err(MembershipError::InvalidEventShape);
