@@ -37,9 +37,16 @@ const MAX_BINDING_CONTEXT_LENGTH: usize = 4096;
 const MAX_PROTOCOL_CONTEXT_LENGTH: usize = 8192;
 const CONTEXT_WIRE_MAGIC: &[u8; 8] = b"APPEPAKE";
 const CONTEXT_WIRE_VERSION: u16 = 1;
-const MAX_CONTEXT_WIRE_LENGTH: usize =
-    8 + 2 + INVITE_ID_LENGTH + SALT_LENGTH + 2 + MAX_IDENTITY_LENGTH + 2
-        + MAX_IDENTITY_LENGTH + 4 + MAX_BINDING_CONTEXT_LENGTH;
+const MAX_CONTEXT_WIRE_LENGTH: usize = 8
+    + 2
+    + INVITE_ID_LENGTH
+    + SALT_LENGTH
+    + 2
+    + MAX_IDENTITY_LENGTH
+    + 2
+    + MAX_IDENTITY_LENGTH
+    + 4
+    + MAX_BINDING_CONTEXT_LENGTH;
 const PROTOCOL_CONTEXT_PREFIX: &[u8] = b"appointment:p2p:enrollment:spake2plus:v1";
 const KDF_PROFILE_ID: &[u8] = b"argon2id-v1:m=65536,t=3,p=4,out=80";
 
@@ -168,15 +175,20 @@ impl PakeContext {
     /// then binding-context length and bytes (u32 BE). The PIN and all secrets
     /// are excluded. The caller must authenticate the inviter independently.
     pub fn encode(&self) -> Result<Vec<u8>, PakeCoreError> {
-        let prover_len = u16::try_from(self.id_prover.len())
-            .map_err(|_| PakeCoreError::InvalidContext)?;
-        let verifier_len = u16::try_from(self.id_verifier.len())
-            .map_err(|_| PakeCoreError::InvalidContext)?;
-        let binding_len = u32::try_from(self.binding_context.len())
-            .map_err(|_| PakeCoreError::InvalidContext)?;
+        let prover_len =
+            u16::try_from(self.id_prover.len()).map_err(|_| PakeCoreError::InvalidContext)?;
+        let verifier_len =
+            u16::try_from(self.id_verifier.len()).map_err(|_| PakeCoreError::InvalidContext)?;
+        let binding_len =
+            u32::try_from(self.binding_context.len()).map_err(|_| PakeCoreError::InvalidContext)?;
 
         let mut wire = Vec::with_capacity(
-            8 + 2 + INVITE_ID_LENGTH + SALT_LENGTH + 2 + self.id_prover.len() + 2
+            8 + 2
+                + INVITE_ID_LENGTH
+                + SALT_LENGTH
+                + 2
+                + self.id_prover.len()
+                + 2
                 + self.id_verifier.len()
                 + 4
                 + self.binding_context.len(),
@@ -208,9 +220,7 @@ impl PakeContext {
             return Err(PakeCoreError::InvalidContext);
         }
         let mut cursor = 0usize;
-        if take_wire(wire, &mut cursor, CONTEXT_WIRE_MAGIC.len())?
-            != CONTEXT_WIRE_MAGIC
-        {
+        if take_wire(wire, &mut cursor, CONTEXT_WIRE_MAGIC.len())? != CONTEXT_WIRE_MAGIC {
             return Err(PakeCoreError::InvalidContext);
         }
         let version = u16::from_be_bytes(
