@@ -990,7 +990,8 @@ mod tests {
         let recovery_key = signing_key(8);
         let public_key = public_key(&key);
         let recovery_public_key = public_key(&recovery_key);
-        let event = MembershipEvent::from_draft(genesis_draft(public_key, recovery_public_key)).unwrap();
+        let event =
+            MembershipEvent::from_draft(genesis_draft(public_key, recovery_public_key)).unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let event = event
@@ -1015,7 +1016,8 @@ mod tests {
         let recovery_key = signing_key(10);
         let public_key = public_key(&key);
         let recovery_public_key = public_key(&recovery_key);
-        let event = MembershipEvent::from_draft(genesis_draft(public_key, recovery_public_key)).unwrap();
+        let event =
+            MembershipEvent::from_draft(genesis_draft(public_key, recovery_public_key)).unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let raw_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let event = event
@@ -1112,8 +1114,7 @@ mod tests {
         };
         let event = MembershipEvent::from_draft(draft).unwrap();
         let admin_signature: Signature = admin_key.sign(&event.signing_bytes().unwrap());
-        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
-            admin_signature.to_bytes().into();
+        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = admin_signature.to_bytes().into();
         let event = event
             .with_signature(b"device-root".to_vec(), admin_signature)
             .unwrap();
@@ -1126,7 +1127,10 @@ mod tests {
             recovery_signature.to_bytes().into();
         let event = event.with_recovery_proof(recovery_signature).unwrap();
         assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
-        assert_eq!(MembershipEvent::decode(&event.encode().unwrap()).unwrap(), event);
+        assert_eq!(
+            MembershipEvent::decode(&event.encode().unwrap()).unwrap(),
+            event
+        );
     }
 
     #[test]
@@ -1169,8 +1173,7 @@ mod tests {
         let target_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
             target_signature.to_bytes().into();
         let actor_signature: Signature = actor_key.sign(&event.signing_bytes().unwrap());
-        let actor_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
-            actor_signature.to_bytes().into();
+        let actor_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = actor_signature.to_bytes().into();
         let target_signed = event
             .clone()
             .with_signature(b"admin-b".to_vec(), target_signature)
