@@ -27,7 +27,7 @@ const ready = {
   integrityChecksPassed: true,
 };
 
-test('creates a valid offline first-run single-device registry', () => {
+test('creates a valid local first-run single-device registry', () => {
   const initial = createInitialSingleDeviceRegistry(
     'workspace-local',
     'establishment-1',
