@@ -1,6 +1,6 @@
 # Appointment P2P — PAKE Core Design
 
-Status: **protocol candidate assessed; no PAKE dependency or implementation adopted**.
+Status: **Rust PAKE core prototype implemented; platform integration and production admission remain blocked**.
 Review date: 2026-11-28. Scope: first-time Windows ↔ Android device enrollment.
 
 ## 1. Decision summary
@@ -16,7 +16,7 @@ pakery-core = "=0.6.2"
 pakery-crypto = { version = "=0.6.2", default-features = false, features = ["std", "p256", "spake2plus"] }
 ```
 
-Disabling default features on `pakery-crypto` avoids pulling its default Ristretto255 suite into this P-256-only prototype. The `pakery-spake2plus` crate itself exposes only `std` and `test-utils`; the `p256` and `spake2plus` features belong to `pakery-crypto`. The release line requires **Rust 1.88** (not 1.85); the current Windows CI uses stable Rust, so it can satisfy this, but the minimum toolchain must be explicit in the new crate and Android NDK build. Commit the resolved `Cargo.lock` and audit the full transitive graph before adoption.
+Disabling default features on `pakery-crypto` avoids pulling its default Ristretto255 suite into this P-256-only prototype. The `pakery-spake2plus` crate itself exposes only `std` and `test-utils`; the `p256` and `spake2plus` features belong to `pakery-crypto`. The release line requires **Rust 1.88** (not 1.85). The new crate declares `rust-version = "1.88"`; its CI currently runs Rust 1.100.1. The resolved `pake-core/Cargo.lock` is committed.
 
 Reasons:
 - SPAKE2+ is an augmented PAKE: the inviter can retain a verifier derived from the PIN instead of retaining the PIN as a credential.
@@ -117,29 +117,37 @@ There is no atomic transaction spanning two independent device databases. Admiss
 
 ## 7. Shared Rust core and platform integration
 
-Target layout:
+### Implemented in repository
 
-- `pake-core/`: platform-neutral Rust library; owns the PAKE state machine, PIN normalization/KDF, transcript encoding, message size limits, error mapping and key derivation.
-- Windows: `windows-native` links the core as a local Rust library. No crypto implementation is duplicated in Win32 UI code.
-- Android: compile the same core for supported Android ABIs with the Android NDK and `cargo-ndk`; expose a narrow JNI bridge. The existing Java Capacitor plugin only marshals bounded byte arrays and lifecycle calls. It must not implement cryptographic operations.
-- TypeScript: calls the Android bridge or Windows host API; it never sees PAKE scalars, verifier records or session keys.
-- Web: out of scope for this first core. A later WASM build must use a browser CSPRNG and the same conformance vectors; do not assume the browser can use the current multicast transport.
+A separate `pake-core/` Rust library now exists with `rlib` and `cdylib` outputs, Rust 1.88 MSRV, and exact direct dependency pins. It is intentionally not yet linked into the Windows executable or Android app.
 
-The Rust core should expose a small opaque-handle API: create verifier invite, start prover, process peer message, return outbound message, verify confirmation, export a one-time session-key handle, cancel/expire. Do not expose secret scalars or verifier internals through JNI/TypeScript. Every message parser must enforce exact lengths and strict upper bounds before allocation.
+Current API and security properties:
+- `PakeContext` generates a 128-bit invite ID and fresh 128-bit Argon2id salt from the OS CSPRNG. It binds stable Prover/Verifier device IDs and caller-supplied canonical scope bytes.
+- The PIN is validated as exactly ten ASCII digits; leading zeroes are preserved.
+- Argon2id v1.3 currently uses m=65536 KiB, t=3, p=4, output=80 bytes. Each 40-byte integer is left-padded to 64 bytes before P-256 scalar reduction. These parameters are an initial RFC-aligned profile and have not yet been benchmarked on low-end Android hardware.
+- The inviter retains only w0 and L=w1*G for the invite lifetime. The joiner derives w0/w1 locally. The plaintext PIN and KDF intermediate buffers are not persisted.
+- Prover/Verifier confirmation is explicit and both session finish operations consume their state.
+- P-256 public shares are bounded to exactly 65 bytes and confirmations to exactly 32 bytes before parsing.
+- The PAKE shared secret is encapsulated in Rust. A domain-separated HKDF-SHA-256 method derives a 32-byte candidate Noise PSK; it must remain inside Rust and must never cross JNI/Capacitor or be persisted.
+- Tests include a full RFC 9383 Appendix C.1 P-256 vector, valid PIN agreement, wrong-PIN rejection, context mismatch, malformed message lengths, invalid context and fresh invite material.
 
-The current repository is not ready for this integration:
-- `windows-native/Cargo.toml` currently contains no cryptographic dependencies or reusable PAKE library.
-- Windows CI uses `cargo test --locked`, Clippy and a native release build.
-- Android discovery is a Java Capacitor plugin; the current Android workflow does not install an NDK toolchain or build a Rust JNI library.
-- A shared Rust crate, Android ABI matrix, JNI lifecycle tests and locked dependency graph must be added before the PAKE can be considered cross-platform.
+### Still not integrated
+
+- Windows: `windows-native` does not yet depend on `pake-core`; no enrollment UI, host lifecycle, key store or native transport integration exists.
+- Android: the existing Java Capacitor discovery plugin remains presence-only. Gradle has no NDK/Cargo build, JNI wrapper, ABI matrix or lifecycle tests.
+- Web: out of scope. Browser participation requires a separately designed transport and WASM entropy integration.
+- The Rust core has no signed device identity, admission grant, persistent membership registry, five-attempt invite guard, expiry manager, authenticated transport or mutation authorization. The TypeScript invite guard remains separate and is not yet connected.
+- The Noise protocol name/ciphersuite is not yet selected or implemented. The derived PSK is only a key-schedule boundary, not an operational encrypted channel.
+
+Do not expose raw protocol state or keys through JNI/TypeScript. The next integration stage must add a narrow opaque-handle API, strict message framing, and lifecycle cancellation/expiry.
 
 ## 8. Required verification before adoption
 
 ### Protocol and cryptographic tests
 - RFC 9383 Appendix C.1 P-256 test vectors pass unchanged.
-- Windows and Android execute the same deterministic test vectors and produce identical protocol messages/session keys for the same test inputs.
+- Windows and Android execute the same deterministic test vectors and produce identical protocol messages/session keys for the same test inputs. This is still open; current verified execution is Linux CI only.
 - Correct PIN succeeds; every incorrect PIN fails key confirmation.
-- Tampered/truncated/oversized messages, invalid curve points, identity mismatch, context mismatch, wrong invite ID, wrong scope, wrong registry epoch and downgrade attempts fail closed.
+- The current core rejects malformed point/confirmation lengths and tests a scope-context mismatch. Tampered point contents, identity mismatch, wrong invite ID, wrong registry epoch, downgrade attempts and fuzz coverage remain open.
 - Replayed messages and repeated completion cannot create a second admission.
 - Property tests cover agreement, mismatch, tampering and state-machine transitions.
 - Fuzz all externally supplied PAKE messages and parsers.
@@ -148,7 +156,7 @@ The current repository is not ready for this integration:
 
 ### Supply-chain and security review
 - Commit exact crate versions and `Cargo.lock`; do not build production with floating dependency resolution.
-- Run `cargo audit`, `cargo deny` and license/source checks against the exact target lockfile.
+- The PAKE CI workflow now runs `cargo audit` against the committed `pake-core/Cargo.lock`; the first audit run is pending. `cargo deny` and full license/source checks remain open.
 - Review the full dependency tree, especially P-256, `crypto-bigint`, RNG, KDF, zeroization and platform-specific crates.
 - Review the PAKE adapter and transcript encoding independently; library test coverage does not audit application composition.
 - Obtain an independent cryptographic review before production pairing. The pakery project explicitly states it has not been independently audited.
@@ -163,12 +171,12 @@ The current repository is not ready for this integration:
 ## 9. Open decisions — deliberately not hidden
 
 1. **Membership governance:** how multiple authorized administrators sign, merge and revoke membership events across partitions without a coordinator or quorum.
-2. **Transport:** whether the PAKE-derived secret feeds a Noise PSK handshake or a separately specified AEAD framing protocol.
+2. **Transport:** choose and implement a reviewed Noise PSK ciphersuite. The current core derives a domain-separated PSK but does not yet instantiate a Noise handshake or encrypted transport.
 3. **Key storage:** Windows DPAPI-protected private-key storage and Android Keystore-backed protection, with explicit handling where hardware-backed Ed25519 is unavailable.
 4. **Argon2id profile:** measured parameters for low-end Android devices and the maximum memory/latency budget.
 5. **External audit:** reviewer, scope, cost and remediation criteria.
 
-Until these decisions and verification gates are closed, status remains **PAKE candidate assessed / implementation OPEN / production BLOCKED**.
+Until these decisions and verification gates are closed, status remains **Rust PAKE core prototype implemented / Windows+Android integration OPEN / production BLOCKED**.
 
 ## References
 
@@ -176,6 +184,8 @@ Until these decisions and verification gates are closed, status remains **PAKE c
 - [RFC 9807 — OPAQUE](https://www.rfc-editor.org/rfc/rfc9807.html)
 - [pakery-spake2plus 0.6.2](https://docs.rs/crate/pakery-spake2plus/0.6.2)
 - [pakery-crypto 0.6.2](https://docs.rs/crate/pakery-crypto/0.6.2)
-- [pakery security testing](https://github.com/djx-y-z/pakery/blob/main/SECURITY_TESTING.md)
+- [pakery security testing](https://github.com/djx-y-z/pakery/blob/6abbf8235e40d7bce975a44aaf423d0e3c436df6/SECURITY_TESTING.md)
+- [Appointment PAKE core source](https://github.com/Connacri/Appointment/tree/main/pake-core)
+- [PAKE core CI](https://github.com/Connacri/Appointment/actions/workflows/pake-core.yml)
 - [RUSTSEC-2026-0387 — crypto-bigint timing variability](https://rustsec.org/advisories/RUSTSEC-2026-0387)
 - [opaque-ke 4.0.1 audit scope and release](https://docs.rs/crate/opaque-ke/4.0.1)
