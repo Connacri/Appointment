@@ -270,10 +270,9 @@ mod tests {
 
         let joiner_key = joiner.take_session_key(&join_confirmation.session_key_id).unwrap();
         let inviter_key = inviter.take_session_key(&inviter_key_id).unwrap();
-        assert_eq!(
-            joiner_key.derive_noise_psk().unwrap().as_ref(),
-            inviter_key.derive_noise_psk().unwrap().as_ref()
-        );
+        let joiner_psk = joiner_key.derive_noise_psk().unwrap();
+        let inviter_psk = inviter_key.derive_noise_psk().unwrap();
+        assert_eq!(&*joiner_psk, &*inviter_psk);
     }
 
     #[test]
