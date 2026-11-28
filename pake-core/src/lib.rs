@@ -21,8 +21,11 @@ use zeroize::{Zeroize, Zeroizing};
 
 extern crate alloc;
 
+/// Number of ASCII decimal digits in an enrollment PIN.
 pub const PIN_LENGTH: usize = 10;
+/// Encoded uncompressed P-256 point length in bytes.
 pub const P256_POINT_LENGTH: usize = 65;
+/// SPAKE2+ key-confirmation message length in bytes.
 pub const CONFIRMATION_LENGTH: usize = 32;
 const SALT_LENGTH: usize = 16;
 const MAX_FAILED_ATTEMPTS: u8 = 5;
@@ -32,11 +35,14 @@ const ARGON2_MEMORY_KIB: u32 = 64 * 1024;
 const ARGON2_ITERATIONS: u32 = 3;
 const ARGON2_PARALLELISM: u32 = 4;
 const ARGON2_OUTPUT_LENGTH: usize = 80;
+/// Maximum encoded Prover or Verifier identity length in bytes.
 pub const MAX_IDENTITY_LENGTH: usize = 256;
+/// Maximum application-specific transcript binding context length in bytes.
 pub const MAX_BINDING_CONTEXT_LENGTH: usize = 4096;
 const MAX_PROTOCOL_CONTEXT_LENGTH: usize = 8192;
 const CONTEXT_WIRE_MAGIC: &[u8; 8] = b"APPEPAKE";
 const CONTEXT_WIRE_VERSION: u16 = 1;
+/// Maximum encoded public invite-context packet length in bytes.
 pub const MAX_CONTEXT_WIRE_LENGTH: usize = 8
     + 2
     + INVITE_ID_LENGTH
