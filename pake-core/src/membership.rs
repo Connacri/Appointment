@@ -202,6 +202,9 @@ pub fn required_membership_signatures(
     if active_admin_count == 0 {
         return Err(MembershipError::InsufficientSignatures);
     }
+    if active_admin_count > MAX_MEMBERSHIP_SIGNATURES {
+        return Err(MembershipError::InvalidLength);
+    }
     Ok(match kind {
         MembershipEventKind::Genesis => 1,
         MembershipEventKind::AddAdmin
@@ -306,9 +309,11 @@ impl MembershipEvent {
     pub fn verify_signatures(
         &self,
         trusted_keys: &[TrustedMembershipKey],
-        required_signatures: usize,
+        active_admin_count: usize,
     ) -> Result<usize, MembershipError> {
-        if required_signatures == 0 || required_signatures > trusted_keys.len() {
+        let required_signatures =
+            required_membership_signatures(self.draft.kind, active_admin_count)?;
+        if required_signatures > trusted_keys.len() {
             return Err(MembershipError::InsufficientSignatures);
         }
         if membership_admin_set_digest(trusted_keys)? != self.draft.admin_set_digest {
@@ -483,6 +488,10 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
     {
         return Err(MembershipError::InvalidFrontier);
     }
+    if let Some(public_key) = draft.target_public_key.as_ref() {
+        VerifyingKey::from_sec1_bytes(public_key)
+            .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+    }
     let target_is_actor = draft.target_device_id == draft.actor_device_id;
     match draft.kind {
         MembershipEventKind::Genesis => {
@@ -497,13 +506,20 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
                 return Err(MembershipError::InvalidEventShape);
             }
         }
-        MembershipEventKind::AdmitDevice | MembershipEventKind::AddAdmin => {
+        MembershipEventKind::AdmitDevice => {
             if target_is_actor
                 || draft.target_public_key.is_none()
                 || draft.pake_transcript_hash.is_none()
-                || draft.role.is_none()
-                || (draft.kind == MembershipEventKind::AddAdmin
-                    && draft.role != Some(MembershipRole::Administrator))
+                || !matches!(draft.role, Some(MembershipRole::Viewer | MembershipRole::Operator))
+            {
+                return Err(MembershipError::InvalidEventShape);
+            }
+        }
+        MembershipEventKind::AddAdmin => {
+            if target_is_actor
+                || draft.target_public_key.is_none()
+                || draft.pake_transcript_hash.is_none()
+                || draft.role != Some(MembershipRole::Administrator)
             {
                 return Err(MembershipError::InvalidEventShape);
             }
@@ -521,7 +537,7 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         MembershipEventKind::ChangeRole => {
             if target_is_actor
                 || draft.target_public_key.is_some()
-                || draft.role.is_none()
+                || !matches!(draft.role, Some(MembershipRole::Viewer | MembershipRole::Operator))
                 || draft.pake_transcript_hash.is_some()
             {
                 return Err(MembershipError::InvalidEventShape);
@@ -831,6 +847,22 @@ mod tests {
         assert_eq!(
             MembershipEvent::from_draft(draft).err(),
             Some(MembershipError::InvalidFrontier)
+        );
+    }
+
+    #[test]
+    fn operator_admission_and_role_change_cannot_elevate_to_admin() {
+        let key = signing_key(17);
+        let mut draft = genesis_draft(public_key(&key));
+        draft.kind = MembershipEventKind::AdmitDevice;
+        draft.actor_sequence = 1;
+        draft.target_device_id = b"device-new".to_vec();
+        draft.target_public_key = Some(public_key(&key));
+        draft.role = Some(MembershipRole::Administrator);
+        draft.pake_transcript_hash = Some([4; 32]);
+        assert_eq!(
+            MembershipEvent::from_draft(draft).err(),
+            Some(MembershipError::InvalidEventShape)
         );
     }
 
