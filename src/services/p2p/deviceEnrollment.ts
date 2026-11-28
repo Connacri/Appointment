@@ -53,6 +53,9 @@ export function createEnrollmentInvite(
   now = Date.now(),
   cryptoApi: Pick<Crypto, 'getRandomValues'> = globalThis.crypto,
 ): EnrollmentInvite {
+  if (!cryptoApi?.getRandomValues) {
+    throw new Error('A cryptographically secure random source is required for device enrollment.');
+  }
   if (!Number.isSafeInteger(now) || now < 0) {
     throw new Error('Enrollment invite timestamp must be a non-negative safe integer.');
   }
