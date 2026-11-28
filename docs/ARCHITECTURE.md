@@ -240,3 +240,16 @@ The current discovery implementation is presence-only:
 - The browser build cannot use the current multicast discovery plugin. Browser participation remains a separate transport project.
 
 Implementation order is therefore gated: (1) select and verify one interoperable PAKE/key-agreement implementation usable by Windows and Android, including test vectors and dependency/licence review; (2) add persistent device signing keys and a signed establishment-scoped membership event format; (3) implement the PIN invite state machine and bounded authenticated pairing channel; (4) connect discovery to AppContext and the compact enrollment UI; (5) commit membership atomically before enabling any shared mutation or P2P replication. Until then, peer discovery must remain informational and the existing mutation gate must fail closed.
+
+### PIN invite primitive prototype — 2026-11-28
+
+A first non-authenticating invite primitive now exists in `src/services/p2p/deviceEnrollment.ts`:
+- Generates a ten-decimal-digit code from Web Crypto using rejection sampling (no modulo bias).
+- Gives each invite a random 128-bit identifier and a five-minute expiry.
+- Tracks a maximum of five failed PAKE proofs and one successful consumption in memory only.
+- Outstanding invites are intentionally invalidated on process restart; no PIN or invite state is persisted or broadcast through UDP.
+- Unit coverage is in `tests/deviceEnrollment.test.ts`.
+
+**Security boundary:** this is only PIN generation and invite lifecycle bookkeeping. It does not verify a submitted PIN, implement OPAQUE/SPAKE2+, authenticate the inviter, persist a device identity, create a signed membership event, or enable transport/mutations. The caller must only consume an invite after a vetted PAKE proof and explicit inviter approval. Do not present the invite primitive as production pairing.
+
+OPAQUE candidate assessment: prefer evaluating the latest stable `opaque-ke 4.0.1` implementation of RFC 9807 rather than the 5.0.0 pre-release. Its published NCC Group audit was performed in 2021 against much older versions (v0.5.0, with retest of v1.2.0); it is not an audit of 4.0.1. Review the current source/dependency advisories and test interoperability before adoption. The crate is Rust-first, while the Android app currently implements discovery in Java and Windows is a separate Rust executable; shared cross-platform crypto integration remains unimplemented.
