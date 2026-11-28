@@ -35,6 +35,11 @@ const ARGON2_OUTPUT_LENGTH: usize = 80;
 const MAX_IDENTITY_LENGTH: usize = 256;
 const MAX_BINDING_CONTEXT_LENGTH: usize = 4096;
 const MAX_PROTOCOL_CONTEXT_LENGTH: usize = 8192;
+const CONTEXT_WIRE_MAGIC: &[u8; 8] = b"APPEPAKE";
+const CONTEXT_WIRE_VERSION: u16 = 1;
+const MAX_CONTEXT_WIRE_LENGTH: usize =
+    8 + 2 + INVITE_ID_LENGTH + SALT_LENGTH + 2 + MAX_IDENTITY_LENGTH + 2
+        + MAX_IDENTITY_LENGTH + 4 + MAX_BINDING_CONTEXT_LENGTH;
 const PROTOCOL_CONTEXT_PREFIX: &[u8] = b"appointment:p2p:enrollment:spake2plus:v1";
 const KDF_PROFILE_ID: &[u8] = b"argon2id-v1:m=65536,t=3,p=4,out=80";
 
@@ -154,6 +159,108 @@ impl PakeContext {
     /// Return caller-supplied canonical scope metadata.
     pub fn binding_context(&self) -> &[u8] {
         &self.binding_context
+    }
+
+    /// Encode the public invite context using the canonical version-1 wire format.
+    ///
+    /// Layout: magic (8), version (u16 BE), invite ID (16), salt (16), Prover
+    /// ID length and bytes (u16 BE), Verifier ID length and bytes (u16 BE),
+    /// then binding-context length and bytes (u32 BE). The PIN and all secrets
+    /// are excluded. The caller must authenticate the inviter independently.
+    pub fn encode(&self) -> Result<Vec<u8>, PakeCoreError> {
+        let prover_len = u16::try_from(self.id_prover.len())
+            .map_err(|_| PakeCoreError::InvalidContext)?;
+        let verifier_len = u16::try_from(self.id_verifier.len())
+            .map_err(|_| PakeCoreError::InvalidContext)?;
+        let binding_len = u32::try_from(self.binding_context.len())
+            .map_err(|_| PakeCoreError::InvalidContext)?;
+
+        let mut wire = Vec::with_capacity(
+            8 + 2 + INVITE_ID_LENGTH + SALT_LENGTH + 2 + self.id_prover.len() + 2
+                + self.id_verifier.len()
+                + 4
+                + self.binding_context.len(),
+        );
+        wire.extend_from_slice(CONTEXT_WIRE_MAGIC);
+        wire.extend_from_slice(&CONTEXT_WIRE_VERSION.to_be_bytes());
+        wire.extend_from_slice(&self.invite_id);
+        wire.extend_from_slice(&self.salt);
+        wire.extend_from_slice(&prover_len.to_be_bytes());
+        wire.extend_from_slice(&self.id_prover);
+        wire.extend_from_slice(&verifier_len.to_be_bytes());
+        wire.extend_from_slice(&self.id_verifier);
+        wire.extend_from_slice(&binding_len.to_be_bytes());
+        wire.extend_from_slice(&self.binding_context);
+
+        if wire.len() > MAX_CONTEXT_WIRE_LENGTH {
+            return Err(PakeCoreError::InvalidContext);
+        }
+        Ok(wire)
+    }
+
+    /// Decode an untrusted version-1 invite context with strict size limits.
+    ///
+    /// Unknown versions, truncated fields, oversized lengths and trailing bytes
+    /// are rejected. This encoding is public metadata, not an authentication
+    /// mechanism; the caller must verify the inviter and device identities.
+    pub fn decode(wire: &[u8]) -> Result<Self, PakeCoreError> {
+        if wire.len() > MAX_CONTEXT_WIRE_LENGTH {
+            return Err(PakeCoreError::InvalidContext);
+        }
+        let mut cursor = 0usize;
+        if take_wire(wire, &mut cursor, CONTEXT_WIRE_MAGIC.len())?
+            != CONTEXT_WIRE_MAGIC
+        {
+            return Err(PakeCoreError::InvalidContext);
+        }
+        let version = u16::from_be_bytes(
+            take_wire(wire, &mut cursor, 2)?
+                .try_into()
+                .map_err(|_| PakeCoreError::InvalidContext)?,
+        );
+        if version != CONTEXT_WIRE_VERSION {
+            return Err(PakeCoreError::InvalidContext);
+        }
+
+        let mut invite_id = [0u8; INVITE_ID_LENGTH];
+        invite_id.copy_from_slice(take_wire(wire, &mut cursor, INVITE_ID_LENGTH)?);
+        let mut salt = [0u8; SALT_LENGTH];
+        salt.copy_from_slice(take_wire(wire, &mut cursor, SALT_LENGTH)?);
+
+        let prover_len = u16::from_be_bytes(
+            take_wire(wire, &mut cursor, 2)?
+                .try_into()
+                .map_err(|_| PakeCoreError::InvalidContext)?,
+        ) as usize;
+        if prover_len == 0 || prover_len > MAX_IDENTITY_LENGTH {
+            return Err(PakeCoreError::InvalidContext);
+        }
+        let id_prover = take_wire(wire, &mut cursor, prover_len)?;
+
+        let verifier_len = u16::from_be_bytes(
+            take_wire(wire, &mut cursor, 2)?
+                .try_into()
+                .map_err(|_| PakeCoreError::InvalidContext)?,
+        ) as usize;
+        if verifier_len == 0 || verifier_len > MAX_IDENTITY_LENGTH {
+            return Err(PakeCoreError::InvalidContext);
+        }
+        let id_verifier = take_wire(wire, &mut cursor, verifier_len)?;
+
+        let binding_len = u32::from_be_bytes(
+            take_wire(wire, &mut cursor, 4)?
+                .try_into()
+                .map_err(|_| PakeCoreError::InvalidContext)?,
+        ) as usize;
+        if binding_len > MAX_BINDING_CONTEXT_LENGTH {
+            return Err(PakeCoreError::InvalidContext);
+        }
+        let binding_context = take_wire(wire, &mut cursor, binding_len)?;
+        if cursor != wire.len() {
+            return Err(PakeCoreError::InvalidContext);
+        }
+
+        Self::from_parts(invite_id, salt, id_prover, id_verifier, binding_context)
     }
 
     fn transcript_context(&self) -> Result<Vec<u8>, PakeCoreError> {
@@ -652,6 +759,21 @@ fn derive_pin_scalars(
     Ok((Zeroizing::new(w0), Zeroizing::new(w1)))
 }
 
+fn take_wire<'a>(
+    wire: &'a [u8],
+    cursor: &mut usize,
+    length: usize,
+) -> Result<&'a [u8], PakeCoreError> {
+    let end = (*cursor)
+        .checked_add(length)
+        .ok_or(PakeCoreError::InvalidContext)?;
+    let value = wire
+        .get(*cursor..end)
+        .ok_or(PakeCoreError::InvalidContext)?;
+    *cursor = end;
+    Ok(value)
+}
+
 fn append_field(target: &mut Vec<u8>, value: &[u8]) -> Result<(), PakeCoreError> {
     let length = u64::try_from(value.len()).map_err(|_| PakeCoreError::InvalidContext)?;
     target.extend_from_slice(&length.to_le_bytes());
@@ -696,6 +818,48 @@ mod tests {
         assert_eq!(
             PakeInvite::create(b"12345A7890", ctx).err(),
             Some(PakeCoreError::InvalidPin)
+        );
+    }
+
+    #[test]
+    fn context_wire_round_trips_canonical_public_fields() {
+        let original = context();
+        let wire = original.encode().unwrap();
+        let decoded = PakeContext::decode(&wire).unwrap();
+        assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn context_wire_rejects_unknown_version_truncation_and_trailing_bytes() {
+        let original = context();
+        let wire = original.encode().unwrap();
+
+        let mut unknown_version = wire.clone();
+        unknown_version[8..10].copy_from_slice(&2u16.to_be_bytes());
+        assert_eq!(
+            PakeContext::decode(&unknown_version).err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+        assert_eq!(
+            PakeContext::decode(&wire[..wire.len() - 1]).err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+
+        let mut trailing = wire;
+        trailing.push(0);
+        assert_eq!(
+            PakeContext::decode(&trailing).err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+    }
+
+    #[test]
+    fn context_wire_rejects_oversized_identity_length_before_allocation() {
+        let mut wire = context().encode().unwrap();
+        wire[42..44].copy_from_slice(&((MAX_IDENTITY_LENGTH + 1) as u16).to_be_bytes());
+        assert_eq!(
+            PakeContext::decode(&wire).err(),
+            Some(PakeCoreError::InvalidContext)
         );
     }
 
