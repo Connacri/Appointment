@@ -289,7 +289,11 @@ impl MembershipEvent {
         signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH],
     ) -> Result<Self, MembershipError> {
         validate_identifier(&signer_device_id)?;
-        if self.signatures.iter().any(|item| item.signer_device_id == signer_device_id) {
+        if self
+            .signatures
+            .iter()
+            .any(|item| item.signer_device_id == signer_device_id)
+        {
             return Err(MembershipError::InvalidSignatureSet);
         }
         self.signatures.push(MembershipSignature {
@@ -397,7 +401,8 @@ impl MembershipEvent {
         let mut admin_set_digest = [0u8; 32];
         admin_set_digest.copy_from_slice(take(wire, &mut cursor, 32)?);
         let target_device_id = read_bytes_u16(wire, &mut cursor, MAX_MEMBERSHIP_ID_LENGTH)?;
-        let target_public_key = read_optional_fixed::<MEMBERSHIP_PUBLIC_KEY_LENGTH>(wire, &mut cursor)?;
+        let target_public_key =
+            read_optional_fixed::<MEMBERSHIP_PUBLIC_KEY_LENGTH>(wire, &mut cursor)?;
         let role = match take(wire, &mut cursor, 1)?[0] {
             0 => None,
             value => Some(MembershipRole::try_from(value - 1)?),
@@ -483,9 +488,7 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         }
         previous = Some(&entry.device_id);
     }
-    if draft.actor_sequence > 1
-        && actor_frontier_sequence != Some(draft.actor_sequence - 1)
-    {
+    if draft.actor_sequence > 1 && actor_frontier_sequence != Some(draft.actor_sequence - 1) {
         return Err(MembershipError::InvalidFrontier);
     }
     if let Some(public_key) = draft.target_public_key.as_ref() {
@@ -510,7 +513,10 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
             if target_is_actor
                 || draft.target_public_key.is_none()
                 || draft.pake_transcript_hash.is_none()
-                || !matches!(draft.role, Some(MembershipRole::Viewer | MembershipRole::Operator))
+                || !matches!(
+                    draft.role,
+                    Some(MembershipRole::Viewer | MembershipRole::Operator)
+                )
             {
                 return Err(MembershipError::InvalidEventShape);
             }
@@ -593,7 +599,10 @@ fn validate_signature_order(signatures: &[MembershipSignature]) -> Result<(), Me
     for signature in signatures {
         validate_identifier(&signature.signer_device_id)?;
     }
-    if signatures.windows(2).any(|pair| pair[0].signer_device_id >= pair[1].signer_device_id) {
+    if signatures
+        .windows(2)
+        .any(|pair| pair[0].signer_device_id >= pair[1].signer_device_id)
+    {
         return Err(MembershipError::InvalidSignatureSet);
     }
     Ok(())
@@ -655,9 +664,17 @@ fn append_optional_fixed<const N: usize>(output: &mut Vec<u8>, value: Option<&[u
     }
 }
 
-fn take<'a>(wire: &'a [u8], cursor: &mut usize, length: usize) -> Result<&'a [u8], MembershipError> {
-    let end = cursor.checked_add(length).ok_or(MembershipError::InvalidEncoding)?;
-    let value = wire.get(*cursor..end).ok_or(MembershipError::InvalidEncoding)?;
+fn take<'a>(
+    wire: &'a [u8],
+    cursor: &mut usize,
+    length: usize,
+) -> Result<&'a [u8], MembershipError> {
+    let end = cursor
+        .checked_add(length)
+        .ok_or(MembershipError::InvalidEncoding)?;
+    let value = wire
+        .get(*cursor..end)
+        .ok_or(MembershipError::InvalidEncoding)?;
     *cursor = end;
     Ok(value)
 }
