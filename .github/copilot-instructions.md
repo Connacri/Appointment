@@ -2,6 +2,17 @@
 
 Apply this instruction to Copilot Chat and coding-agent tasks in this repository. Preserve all project safety and engineering constraints.
 
+## Mandatory session continuity
+
+At the start of every Appointment session, read `docs/PROJECT_STATUS.md` and `AGENTS.md`.
+Revalidate the recorded state against the current `main` HEAD, recent commits, relevant tests
+and actual GitHub Actions results. Treat the project status file as the canonical cross-session
+handoff, not as proof that old CI or implementation still passes. Update it with evidence,
+remaining scope and the exact next action whenever work status changes.
+
+Work directly on `main`; do not create branches or PRs unless the repository owner explicitly
+authorizes an exception. Do not infer completion from a closed issue/PR or release tag.
+
 For every task that creates, edits, reviews, audits, redesigns, or implements a user
 interface, first read the complete skill:
 
@@ -12,9 +23,6 @@ design-system constraints, platform conventions, RTL/i18n rules, and delivery
 checklist. Do not merely summarize the skill or replace it with generic design
 advice. If the file cannot be accessed, report that limitation rather than
 pretending the skill was loaded.
-
-This repository-level pointer is intentionally short. The canonical skill is the
-single source of truth; do not fork or silently rewrite its rules in this file.
 
 ## Data contract — mandatory
 
