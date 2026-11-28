@@ -619,6 +619,22 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         VerifyingKey::from_sec1_bytes(public_key)
             .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
     }
+    if let Some(public_key) = draft.recovery_public_key.as_ref() {
+        VerifyingKey::from_sec1_bytes(public_key)
+            .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+    }
+    let requires_recovery_key = matches!(
+        draft.kind,
+        MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
+    );
+    if requires_recovery_key != draft.recovery_public_key.is_some() {
+        return Err(MembershipError::InvalidField);
+    }
+    if draft.kind == MembershipEventKind::Genesis
+        && draft.target_public_key == draft.recovery_public_key
+    {
+        return Err(MembershipError::InvalidEventShape);
+    }
     let target_is_device = matches!(
         draft.kind,
         MembershipEventKind::Genesis
@@ -689,7 +705,7 @@ fn validate_draft(draft: &MembershipEventDraft) -> Result<(), MembershipError> {
         }
         MembershipEventKind::RotateRecovery => {
             if target_is_actor
-                || draft.target_public_key.is_none()
+                || draft.target_public_key.is_some()
                 || draft.role.is_some()
                 || draft.pake_transcript_hash.is_some()
                 || draft.reason.is_empty()
