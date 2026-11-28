@@ -56,6 +56,41 @@ export interface MutationAvailability {
 
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 
+/**
+ * Construct the only safe first-run topology: one locally authorized device.
+ * This is a local bootstrap, not a signed multi-device membership grant.
+ */
+export function createInitialSingleDeviceRegistry(
+  workspaceId: string,
+  establishmentId: string,
+  deviceId: string,
+  now = new Date().toISOString(),
+): DeviceRegistry {
+  if (!workspaceId.trim() || !establishmentId.trim() || !deviceId.trim()) {
+    throw new Error('Initial device registry requires workspace, establishment and device identities.');
+  }
+  if (!ISO_TIMESTAMP.test(now) || !Number.isFinite(Date.parse(now))) {
+    throw new Error('Initial device registry timestamp must be valid UTC.');
+  }
+  const registry: DeviceRegistry = {
+    schemaVersion: 1,
+    workspaceId,
+    establishmentId,
+    deploymentMode: 'SINGLE_DEVICE',
+    epoch: 1,
+    singleDeviceId: deviceId,
+    updatedAt: now,
+    devices: [{
+      deviceId,
+      role: 'admin',
+      authorization: 'active',
+      registeredAt: now,
+    }],
+  };
+  validateDeviceRegistry(registry);
+  return registry;
+}
+
 export function validateDeviceRegistry(registry: DeviceRegistry): void {
   if (registry.schemaVersion !== 1) throw new Error('Unsupported device registry schema version.');
   if (!registry.workspaceId.trim() || !registry.establishmentId.trim()) {
