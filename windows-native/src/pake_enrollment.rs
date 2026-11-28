@@ -9,10 +9,18 @@ use appointment_pake_core::{
     MAX_BINDING_CONTEXT_LENGTH,
 };
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const BINDING_MAGIC: &[u8; 8] = b"APPBIND1";
 const MAX_SCOPE_ID_LENGTH: usize = 256;
+const MAX_PENDING_INVITES: usize = 8;
+const MAX_PENDING_JOINERS: usize = 32;
+const MAX_PENDING_VERIFIERS: usize = 8;
+const MAX_PENDING_SESSION_KEYS: usize = 16;
+const JOINER_SESSION_TTL: Duration = Duration::from_secs(60);
+const VERIFIER_SESSION_TTL: Duration = Duration::from_secs(60);
+const SESSION_KEY_TTL: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnrollmentBinding {
@@ -78,15 +86,61 @@ struct VerifierEntry {
     session: PakeVerifierSession,
 }
 
+struct Timed<T> {
+    value: T,
+    expires_at: Instant,
+}
+
+impl<T> Timed<T> {
+    fn new(value: T, ttl: Duration) -> Self {
+        Self { value, expires_at: Instant::now() + ttl }
+    }
+
+    fn is_expired(&self, now: Instant) -> bool {
+        self.expires_at <= now
+    }
+}
+
+fn ensure_capacity(current: usize, maximum: usize, kind: &str) -> Result<(), String> {
+    if current >= maximum {
+        Err(format!("Too many pending {kind}; release an existing handle or wait for expiry."))
+    } else {
+        Ok(())
+    }
+}
+
 /// Process-local PAKE state. Recreating this service invalidates all pending
 /// invitations and sessions; no pending PIN or verifier state is persisted.
 #[derive(Default)]
 pub struct WindowsPakeEnrollment {
     invites: HashMap<String, PakeInvite>,
-    joiners: HashMap<String, PakeJoinerSession>,
-    verifiers: HashMap<String, VerifierEntry>,
-    session_keys: HashMap<String, SessionKey>,
+    joiners: HashMap<String, Timed<PakeJoinerSession>>,
+    verifiers: HashMap<String, Timed<VerifierEntry>>,
+    session_keys: HashMap<String, Timed<SessionKey>>,
 }
+
+impl WindowsPakeEnrollment {
+    fn prune_expired_handles(&mut self) {
+        let now = Instant::now();
+        let expired_invites = self.invites.iter()
+            .filter_map(|(invite_id, invite)| invite.is_expired().then(|| invite_id.clone()))
+            .collect::<Vec<_>>();
+        for invite_id in expired_invites {
+            self.invites.remove(&invite_id);
+            self.verifiers.retain(|_, verifier| verifier.value.invite_id != invite_id);
+        }
+        self.joiners.retain(|_, session| !session.is_expired(now));
+        self.verifiers.retain(|_, verifier| {
+            !verifier.is_expired(now) && self.invites.contains_key(&verifier.value.invite_id)
+        });
+        self.session_keys.retain(|_, session_key| !session_key.is_expired(now));
+    }
+
+    /// Allows the host to reap abandoned PAKE state during its normal service
+    /// maintenance cycle. Every public operation also performs this cleanup.
+    pub fn reap_expired_handles(&mut self) {
+        self.prune_expired_handles();
+    }
 
 impl WindowsPakeEnrollment {
     pub fn new() -> Self {
@@ -100,6 +154,8 @@ impl WindowsPakeEnrollment {
         inviter_device_id: &str,
         binding: &EnrollmentBinding,
     ) -> Result<InviteOffer, String> {
+        self.prune_expired_handles();
+        ensure_capacity(self.invites.len(), MAX_PENDING_INVITES, "invites")?;
         if joining_device_id.trim().is_empty()
             || inviter_device_id.trim().is_empty()
             || joining_device_id == inviter_device_id
@@ -134,6 +190,8 @@ impl WindowsPakeEnrollment {
         expected_inviter_device_id: &str,
         expected_binding: &EnrollmentBinding,
     ) -> Result<JoinerHello, String> {
+        self.prune_expired_handles();
+        ensure_capacity(self.joiners.len(), MAX_PENDING_JOINERS, "joiner sessions")?;
         let context = PakeContext::decode(context_wire)
             .map_err(|error| format!("Invalid PAKE invite context: {error:?}"))?;
         if context.id_prover() != expected_joining_device_id.as_bytes()
@@ -147,7 +205,7 @@ impl WindowsPakeEnrollment {
         let (share_p, session) = PakeJoinerSession::start(pin, &context)
             .map_err(|error| format!("PAKE join initialization failed: {error:?}"))?;
         let session_id = Uuid::new_v4().to_string();
-        self.joiners.insert(session_id.clone(), session);
+        self.joiners.insert(session_id.clone(), Timed::new(session, JOINER_SESSION_TTL));
         Ok(JoinerHello {
             session_id,
             share_p,
@@ -159,20 +217,26 @@ impl WindowsPakeEnrollment {
         invite_id: &str,
         share_p: &[u8],
     ) -> Result<VerifierHello, String> {
+        self.prune_expired_handles();
+        ensure_capacity(self.verifiers.len(), MAX_PENDING_VERIFIERS, "verifier sessions")?;
         let invite = self
             .invites
             .get(invite_id)
             .ok_or_else(|| "PAKE invite is unknown or no longer active.".to_string())?;
+        let verifier_ttl = invite.remaining_lifetime().min(VERIFIER_SESSION_TTL);
+        if verifier_ttl.is_zero() {
+            return Err("PAKE invite is expired.".into());
+        }
         let (share_v, confirm_v, session) = invite
             .start(share_p)
             .map_err(|error| format!("PAKE verifier initialization failed: {error:?}"))?;
         let session_id = Uuid::new_v4().to_string();
         self.verifiers.insert(
             session_id.clone(),
-            VerifierEntry {
-                invite_id: invite_id.to_string(),
-                session,
-            },
+            Timed::new(
+                VerifierEntry { invite_id: invite_id.to_string(), session },
+                verifier_ttl,
+            ),
         );
         Ok(VerifierHello {
             session_id,
@@ -187,16 +251,20 @@ impl WindowsPakeEnrollment {
         share_v: &[u8],
         confirm_v: &[u8],
     ) -> Result<JoinerConfirmation, String> {
+        self.prune_expired_handles();
+        ensure_capacity(self.session_keys.len(), MAX_PENDING_SESSION_KEYS, "session keys")?;
         let session = self
             .joiners
             .remove(session_id)
             .ok_or_else(|| "PAKE join session is unknown or already consumed.".to_string())?;
-        let (confirm_p, session_key) = session
+        let (confirm_p, session_key) = session.value
             .finish(share_v, confirm_v)
             .map_err(|error| format!("PAKE join confirmation failed: {error:?}"))?;
         let session_key_id = Uuid::new_v4().to_string();
-        self.session_keys
-            .insert(session_key_id.clone(), session_key);
+        self.session_keys.insert(
+            session_key_id.clone(),
+            Timed::new(session_key, SESSION_KEY_TTL),
+        );
         Ok(JoinerConfirmation {
             session_key_id,
             confirm_p,
@@ -208,33 +276,34 @@ impl WindowsPakeEnrollment {
         session_id: &str,
         confirm_p: &[u8],
     ) -> Result<String, String> {
+        self.prune_expired_handles();
+        ensure_capacity(self.session_keys.len(), MAX_PENDING_SESSION_KEYS, "session keys")?;
         let entry = self
             .verifiers
             .remove(session_id)
             .ok_or_else(|| "PAKE verifier session is unknown or already consumed.".to_string())?;
-        match entry.session.finish(confirm_p) {
+        let invite_id = entry.value.invite_id.clone();
+        match entry.value.session.finish(confirm_p) {
             Ok(session_key) => {
-                self.invites.remove(&entry.invite_id);
+                self.invites.remove(&invite_id);
                 // A successful proof consumes the one-time invite. Invalidate
-                // every parallel verifier session derived from that invite.
-                self.verifiers
-                    .retain(|_, verifier| verifier.invite_id != entry.invite_id);
+                // every verifier session derived from that invite.
+                self.verifiers.retain(|_, verifier| verifier.value.invite_id != invite_id);
                 let session_key_id = Uuid::new_v4().to_string();
-                self.session_keys
-                    .insert(session_key_id.clone(), session_key);
+                self.session_keys.insert(
+                    session_key_id.clone(),
+                    Timed::new(session_key, SESSION_KEY_TTL),
+                );
                 Ok(session_key_id)
             }
             Err(error) => {
-                let exhausted = self
-                    .invites
-                    .get(&entry.invite_id)
+                let exhausted = self.invites.get(&invite_id)
                     .is_none_or(|invite| invite.remaining_attempts() == 0);
                 if exhausted {
-                    if let Some(invite) = self.invites.remove(&entry.invite_id) {
+                    if let Some(invite) = self.invites.remove(&invite_id) {
                         let _ = invite.cancel();
                     }
-                    self.verifiers
-                        .retain(|_, verifier| verifier.invite_id != entry.invite_id);
+                    self.verifiers.retain(|_, verifier| verifier.value.invite_id != invite_id);
                 }
                 Err(format!("PAKE inviter confirmation failed: {error:?}"))
             }
@@ -245,29 +314,33 @@ impl WindowsPakeEnrollment {
     /// created from it. Existing joiner sessions are independent but cannot be
     /// accepted because the inviter will reject their public messages.
     pub fn cancel_invite(&mut self, invite_id: &str) -> Result<(), String> {
+        self.prune_expired_handles();
         let invite = self
             .invites
             .remove(invite_id)
             .ok_or_else(|| "PAKE invite is unknown or already consumed.".to_string())?;
         self.verifiers
-            .retain(|_, verifier| verifier.invite_id != invite_id);
+            .retain(|_, verifier| verifier.value.invite_id != invite_id);
         invite
             .cancel()
             .map_err(|error| format!("PAKE cancellation failed: {error:?}"))
     }
 
     pub fn release_joiner(&mut self, session_id: &str) -> bool {
+        self.prune_expired_handles();
         self.joiners.remove(session_id).is_some()
     }
 
     pub fn release_verifier(&mut self, session_id: &str) -> bool {
+        self.prune_expired_handles();
         self.verifiers.remove(session_id).is_some()
     }
 
     /// Transfer an established secret directly to a Rust Noise transport.
     /// Never serialize, log, persist or expose this value through UI/FFI.
     pub fn take_session_key(&mut self, session_key_id: &str) -> Option<SessionKey> {
-        self.session_keys.remove(session_key_id)
+        self.prune_expired_handles();
+        self.session_keys.remove(session_key_id).map(|entry| entry.value)
     }
 }
 
