@@ -17,6 +17,7 @@ getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 pakery-core = { version = "=0.6.2", default-features = false }
 pakery-crypto = { version = "=0.6.2", default-features = false, features = ["std", "p256", "spake2plus"] }
 pakery-spake2plus = "=0.6.2"
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 rand_core = "=0.10.1"
 zeroize = { version = "=1.9.1", features = ["derive"] }
 
