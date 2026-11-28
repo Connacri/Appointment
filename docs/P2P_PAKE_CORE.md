@@ -309,3 +309,60 @@ The older statement in the FFI-adapter section that no JNI wrapper exists is
 historical and is superseded by this section. It remains correct that Windows
 C ABI integration, panic containment, full host lifecycle integration and
 production membership admission are not implemented.
+
+
+## 13. Windows native Rust enrollment integration (2026-11-28)
+
+The Windows native application now links `appointment-pake-core` directly through
+`windows-native/Cargo.toml`. Because the host is Rust, a C ABI would add an
+unnecessary boundary. `windows-native/src/pake_enrollment.rs` provides the
+bounded inviter/joiner/verifier/session-key lifecycle and canonical
+`APPBIND1` binding for workspace, establishment and membership epoch.
+
+The Windows service enforces the ten-digit PIN, five-minute invite and session
+lifetimes, bounded pending maps, explicit cancellation and single-use session-key
+handles. The derived Noise PSK remains in native Rust memory. This module is not
+yet wired to a Win32 invitation/join UI, LAN discovery orchestration or a Noise
+transport.
+
+Verification:
+- Windows Native workflow
+  [46200730752](https://github.com/Connacri/Appointment/actions/runs/46200730752)
+  passed Rust formatting, 114 tests, strict Clippy, Release executable build,
+  Inno Setup installer build, browser-independence checks and distribution upload.
+- Quality Checks
+  [46200730730](https://github.com/Connacri/Appointment/actions/runs/46200730730)
+  passed all required checks, including Windows native and Rust PAKE validation.
+
+## 14. Android JNI lifecycle and input hardening (2026-11-28)
+
+The Android JNI bridge now:
+- caps its native handle registry at 128 entries;
+- invalidates verifier handles when their inviter is cancelled, released,
+  consumed, expired or exhausted;
+- expires abandoned joiner and session-key handles after five minutes;
+- prunes expired state and checks capacity before expensive PAKE derivation;
+- catches Rust panics at every JNI entry point and translates them into Java
+  exceptions before returning across the boundary;
+- caps Base64 input length before allocation, enforces decoded byte limits and
+  validates exact point/confirmation frame lengths in the Capacitor plugin;
+- bounds opaque handle parsing to 16 ASCII hexadecimal characters.
+
+Android ABI verification passed in run
+[46200667358](https://github.com/Connacri/Appointment/actions/runs/46200667358)
+for `arm64-v8a`, `armeabi-v7a` and `x86_64`. The quality run
+[46200730730](https://github.com/Connacri/Appointment/actions/runs/46200730730)
+also passed Android JNI tests, lint and dependency audit.
+
+The bridge still does not provide signed membership admission, a persistent
+device signing-key provider, an end-to-end UI flow, authenticated Noise
+transport, durable ACK/retry or anti-entropy. The WebView PIN string remains
+immutable until garbage collection and must never be logged or persisted.
+
+## 15. Current production gate
+
+The remaining critical gate is **signed establishment-scoped membership**:
+one authority key for v1, signed admission and revocation events, monotonic
+epoch/frontier checks, recovery/rotation and deterministic handling of stale or
+concurrent membership state. The initial local `SINGLE_DEVICE` registry is
+owner-gated and CAS-protected but is not a signed membership authority.
