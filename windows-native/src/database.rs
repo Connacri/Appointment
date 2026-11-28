@@ -2637,36 +2637,46 @@ mod tests {
         let path = directory.path().join("appointment-v9-migration.sqlite3");
         {
             let mut db = PmsDatabase::open(&path).unwrap();
-            db.ensure_workspace("w-v9", "owner-v9", "Workspace v9").unwrap();
+            db.ensure_workspace("w-v9", "owner-v9", "Workspace v9")
+                .unwrap();
             let existing = booking("b-preserved-v9");
             db.upsert_booking_outbox_only("w-v9", &existing, "idem-preserved-v9")
                 .unwrap();
 
             // Recreate the exact v9 migration marker/state before reopening. This
             // exercises the additive v10 migration against real persisted records.
-            db.connection.execute_batch(
-                "DROP TABLE p2p_booking_conflicts;
+            db.connection
+                .execute_batch(
+                    "DROP TABLE p2p_booking_conflicts;
                  DELETE FROM schema_migrations WHERE version=10;",
-            ).unwrap();
+                )
+                .unwrap();
         }
 
         let reopened = PmsDatabase::open(&path).unwrap();
-        assert!(reopened.get_booking("w-v9", "b-preserved-v9").unwrap().is_some());
+        assert!(reopened
+            .get_booking("w-v9", "b-preserved-v9")
+            .unwrap()
+            .is_some());
         assert_eq!(reopened.pending_outbox("w-v9", 10).unwrap().len(), 1);
-        let schema_version: i64 = reopened.connection.query_row(
-            "SELECT MAX(version) FROM schema_migrations",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+        let schema_version: i64 = reopened
+            .connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
         assert_eq!(schema_version, 10);
-        let registry_exists: bool = reopened.connection.query_row(
-            "SELECT EXISTS(
+        let registry_exists: bool = reopened
+            .connection
+            .query_row(
+                "SELECT EXISTS(
                SELECT 1 FROM sqlite_master
                WHERE type='table' AND name='p2p_booking_conflicts'
              )",
-            [],
-            |row| row.get(0),
-        ).unwrap();
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert!(registry_exists);
     }
 
