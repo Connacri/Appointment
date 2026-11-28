@@ -805,9 +805,14 @@ mod tests {
             public_key,
         }];
 
+        assert_eq!(event.verify_signatures(&trusted, 1).unwrap(), 1);
+        let wrong_admin_set = [TrustedMembershipKey {
+            device_id: b"other-device".to_vec(),
+            public_key,
+        }];
         assert_eq!(
-            event.verify_signatures(&trusted, 2),
-            Err(MembershipError::InsufficientSignatures)
+            event.verify_signatures(&wrong_admin_set, 1),
+            Err(MembershipError::AdminSetMismatch)
         );
         assert_eq!(
             event.verify_signatures(&[], 1),
