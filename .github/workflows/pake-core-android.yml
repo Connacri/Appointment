@@ -5,11 +5,12 @@ on:
     branches: [main]
     paths:
       - "pake-core/**"
+      - "pake-android-jni/**"
       - ".github/workflows/pake-core-android.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: pake-core-android-main
@@ -42,8 +43,34 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked --version 4.1.2
 
-      - name: Cross-compile shared PAKE core
-        working-directory: pake-core
+      - name: Generate JNI lockfile on first run
+        working-directory: pake-android-jni
+        run: |
+          if [ ! -f Cargo.lock ]; then
+            cargo generate-lockfile
+          fi
+
+      - name: Test and lint JNI bridge
+        working-directory: pake-android-jni
+        run: |
+          cargo test --locked
+          cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Cache cargo-audit
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+
+      - name: Audit JNI dependency graph
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
+          cargo audit --file pake-android-jni/Cargo.lock
+
+      - name: Cross-compile JNI bridge for Android ABIs
+        working-directory: pake-android-jni
         run: |
           cargo ndk \
             -t arm64-v8a \
@@ -55,6 +82,27 @@ jobs:
       - name: Verify ABI artifacts
         run: |
           set -euo pipefail
-          test -s /tmp/pake-jni-libs/arm64-v8a/libappointment_pake_core.so
-          test -s /tmp/pake-jni-libs/armeabi-v7a/libappointment_pake_core.so
-          test -s /tmp/pake-jni-libs/x86_64/libappointment_pake_core.so
+          test -s /tmp/pake-jni-libs/arm64-v8a/libappointment_pake_android_jni.so
+          test -s /tmp/pake-jni-libs/armeabi-v7a/libappointment_pake_android_jni.so
+          test -s /tmp/pake-jni-libs/x86_64/libappointment_pake_android_jni.so
+
+      - name: Commit generated JNI lockfile
+        run: |
+          set -euo pipefail
+          cp pake-android-jni/Cargo.lock "$RUNNER_TEMP/pake-android-jni.Cargo.lock"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B lockfile-sync origin/main
+            cp "$RUNNER_TEMP/pake-android-jni.Cargo.lock" pake-android-jni/Cargo.lock
+            git add pake-android-jni/Cargo.lock
+            if git diff --cached --quiet; then
+              exit 0
+            fi
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "build(android): lock PAKE JNI dependencies"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+          done
+          exit 1
