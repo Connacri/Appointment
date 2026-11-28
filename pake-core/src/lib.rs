@@ -565,7 +565,9 @@ mod tests {
             invite.start_with_rng(&share_p, &mut inviter_rng).unwrap();
 
         assert_eq!(
-            joiner.finish(&share_v, &confirm_v[..CONFIRMATION_LENGTH - 1]).err(),
+            joiner
+                .finish(&share_v, &confirm_v[..CONFIRMATION_LENGTH - 1])
+                .err(),
             Some(PakeCoreError::InvalidMessage)
         );
         assert_eq!(
