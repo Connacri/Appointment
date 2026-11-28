@@ -1475,7 +1475,13 @@ class IndexedDbStore {
                     const decisionsRequest = tx.objectStore('p2pEvents').index('workspaceEntity')
                       .getAll(decisionRange, 1000);
                     decisionsRequest.onsuccess = () => {
-                      const decisionEvents = decisionsRequest.result as P2pEvent[];
+                      const decisionEventById = new Map(
+                        (decisionsRequest.result as P2pEvent[]).map((event) => [event.eventId, event]),
+                      );
+                      for (const event of batch.events) {
+                        if (event.entity === 'booking_conflict') decisionEventById.set(event.eventId, event);
+                      }
+                      const decisionEvents = [...decisionEventById.values()];
                       const materializeNext = (decisionIndex: number): void => {
                         if (decisionIndex >= decisionEvents.length) {
                           const persistNext = (conflictIndex: number): void => {
