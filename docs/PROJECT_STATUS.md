@@ -6,7 +6,7 @@
 
 ## 1. Current verified repository snapshot
 
-- Current `main` head at this refresh: `06b95f8a664c82135a88d919d42b37f95727cece` (2026-11-29).
+- Current `main` head at this refresh: `abd88a8335b09d8b6497f7954f375f5f721af2e9` (2026-11-29).
 - Latest code-quality head: `27729b8ad7146973decb61bb9a4f33128cb9acb4`. Quality Checks run `46262560005` passed all jobs: production build, TypeScript, Rust PAKE core tests/lint/audit, Android JNI tests/lint/audit, Windows Native format/tests/Clippy, 359 regression tests, P2P mutation boundary and data-contract validation. Web Deploy run `46262560079` passed.
 - Membership evaluator code commit: `5d9ba130b6168bfcffe7630402bfaf60af44176f`. PAKE Core run `46260927589` passed formatting, 37 Rust tests, Clippy and cargo-audit.
 - Latest published release: [Appointment PMS v1.2.63 — Build #1066](https://github.com/Connacri/Appointment/releases/tag/v1.2.63). Current `main` contains later CardLock UI warnings and documentation changes that are not yet represented by that release.
@@ -21,7 +21,7 @@
 
 Useful links:
 - Repository: https://github.com/Connacri/Appointment
-- Current main commit: https://github.com/Connacri/Appointment/commit/06b95f8a664c82135a88d919d42b37f95727cece
+- Current main commit: https://github.com/Connacri/Appointment/commit/abd88a8335b09d8b6497f7954f375f5f721af2e9
 - Quality Checks: https://github.com/Connacri/Appointment/actions/runs/46262560005
 - Web Deploy: https://github.com/Connacri/Appointment/actions/runs/46262560079
 - Membership evaluator verification: https://github.com/Connacri/Appointment/actions/runs/46260927589
