@@ -716,3 +716,26 @@ Regression tests cover input permutation, missing dependencies, actor-chain fork
 CI correction: Clippy found a cloned one-element slice in a test; it was replaced with `core::slice::from_ref` in commit `a4f6779e`. The exact-head PAKE Core run `46244595193` and Quality Checks run `46244595132` must finish green before this slice is considered verified. Windows Native, Windows PAKE, Android ABI, Web Deploy and Production Release are also tracked on that head. Do not claim artifact publication until the release run succeeds.
 
 Immediate next implementation slice after CI: create pure, replayable membership-state types and fixtures for Genesis/AdmitDevice/ChangeRole/RevokeDevice/RotateRecovery/AddAdmin/RemoveAdmin. Reconstruct the active administrator set at each event's exact causal frontier, call the existing `MembershipEvent::verify_signatures` only with that reconstructed set, and classify pending, accepted, disputed, rejected and frozen outcomes explicitly. Do not implement the versioned administrator-fork resolution kind without a protocol version bump. Keep persistence and business writes gated until replay semantics pass adversarial permutation/fork/revocation tests.
+
+## 2026-11-29 — pure Rust membership evaluator completed as a code slice
+
+The previous note that the evaluator was unimplemented is superseded. The following code now exists:
+
+- External `TrustedGenesisAnchor` and anchored Genesis verification.
+- Canonical signed-envelope equivocation detection plus the structural causal-DAG analyzer.
+- Pure Rust historical membership evaluator with per-event frontier reconstruction, historical admin signature/quorum checks, active/revoked registry derivation and frontier digest.
+- Deterministic independent admissions; common-ancestor governance-fork freeze; concurrent revocation precedence; concurrent event from a removed administrator is disputed; fork-dependent descendants remain pending.
+- Compact bitset ancestry representation bounded to 4096 events.
+
+PAKE Core passed 37 tests, formatting, Clippy and cargo-audit on `5d9ba130b6168bfcffe7630402bfaf60af44176f` (workflow `46260927589`). The subsequent Quality Checks run `46262560005` passed the 359-test regression suite, typecheck, production build, Android JNI, Windows Native, mutation-boundary and data-contract checks.
+
+### Next implementation sequence
+
+1. Complete adversarial evaluator coverage: all permutations of AddAdmin/RemoveAdmin/RotateRecovery, actor removal races, stale/revoked actors, incomplete signature envelopes, missing dependencies, restart and replay.
+2. Implement the durable membership repository in SQLite and IndexedDB. One inbound page must atomically append events, record equivocations, evaluate dependencies, update the derived registry/conflict snapshot and advance the peer cursor. Rollback and replay must be tested.
+3. Add platform signing-key providers (Windows CNG/DPAPI and Android Keystore) and inviter/joiner orchestration with explicit approval.
+4. Implement authenticated Noise transport, durable ACK/retry, reconnect and anti-entropy only after membership persistence is proven.
+5. Implement domain-specific replication for reservations, room inventory and finance. Reject or hold conflicts; never apply LWW to critical business records.
+6. Run physical LAN pairing, revocation and cross-platform recovery tests.
+
+The release gate remains unchanged: keep `SINGLE_DEVICE`; do not enable production multi-device business writes until every persistence, identity, transport and domain-invariant gate passes. The versioned administrator-fork resolution event remains deferred until a protocol version bump.
