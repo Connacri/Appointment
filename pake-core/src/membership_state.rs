@@ -843,8 +843,7 @@ impl CausalGraph {
         ) else {
             return false;
         };
-        self.ancestors[*descendant_index][*ancestor_index / 64]
-            & (1u64 << (*ancestor_index % 64))
+        self.ancestors[*descendant_index][*ancestor_index / 64] & (1u64 << (*ancestor_index % 64))
             != 0
     }
 
