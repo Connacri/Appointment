@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "appointment-pms-native"
-version = "1.2.65"
+version = "1.2.66"
 dependencies = [
  "appointment-pake-core",
  "rusqlite",
