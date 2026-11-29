@@ -64,10 +64,8 @@ fn main() {
         reason: b"establishment created".to_vec(),
     };
 
-    let unsigned_event =
-        MembershipEvent::from_draft(draft).expect("Genesis event draft is valid");
-    let recovery_signature =
-        signature_bytes(recovery.sign(&unsigned_event.recovery_proof_bytes()));
+    let unsigned_event = MembershipEvent::from_draft(draft).expect("Genesis event draft is valid");
+    let recovery_signature = signature_bytes(recovery.sign(&unsigned_event.recovery_proof_bytes()));
     let event = unsigned_event
         .with_recovery_proof(recovery_signature)
         .expect("recovery proof is valid");
