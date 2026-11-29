@@ -7,6 +7,8 @@
 > 16 octets décrits ci-dessous. Le résultat est confronté aux 62
 > enregistrements de `CardLock.mdb` et à une carte lue sur l'encodeur physique.
 
+> **Avertissement de sécurité — état au 2026-11-29 :** le manuel fabricant indique une carte Authorizing/System propre à chaque hôtel, à conserver séparément. L'interprétation du site `0000` comme carte Reset/Hard Reset universelle est une hypothèse de reverse engineering fondée sur les octets et la convention wildcard observée, pas une garantie fabricant. Ne pas utiliser cette carte universelle sur des serrures de production sans test physique contrôlé et plan de reprogrammation. La procédure fabricant de réinitialisation peut effacer les données de serrure. Voir [PROUSB_VENDOR_MANUAL_RECONCILIATION.md](./docs/PROUSB_VENDOR_MANUAL_RECONCILIATION.md).
+
 ## 1. Ce qu'est réellement une carte système
 
 Une carte système n'est pas une commande envoyée à la serrure : c'est une
@@ -155,7 +157,8 @@ les cartes `0x00` étaient annoncées `hard_reset`.
 Le logiciel d'origine écrit déjà ses **cartes maîtresses** avec le site
 `00 00` (`MasterCard` reçoit `site = 0`) : une master de la base —
 `C912 0000 FF00 2980 00 B0 94 4C 5A A4 4D FB` — n'est liée à aucun site et
-ouvre toutes les serrures. `0000` est donc la valeur **wildcard** du système.
+ouvre toutes les serrures. `0000` est une valeur wildcard observée dans les cartes Master ; son comportement
+comme portée inter-hôtels d'une carte Reset/Hard Reset reste à confirmer.
 
 `ResetCard` accepte `site` en paramètre. Avec `site = 0x0000` :
 
@@ -164,9 +167,9 @@ ouvre toutes les serrures. `0000` est donc la valeur **wildcard** du système.
 [4..5] = ~00 ~00 = FF FF     ← complément auto-cohérent
 ```
 
-La carte reste valide vis-à-vis du contrôle d'intégrité `[4..5] = ~[2..3]`,
-mais ne désigne plus aucun système : elle doit donc être acceptée par une
-serrure de **n'importe quel** système.
+La carte reste cohérente avec le contrôle d'intégrité `[4..5] = ~[2..3]`.
+L'acceptation par une serrure d'un autre hôtel est une **hypothèse** qui doit
+être validée sur matériel ; ne pas la traiter comme un comportement garanti.
 
 ```
 C9 12 00 00 FF FF 80 98 00 01 1A CA 58 .. .. ..
