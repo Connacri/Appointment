@@ -59,7 +59,10 @@ impl<'a> Reader<'a> {
             .cursor
             .checked_add(length)
             .ok_or(AbiError::InvalidInput)?;
-        let value = self.input.get(self.cursor..end).ok_or(AbiError::InvalidInput)?;
+        let value = self
+            .input
+            .get(self.cursor..end)
+            .ok_or(AbiError::InvalidInput)?;
         self.cursor = end;
         Ok(value)
     }
