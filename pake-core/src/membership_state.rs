@@ -822,7 +822,6 @@ fn pending(event_id: [u8; 32], reason: MembershipPendingReason) -> PendingMember
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
