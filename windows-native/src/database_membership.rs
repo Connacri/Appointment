@@ -552,6 +552,8 @@ impl PmsDatabase {
             || peer_id.len() > 256
             || expected_cursor < 0
             || next_cursor < expected_cursor
+            || (wires.is_empty() && next_cursor != expected_cursor)
+            || (!wires.is_empty() && next_cursor == expected_cursor)
             || wires.len() > MAX_MEMBERSHIP_PAGE_EVENTS
         {
             return Err("Invalid membership page metadata.".into());
@@ -1316,4 +1318,126 @@ mod repository_tests {
             MembershipAnchorSource::LocalCreation
         );
     }
+
+    #[test]
+    fn malformed_later_event_rolls_back_prior_append_and_cursor() {
+        let mut db = database();
+        let (anchor, wire, _) = genesis();
+        db.store_membership_anchor(
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
+        let page = vec![wire, vec![0x00]];
+        assert!(db
+            .apply_membership_inbound_batch(MembershipInboundBatch {
+                workspace_id: "workspace-1",
+                establishment_id: "hotel-1",
+                peer_id: "peer-a",
+                expected_cursor: 0,
+                next_cursor: 1,
+                events: &page,
+            })
+            .is_err());
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a")
+                .unwrap(),
+            0
+        );
+        assert!(db
+            .list_membership_registry("workspace-1", "hotel-1")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn empty_membership_page_cannot_skip_remote_events() {
+        let mut db = database();
+        let (anchor, _, _) = genesis();
+        db.store_membership_anchor(
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
+        assert!(db
+            .apply_membership_inbound_batch(MembershipInboundBatch {
+                workspace_id: "workspace-1",
+                establishment_id: "hotel-1",
+                peer_id: "peer-a",
+                expected_cursor: 0,
+                next_cursor: 5,
+                events: &[],
+            })
+            .is_err());
+        assert_eq!(
+            db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a")
+                .unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn membership_log_registry_and_peer_cursor_survive_sqlite_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("membership-reopen.sqlite3");
+        let (anchor, wire, _) = genesis();
+        {
+            let mut db = PmsDatabase::open(&path).unwrap();
+            db.ensure_workspace("workspace-1", "owner-user", "Test Hotel")
+                .unwrap();
+            db.store_membership_anchor(
+                "workspace-1",
+                "hotel-1",
+                &anchor,
+                MembershipAnchorSource::LocalCreation,
+            )
+            .unwrap();
+            let report = db
+                .apply_membership_inbound_batch(MembershipInboundBatch {
+                    workspace_id: "workspace-1",
+                    establishment_id: "hotel-1",
+                    peer_id: "peer-a",
+                    expected_cursor: 0,
+                    next_cursor: 1,
+                    events: std::slice::from_ref(&wire),
+                })
+                .unwrap();
+            assert_eq!(report.accepted_events, 1);
+        }
+        let reopened = PmsDatabase::open(&path).unwrap();
+        assert_eq!(
+            reopened
+                .count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            reopened
+                .list_membership_registry("workspace-1", "hotel-1")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            reopened
+                .get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a")
+                .unwrap(),
+            1
+        );
+        let snapshot = reopened
+            .get_membership_snapshot("workspace-1", "hotel-1")
+            .unwrap()
+            .unwrap();
+        assert_ne!(snapshot.frontier_digest, ZERO_DIGEST);
+    }
+
 }
