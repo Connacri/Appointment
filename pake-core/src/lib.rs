@@ -24,6 +24,9 @@ extern crate alloc;
 mod membership;
 pub use membership::*;
 
+mod membership_ledger;
+pub use membership_ledger::*;
+
 /// Number of ASCII decimal digits in an enrollment PIN.
 pub const PIN_LENGTH: usize = 10;
 /// Encoded uncompressed P-256 point length in bytes.
