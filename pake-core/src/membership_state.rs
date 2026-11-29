@@ -789,7 +789,7 @@ impl CausalGraph {
             .enumerate()
             .map(|(index, id)| (*id, index))
             .collect::<BTreeMap<_, _>>();
-        let word_count = (ids.len() + 63) / 64;
+        let word_count = ids.len().div_ceil(64);
         let mut ancestors = alloc::vec![alloc::vec![0u64; word_count]; ids.len()];
 
         for (index, id) in ids.iter().enumerate() {
