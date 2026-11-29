@@ -31,8 +31,12 @@ WASM target and the pinned `wasm-bindgen-cli 0.2.130` through
 `src/services/p2p/membershipWasm.ts` exposes `loadMembershipWasm()`. It dynamically
 imports the generated module only when called, shares one initialization promise,
 checks ABI version 1 and clears a failed promise so transient load errors can be
-retried. This loader is not yet the request/response codec and no production
-membership flow calls it yet.
+retried. The request/response codec is implemented in
+`src/services/p2p/membershipWasmCodec.ts`, and
+`evaluateMembershipHistoryWithWasm()` in `membershipWasmAdapter.ts` joins the codec
+to the lazy loader. The adapter has no TypeScript authorization policy. It is not
+yet called by a production membership flow; browser runtime invocation and shared
+cross-target conformance remain open.
 
 ## Integer and length encoding
 
@@ -179,4 +183,4 @@ and checks stable error responses for unsupported versions and trailing bytes.
 The Rust workspace CI runs native tests/Clippy and compiles
 `appointment-membership-wasm` for `wasm32-unknown-unknown`.
 
-The lazy TypeScript loader and production asset-generation path are implemented. The strict TypeScript binary codec, actual browser invocation and cross-target fixture parity remain open; IndexedDB membership persistence is not implemented.
+The lazy TypeScript loader and production asset-generation path are implemented. The strict TypeScript binary codec and thin adapter are implemented and covered by Node regression tests. Actual browser invocation and cross-target fixture parity remain open; IndexedDB membership persistence is not implemented.
