@@ -193,6 +193,18 @@ Still open:
 **Safety gate unchanged:** keep `SINGLE_DEVICE`. The later Windows SQLite slice does not close the IndexedDB, platform-key, authenticated-transport or business-invariant gates.
 
 
+## 9. Extracted membership core — 2026-11-30
+
+Implemented on `main` at source snapshot `b93f810e25a189bffda7c3116d11b5ff15a15360`:
+
+- The three production modules (`membership.rs`, `membership_ledger.rs`, `membership_state.rs`) now live under `pake-core/membership-core` in package `appointment-membership-core`.
+- The package uses `#![no_std]` and `alloc`, with `blake2` and `p256` configured without default features. It contains no PAKE session runtime, OS RNG, clock, persistence, transport or platform private-key storage.
+- `appointment-pake-core` depends on and re-exports the new crate, preserving the native public API. The old module copies were removed.
+- The `pake-core` Cargo workspace runs tests and Clippy for both packages.
+- Quality Checks run [46323357461](https://github.com/Connacri/Appointment/actions/runs/46323357461) passed all nine required jobs. In particular, workspace membership/PAKE tests, Clippy and `cargo check -p appointment-membership-core --target wasm32-unknown-unknown --locked` passed.
+
+This proves that the extracted membership core compiles for the WASM target; it does **not** provide a JavaScript-callable ABI or browser integration. Those remain open under [issue #34](https://github.com/Connacri/Appointment/issues/34). The bounded/versioned ABI and native/WASM conformance fixtures must be completed before IndexedDB membership work in [issue #33](https://github.com/Connacri/Appointment/issues/33). Production remains gated to `SINGLE_DEVICE`.
+
 ## 8. WASM portability gate — 2026-11-30
 
 The current `pake-core` crate is not yet the WASM build unit. Source inspection found that the three production membership modules use `alloc` collections and cryptographic primitives, while the crate root also compiles the SPAKE2+ runtime with OS `sys_rng`, `std::sync` and `std::time`. The membership modules should be extracted into a dedicated `no_std + alloc` crate and re-exported by `pake-core` to preserve Windows/Android callers. A thin versioned WASM ABI should expose only bounded canonical event/anchor evaluation; private keys, PAKE runtime secrets, persistence and transport remain outside it. This is an architectural finding, not proof of target compilation. Track implementation and conformance in [issue #34](https://github.com/Connacri/Appointment/issues/34). IndexedDB parity remains tracked separately in [issue #33](https://github.com/Connacri/Appointment/issues/33) and must follow the WASM gate.
