@@ -779,7 +779,7 @@ Still open:
 - Atomic booking, inventory and financial event/projection/conflict parity; no LWW for critical records.
 - Independent Supabase sync and physical cross-platform fault/convergence validation.
 
-Next execution order: (1) validate the lockfile repair in fresh Release CI; (2) add evaluator adversarial permutation tests; (3) specify checkpoint/recovery and remove unbounded full-history replay pressure; (4) complete local SQLite plus IndexedDB membership durability. Keep `SINGLE_DEVICE` until every release gate passes.
+Next execution order: (1) define and CI-validate the minimal reviewed Rust/WASM evaluator boundary; (2) implement IndexedDB membership parity under issue #33; (3) add local SQLite invalid-signature/equivocation rollback and recovery/checkpoint tests; (4) implement platform signing-key providers and complete inviter/joiner orchestration; (5) authenticated transport, ACK/retry and anti-entropy. Keep `SINGLE_DEVICE` until every release gate passes.
 
 
 ## 2026-11-29 — governance quorum tests and Web evaluator dependency
@@ -805,6 +805,6 @@ Added the first local append command to the Windows SQLite repository. It accept
 The local path preserves idempotence and equivocation fail-closed behavior. Invalid local authorization is rolled back; valid pending/disputed events remain retained. The API does not generate or export private keys; platform key providers remain a separate gate.
 
 Remaining:
-- Verify local append behavior on all Rust/Windows CI and add local equivocation/invalid-signature rollback tests.
+- Local append behavior passed Quality Checks run `46320786125`; still add local equivocation and invalid-signature rollback tests.
 - Implement the same append-only log and anchor semantics in IndexedDB only after the shared Rust evaluator has a reviewed WebAssembly bridge.
 - Keep the 4,096-event bound until authenticated checkpoint/recovery and bounded replay are designed.
