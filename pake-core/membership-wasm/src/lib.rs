@@ -55,7 +55,10 @@ impl<'a> Reader<'a> {
     }
 
     fn take(&mut self, length: usize) -> Result<&'a [u8], AbiError> {
-        let end = self.cursor.checked_add(length).ok_or(AbiError::InvalidInput)?;
+        let end = self
+            .cursor
+            .checked_add(length)
+            .ok_or(AbiError::InvalidInput)?;
         let value = self.input.get(self.cursor..end).ok_or(AbiError::InvalidInput)?;
         self.cursor = end;
         Ok(value)
@@ -66,12 +69,18 @@ impl<'a> Reader<'a> {
     }
 
     fn u16(&mut self) -> Result<u16, AbiError> {
-        let bytes: [u8; 2] = self.take(2)?.try_into().map_err(|_| AbiError::InvalidInput)?;
+        let bytes: [u8; 2] = self
+            .take(2)?
+            .try_into()
+            .map_err(|_| AbiError::InvalidInput)?;
         Ok(u16::from_be_bytes(bytes))
     }
 
     fn u32(&mut self) -> Result<u32, AbiError> {
-        let bytes: [u8; 4] = self.take(4)?.try_into().map_err(|_| AbiError::InvalidInput)?;
+        let bytes: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| AbiError::InvalidInput)?;
         Ok(u32::from_be_bytes(bytes))
     }
 
@@ -102,7 +111,11 @@ impl Writer {
     }
 
     fn put(&mut self, value: &[u8]) -> Result<(), AbiError> {
-        let length = self.bytes.len().checked_add(value.len()).ok_or(AbiError::OutputTooLarge)?;
+        let length = self
+            .bytes
+            .len()
+            .checked_add(value.len())
+            .ok_or(AbiError::OutputTooLarge)?;
         if length > MAX_RESPONSE_BYTES {
             return Err(AbiError::OutputTooLarge);
         }
@@ -286,7 +299,9 @@ fn rejection_reason_codes(reason: MembershipRejectionReason) -> (u8, u8) {
 fn write_pending(writer: &mut Writer, event: &PendingMembershipEvent) -> Result<(), AbiError> {
     writer.put(&event.event_id)?;
     writer.u8(pending_reason_code(event.reason))?;
-    writer.u16(u16::try_from(event.missing_dependencies.len()).map_err(|_| AbiError::OutputTooLarge)?)?;
+    writer.u16(
+        u16::try_from(event.missing_dependencies.len()).map_err(|_| AbiError::OutputTooLarge)?,
+    )?;
     for (event_id, dependency) in &event.missing_dependencies {
         writer.put(event_id)?;
         writer.bytes16(&dependency.device_id)?;
