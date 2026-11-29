@@ -456,7 +456,8 @@ jobs:
           @(
             "Appointment PMS — Native Windows x64",
             "Independent Rust/Win32 executable. No WebView2, Edge, Chrome, Electron or Node runtime.",
-            "Standard install: Appointment-PMS-Setup-v$version.exe.",
+            "Recommended install: extract this ZIP and double-click Install-Appointment.cmd. It validates a writable per-user TEMP directory and launches Setup with TMP/TEMP redirected.",
+            "Direct launch of Appointment-PMS-Setup-v$version.exe is supported when the Windows TEMP directory is writable. If it fails with Error 5 while creating IS-*.tmp, use Install-Appointment.cmd instead."
             "If Setup reports Error 5 while creating an IS-*.tmp directory, extract this ZIP and double-click Install-Appointment.cmd. It probes multiple user-writable directories, validates write access and launches Setup with TMP/TEMP redirected.",
             "If Windows security policy still blocks Setup, run Install-Portable.ps1. This fallback copies the native executable without using Inno Setup.",
             "The portable installer copies only the executable. It preserves user data under %LOCALAPPDATA%\Connacri\Appointment.",
