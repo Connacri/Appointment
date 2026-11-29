@@ -2,7 +2,7 @@
 
 > **Canonical continuity record for every human, LLM, IDE agent and coding session.**
 > Read this file at the start of every Appointment session, then verify it against the current `main` branch before acting.
-> Last reviewed: 2026-11-28. Repository: `Connacri/Appointment`. Default branch: `main`.
+> Last reviewed: 2026-11-29. Repository: `Connacri/Appointment`. Default branch: `main`.
 
 ## 1. Current verified repository snapshot
 
@@ -284,3 +284,16 @@ At the start of every new conversation or agent session:
 - **Still not production P2P:** discovery remains presence-only; no TypeScript orchestration connects discovery → inviter approval → PAKE → signed membership grant; no signed establishment-scoped membership event chain, secure persistent device signing-key provider, authenticated Noise transport, durable ACK/retry or anti-entropy is active. MULTI_DEVICE business mutations remain fail-closed.
 - Workspace identity still depends on the existing authenticated/cached workspace resolution. A fully anonymous first-install workspace with later cloud claiming/migration is not implemented.
 - Next: define the signed membership authority/grant/revocation format and recovery model; implement durable membership event storage and platform signing-key providers; then wire the Windows/Android/web enrollment UX and authenticated transport. Only after that run physical Windows↔Android, Android↔Android and partition/restart/replay tests. Independent cryptographic review remains a release gate.
+
+
+## 2026-11-29 — continuation audit: release lockfile and membership cryptographic boundary
+
+- Current main head at this review: `b1b7225ae7a25871ac5438178f97ea2a4788b931`.
+- Commit `da025237b081c8453554c4c05aaeef03345279c1` updates `windows-native/Cargo.lock` with the P-256 ECDSA dependency graph required by the shared membership verifier. The exact missing entries were recovered from the successful Windows Native workflow's `cargo metadata` lockfile diff. This corrects the v1.2.52 release failure where `cargo test --locked` refused to update the stale native lockfile.
+- Quality Checks run `46242581098` passed on the lockfile commit. The dedicated Windows Native run `46242581084` was cancelled after the next main push, not failed. Production Release run `46242581093` was still running at the time of this note; do not infer artifact publication from the green quality workflow.
+- Commit `b1b7225ae7a25871ac5438178f97ea2a4788b931` hardens P-256 membership signature verification by rejecting high-S malleable signatures for both administrator signatures and recovery-key proofs. A regression test constructs the mathematically equivalent high-S form and expects rejection. PAKE Core, Windows, Android ABI, Quality Checks and Windows Native workflows for this commit were pending/in progress at handoff; verify their final results before marking this change CI-verified.
+- The shared Rust `pake-core/src/membership.rs` now implements bounded canonical membership event encoding/decoding, event-shape validation, P-256 signature verification, administrator-set digest checks, quorum counts and recovery-key proof-of-possession. This is a cryptographic event-envelope layer, not a membership ledger/state machine.
+- Confirmed missing integration: there is no membership-event or membership-registry table in Windows SQLite; `windows-native/src/database_p2p.rs` currently persists business P2P events, clocks, peer cursors, record frontiers, peer ACKs and booking conflicts only. No durable membership cursor exists. The IndexedDB device registry remains a local policy cache without a signed membership event chain.
+- The Android JNI bridge and Windows `pake_enrollment.rs` expose the PAKE session lifecycle only. Neither exposes platform signing-key operations or the membership event verifier/ledger. Windows enrollment explicitly does not grant membership.
+- Critical next implementation step: build a deterministic membership DAG/state evaluator that resolves each event against the administrator set at its causal frontier, retains missing-frontier events as pending, applies the specified concurrent revocation/role/admin-set rules, and rejects equivocation. Do not accept caller-supplied trusted-key sets as an authoritative registry. Add Rust tests for out-of-order delivery, missing frontiers, concurrent admission/revocation, admin quorum changes, replay and partition merge.
+- After the pure state evaluator passes, integrate non-exportable platform signing-key providers and durable event-log + derived-registry + membership-cursor transactions in SQLite and IndexedDB. Then connect PAKE transcript hashes to signed admission events and only afterward implement authenticated transport, ACK/retry and anti-entropy. Keep `MULTI_DEVICE` writes and production P2P fail-closed.
