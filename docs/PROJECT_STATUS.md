@@ -6,38 +6,42 @@
 
 ## 1. Current verified repository snapshot
 
-- Reviewed `main` head immediately before this status refresh: `8ae7b249ab8210db3972bd6ce72ea9cb3a8bf565` (2026-11-29).
-- Recent source commits:
-  - `07aec666ca477dc8c3ef7cc191bf626e9b60b9c4`: derive administrator authorization from the registered device record instead of trusting a caller-supplied role; require at least two active devices in `MULTI_DEVICE`.
-  - `d6035ff37d54f6fbfd0e3fdd0d5f3ecd2116050c`: regression tests for operator denial, unknown-device denial and multi-device cardinality.
-  - `a8eb6ba5dbfc48e91c00608483be9049efcd2abf`: canonical bounded versioned binary encoding/decoding for public SPAKE2+ invite context, with round-trip and malformed-input tests.
-  - `244ced27a4da0f3857e3a7a50d1d3e3d20f95bbe`: Rust formatting correction for the context wire codec.
-- Rust PAKE core workflow `46194379147` passed on `244ced`: formatting, core/RFC 9383 tests, Clippy and locked dependency audit. The preceding run `46194331715` failed only at formatting and is superseded by `244ced`.
-- Windows x64 PAKE test/build passed on the formatted codec commit in run `46194379125`; Android ABI cross-compilation passed in run `46194379133` for arm64-v8a, armeabi-v7a and x86_64. Earlier codec builds also passed in Windows `46194331649` and Android `46194331662`.
-- The codec is public metadata only. It rejects unknown versions, truncation, oversized lengths and trailing bytes; it does not authenticate the inviter or authorize membership. No C ABI, JNI wrapper, host integration or transport exists yet.
-- Registry correction is a local policy hardening only. The IndexedDB registry remains unsigned/local-only; a caller-modifiable registry is not a cryptographic trust anchor. No signed admission grant, persistent replicated membership, Windows SQLite membership table, revocation protocol or key rotation exists.
-- Documentation ownership was corrected without deleting implementation history:
-  - `2f5bc17677f8142c6aa4c65710b6d3b662855b1a` moves the prior P2P architecture/topology/history into `docs/P2P_IMPLEMENTATION_PLAN.md`.
-  - `a8a3e985a4013b95cfb3a87f4f9f696e8f503725` restores `docs/DATA_CONTRACT.md` to a normative business-data contract, retaining booking, archive, migration and persistence invariants.
-- A separate main-branch quality workflow was enabled in `7580189279da218ef47d4f5cbeb5168de589316d`. Full Quality Checks run `46194492242` passed all six jobs: data contract, P2P mutation boundary, typecheck, regression tests, production build and summary. The same checks passed again on the subsequent status commit in run `46194559309`. Web Deploy `46194559321` for that status commit was still in progress.
-- Production release workflow `46194306042` failed its regression suite on the intermediate `07aec` commit because the test file still passed the removed caller-supplied role argument. The test correction landed in `d6035ff`; release/tag/sign/package steps were skipped. This is not a failed production artifact publication. The new standalone Quality Checks workflow is validating the corrected current main.
-- The latest confirmed Web Deploy success remains run `46194155897` for commit `8856759`. No new deploy is confirmed yet.
-- No production P2P activation, native app integration or physical Windows/Android pairing has been demonstrated.
+- Current `main` head at this refresh: `06b95f8a664c82135a88d919d42b37f95727cece` (2026-11-29).
+- Latest code-quality head: `27729b8ad7146973decb61bb9a4f33128cb9acb4`. Quality Checks run `46262560005` passed all jobs: production build, TypeScript, Rust PAKE core tests/lint/audit, Android JNI tests/lint/audit, Windows Native format/tests/Clippy, 359 regression tests, P2P mutation boundary and data-contract validation. Web Deploy run `46262560079` passed.
+- Membership evaluator code commit: `5d9ba130b6168bfcffe7630402bfaf60af44176f`. PAKE Core run `46260927589` passed formatting, 37 Rust tests, Clippy and cargo-audit.
+- Latest published release: [Appointment PMS v1.2.63 — Build #1066](https://github.com/Connacri/Appointment/releases/tag/v1.2.63). Current `main` contains later CardLock UI warnings and documentation changes that are not yet represented by that release.
+- P2P membership now has an external trusted Genesis anchor, canonical signed-envelope equivocation detection, structural causal-DAG analysis and a pure Rust evaluator. The evaluator reconstructs historical admin state per event frontier, verifies signatures/quorums, freezes concurrent governance forks, prioritizes concurrent revocation, disputes stale events from concurrently removed admins and derives the registry/frontier. Its ancestry uses a compact bitset matrix bounded to 4096 events.
+- P2P remains **not production-enabled**. There is no durable SQLite/IndexedDB membership event log, registry projection, peer cursor, platform signing-key provider, inviter/joiner orchestration, authenticated Noise transport, durable ACK/anti-entropy or business-event replication. Keep `SINGLE_DEVICE`.
+- CardLock MDB import code and regression coverage include all source buildings and their rooms. The current quality run passed 359 regression tests. This is software validation, not a fresh import of the user's actual MDB.
+- FloorCard codec now uses the genuine CardInfo layout: `[4..5]=0x7F00`, `[6]=floor`, `[7]=plain BldNo`, `[9]=0xD0|cardIndex`. Unit tests cover encoding/decoding. Physical lock acceptance is still pending.
+- BuildingCard remains open: the current candidate `[4]=BldNo`, `[7]=0x80|BldNo` is not verified against a genuine BuildingCard record or physical lock. The reported second-building/wrong-perimeter behavior must not be called fixed.
+- Manufacturer manuals state that Emergency leaves all locks unlocked until explicitly cleared; Appointment now requires confirmation before issuing it. The 0x90 Special Card is not documented by the manufacturer: its 8-bit PIN is checked only by Appointment, not by lock firmware. The UI now labels it experimental and warns that it is not an access-security feature.
+- The ProUSB manual reconciliation and non-destructive MDB recovery procedures are recorded in [PROUSB_VENDOR_MANUAL_RECONCILIATION.md](PROUSB_VENDOR_MANUAL_RECONCILIATION.md) and [PROUSB_MDB_RECOVERY.md](PROUSB_MDB_RECOVERY.md).
+- The System/Authorizing Card is one per hotel and must be kept separately. The vendor setup guide describes three authorizing-card presentations followed by one Guest Card to configure a lock. Physical recommissioning is required to invalidate old hotel cards; resetting Appointment's database alone cannot revoke cards already stored by locks.
 
 Useful links:
 - Repository: https://github.com/Connacri/Appointment
-- Current main commit: https://github.com/Connacri/Appointment/commit/7580189279da218ef47d4f5cbeb5168de589316d
-- Registry hardening: https://github.com/Connacri/Appointment/commit/07aec666ca477dc8c3ef7cc191bf626e9b60b9c4
-- PAKE context codec: https://github.com/Connacri/Appointment/commit/a8eb6ba5dbfc48e91c00608483be9049efcd2abf
-- PAKE core verification: https://github.com/Connacri/Appointment/actions/runs/46194379147
-- Windows PAKE build: https://github.com/Connacri/Appointment/actions/runs/46194379125
-- Android PAKE cross-compile: https://github.com/Connacri/Appointment/actions/runs/46194379133
-- Main quality checks: https://github.com/Connacri/Appointment/actions/runs/46194492242
-- Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
-- Normative data contract: [DATA_CONTRACT.md](DATA_CONTRACT.md)
+- Current main commit: https://github.com/Connacri/Appointment/commit/06b95f8a664c82135a88d919d42b37f95727cece
+- Quality Checks: https://github.com/Connacri/Appointment/actions/runs/46262560005
+- Web Deploy: https://github.com/Connacri/Appointment/actions/runs/46262560079
+- Membership evaluator verification: https://github.com/Connacri/Appointment/actions/runs/46260927589
+- P2P membership contract: [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md)
 - P2P implementation roadmap: [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md)
-- PAKE core assessment: [P2P_PAKE_CORE.md](P2P_PAKE_CORE.md)
+- ProUSB specification: [PROUSB_SPECIFICATION.md](PROUSB_SPECIFICATION.md)
+- ProUSB vendor reconciliation: [PROUSB_VENDOR_MANUAL_RECONCILIATION.md](PROUSB_VENDOR_MANUAL_RECONCILIATION.md)
+- ProUSB MDB recovery: [PROUSB_MDB_RECOVERY.md](PROUSB_MDB_RECOVERY.md)
+- Normative data contract: [DATA_CONTRACT.md](DATA_CONTRACT.md)
 - Agent rules: [../AGENTS.md](../AGENTS.md)
+
+## 1.1 Current next work queue
+
+1. **P2P persistence:** implement the membership repository in SQLite and IndexedDB with one atomic transaction for event append, equivocation detection, evaluator projection, conflicts and peer cursor. Add rollback, restart, replay and rebuild-from-log tests.
+2. **Device identity and pairing:** add Windows CNG/DPAPI and Android Keystore signing-key providers, then inviter/joiner orchestration with explicit approval.
+3. **Authenticated transport:** implement Noise framing, durable ACK/retry, reconnect and anti-entropy only after membership persistence is proven.
+4. **Business replication:** add domain-specific event handling for reservations, room inventory and finance. Preserve provisional/conflict states; never use LWW for critical records.
+5. **CardLock hardware validation:** test FloorCard and BuildingCard on two real buildings; verify Emergency persistent-unlock/clear behavior; test new-hotel recommissioning and rejection of old cards.
+6. **CardLock data recovery:** validate the import/recovery process against the actual MDB, compare all building/room counts, and test rollback on malformed or inconsistent source data.
+7. **Special Card:** do not present 0x90 as password-protected. A real lock-enforced credential requires firmware-level reverse engineering and physical validation.
 
 ## 2. Product and architecture decisions — do not silently change
 
@@ -98,7 +102,7 @@ Status vocabulary:
 | Cross-booking overlap detector | DONE as pure detector on Web/IndexedDB and Rust/native | Latest commits include native detector, fixtures, deterministic conflict ordering/ID and date parsing parity. This is detection logic, not durable native conflict lifecycle. |
 | IndexedDB booking-conflict persistence and resolution events | PARTIAL | Documented inbound IndexedDB transaction persists conflict snapshots and resolution events. User-facing resolution UI and full lifecycle verification remain open. |
 | SQLite durable booking-conflict lifecycle | IMPLEMENTED / QUALITY-CI VERIFIED | Native schema v10 registry, transactional local `keep_booking`/`reject_both`, immutable decision events, cancellation projections, Outbox, inbound prerequisite validation, split-page handling, pending-until-decision behavior, replay and restart are present in `windows-native/src/database.rs`. Quality Checks run `46242949400` passed the Windows native Rust format/tests/Clippy job and regression suite. Physical Windows↔Android convergence and user-facing conflict-resolution UI remain OPEN. |
-| Authenticated pairing and signed membership | PAKE BRIDGES + SIGNED EVENT ENVELOPE IMPLEMENTED / MEMBERSHIP LEDGER AND APP FLOW OPEN / GATED | Rust PAKE core is linked into Windows and Android JNI/Capacitor. `pake-core/src/membership.rs` defines bounded canonical P-256 signed membership events, admin-set digest, quorum rules, recovery proof-of-possession and high-S wire rejection. PAKE Core run `46242949248`, Windows PAKE run `46242949389`, Android JNI bridge tests and Windows native Rust checks in Quality Checks run `46242949400` passed. Android ABI run `46242949206` and dedicated Windows Native run `46242949220` were still in progress at last inspection. No deterministic membership DAG/state evaluator, durable signed membership event log/registry/cursors, persistent signing-key provider, user-facing invite/join flow, authenticated Noise transport or production revocation exists. See [P2P_PAKE_CORE.md](P2P_PAKE_CORE.md). |
+| Authenticated pairing and signed membership | PURE RUST MEMBERSHIP EVALUATOR IMPLEMENTED / DURABLE STORE + APP FLOW OPEN / GATED | External TrustedGenesisAnchor, canonical signed-envelope equivocation checks, bounded structural DAG analyzer and pure Rust historical membership evaluator are implemented. Per-event frontier snapshots verify active-admin signatures/quorums; concurrent governance forks freeze at common ancestor; concurrent revocation wins; events from concurrently removed admins are disputed; registry/frontier are derived from accepted events. PAKE Core run `46260927589` passed 37 Rust tests, formatting, Clippy and cargo-audit. No durable SQLite/IndexedDB event log/registry/cursor, Windows CNG/DPAPI or Android Keystore provider, user-facing invite/join flow, authenticated Noise transport or business-event replication exists. Keep SINGLE_DEVICE. See [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md). |
 | Live Windows ↔ Android secure event transport | OPEN / GATED | Bounded framing, authenticated encrypted channel, paginated exchange, durable ACK after commit, retries, reconnect and backpressure remain required. |
 | Anti-entropy, missing-range repair, checkpoints and safe compaction | OPEN / GATED | Tombstone/event compaction must remain disabled until trusted peer membership and checkpoint safety exist. |
 | Browser Web P2P participation | OPEN | Browser cannot open arbitrary UDP/TCP sockets. Need a browser-compatible WebRTC/WebSocket route or local companion; companion must not be a server/coordinator. |
@@ -118,7 +122,7 @@ Status vocabulary:
 
 | Work item | Status | Evidence / remaining work |
 |---|---|---|
-| CardLock MDB import and hotel hierarchy | PARTIAL / verify current code | Preserve the actual hierarchy Hotel → Establishment/building → Floor → Resource/room. Import all source tables and source values; never fabricate buildings, floors or rooms. |
+| CardLock MDB import and hotel hierarchy | CODE + REGRESSION TESTS / REAL MDB VALIDATION OPEN | Importer and regression suite cover all source buildings and rooms. Validate against the actual hotel MDB, compare per-building room counts, preserve the exact hierarchy and never fabricate missing rooms. See `PROUSB_MDB_RECOVERY.md`. |
 | USB encoder on Windows browsers and Android | OPEN / PARTIAL | Historical request requires Windows Chrome/Edge/Firefox and Android via native helper. Verify current implementation and device tests; browser WebHID/WebUSB support is not uniform. |
 | Card/lock audit and security | PARTIAL | Do not replicate credentials or hardware secrets. Keep device audit local unless a separate shared revocation contract is approved. |
 
