@@ -128,8 +128,7 @@ pub(super) fn migrate_v11(connection: &Connection) -> rusqlite::Result<()> {
            evaluation_status TEXT NOT NULL CHECK(evaluation_status IN ('accepted','pending','disputed','rejected')),
            received_from_peer TEXT,
            received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-           PRIMARY KEY(workspace_id, establishment_id, event_id),
-           UNIQUE(workspace_id, establishment_id, actor_device_id, actor_sequence)
+           PRIMARY KEY(workspace_id, establishment_id, event_id)
          );
          CREATE INDEX idx_membership_events_actor
            ON membership_events(workspace_id, establishment_id, actor_device_id, actor_sequence);
