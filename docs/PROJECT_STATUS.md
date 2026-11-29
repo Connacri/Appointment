@@ -6,9 +6,9 @@
 
 ## 1. Current verified repository snapshot
 
-**Verified 2026-11-30 against current `main`:**
+**Verified 2026-11-30 against `main`; code baseline and CI evidence are pinned below.**
 
-- Current branch HEAD: `e46432ceb9abae81d9185c7d3875d4e83844d6a0` — release-only version bump for Appointment PMS v1.2.70.
+- Current release/code baseline: `e46432ceb9abae81d9185c7d3875d4e83844d6a0` — release-only version bump for Appointment PMS v1.2.70. The source implementation baseline is `a51e255ad45e61612aa445e5109d331ef3b7ee27`; the subsequent commits in this audit batch are documentation-only.
 - Latest source implementation commit: `a51e255ad45e61612aa445e5109d331ef3b7ee27` — `feat(p2p): add local SQLite membership event append`.
 - Latest published release: [Appointment PMS v1.2.70 — Build #1101](https://github.com/Connacri/Appointment/releases/tag/v1.2.70).
 - Quality Checks run [46320786125](https://github.com/Connacri/Appointment/actions/runs/46320786125) passed all 9 jobs: regression tests, Android JNI tests/lint/audit, data-contract validation, Rust PAKE tests/lint/audit, P2P mutation-boundary check, TypeScript typecheck, Windows Native format/tests/Clippy, production build and required-check summary.
@@ -463,3 +463,14 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - Added `PmsDatabase::append_local_membership_event`: accepts only canonical signed envelopes from the specified local device, checks the independent anchor/scope, appends immutably, re-evaluates the bounded history, persists registry/conflict/evaluation projections atomically, and does not advance a peer cursor.
 - Exact duplicate local delivery is idempotent. Same event ID with a different envelope is recorded as equivocation and freezes the membership projection. A locally authored event rejected by historical authorization is rolled back; valid pending/disputed events remain visible for reconciliation.
 - Added tests for local genesis append/replay idempotence and rejection of an envelope authored by another device. CI validation is pending.
+
+
+### 2026-11-30 — membership persistence audit and documentation reconciliation
+
+- Re-audited the current release/code baseline `e46432ceb9abae81d9185c7d3875d4e83844d6a0` and source commit `a51e255ad45e61612aa445e5109d331ef3b7ee27`.
+- Confirmed the Rust evaluator and Windows SQLite membership repository are implemented as a partial slice. The latest source Quality Checks run `46320786125` passed all 9 jobs; Web Deploy `46320786260` and Production Release `46320786136` passed.
+- Confirmed IndexedDB membership persistence and a shared Rust/WASM evaluator bridge are absent. Created [issue #33](https://github.com/Connacri/Appointment/issues/33) with store schema, atomicity, replay/rollback, cross-scope and parity acceptance criteria.
+- Reconciled the current membership status in this file, [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md), [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Historical handoff entries below remain historical; use the current snapshot and implementation delta above.
+- Documentation commits: `68d20c0`, `f713810`, `224b7c4`, `3d866c3`. Quality Checks and Web Deploy for the latest documentation-only commit were queued at the last inspection; do not claim those documentation runs passed until checked.
+- Exact next implementation step: determine and validate a minimal reviewed WASM boundary for the existing Rust membership evaluator, then implement the IndexedDB repository in issue #33. Do not implement a duplicate TypeScript authorization evaluator or enable `MULTI_DEVICE`.
+
