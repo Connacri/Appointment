@@ -1479,11 +1479,7 @@ mod tests {
                 issued_at_ms: 1_795_000_006_000,
                 reason: Vec::new(),
             };
-            signed(
-                MembershipEvent::from_draft(draft).unwrap(),
-                b"root",
-                &owner,
-            )
+            signed(MembershipEvent::from_draft(draft).unwrap(), b"root", &owner)
         };
         let concurrent_event = role_change(RoleChangeArgs {
             actor_id: b"device-b",
@@ -1508,10 +1504,11 @@ mod tests {
         )
         .unwrap();
         assert!(result.accepted_event_ids.contains(remove_admin.event_id()));
-        assert!(!result.accepted_event_ids.contains(concurrent_event.event_id()));
+        assert!(!result
+            .accepted_event_ids
+            .contains(concurrent_event.event_id()));
         assert!(result.disputed_events.iter().any(|item| {
-            item.event_id == *concurrent_event.event_id()
-                && item.target_device_id == b"device-b"
+            item.event_id == *concurrent_event.event_id() && item.target_device_id == b"device-b"
         }));
         assert_eq!(
             result
