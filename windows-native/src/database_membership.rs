@@ -1057,7 +1057,7 @@ mod repository_tests {
 
     fn public_key(key: &SigningKey) -> [u8; 65] {
         key.verifying_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .try_into()
             .unwrap()
