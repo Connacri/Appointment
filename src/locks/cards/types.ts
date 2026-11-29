@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  * 
  * proUSB Hotel Lock System - Card Types & Domain Interfaces
- * Covers all 13 official proUSB card families decoded in the reverse engineering dossier.
+ * Covers 13 vendor-documented proUSB card families plus Appointment's experimental 0x90 extension.
+ * The 0x90 PIN marker is not documented by the manufacturer and is not enforced by lock firmware.
  */
 
 export type ProUsbCardType =
@@ -17,11 +18,11 @@ export type ProUsbCardType =
   | 'guest'       // 0x60: Guest room card (client stay card)
   | 'checkout'    // 0x70: Check-out revocation card
   | 'group'       // 0x80: Group master pass
-  | 'emergency'   // 0xA0: Emergency pass (opens deadbolt)
+  | 'emergency'   // 0xA0: unlocks all locks and leaves them unlocked until cleared
   | 'master'      // 0xB0: Hotel master card (opens all rooms)
   | 'building'    // 0xC0: Building pass (opens all rooms in building)
   | 'floor'       // 0xD0: Floor pass (opens all rooms on floor)
-  | 'special';    // 0x90: Special password-protected room card outside all masters/building passes
+  | 'special';    // 0x90: experimental app-only 8-bit PIN marker; not firmware-enforced
 
 export interface ProUsbCardTypeMeta {
   type: ProUsbCardType;
@@ -74,7 +75,7 @@ export const PROUSB_CARD_TYPES: Record<ProUsbCardType, ProUsbCardTypeMeta> = {
     type: 'emergency',
     typeFamilyByte: 0xa0,
     label: { fr: 'Carte Urgence (Emergency)', en: 'Emergency Card', ar: 'بطاقة الطوارئ' },
-    description: { fr: 'Déverrouillage d\'urgence immédiat outrepassant le pêne dormant intérieur', en: 'Emergency unlock overriding internal deadbolt', ar: 'فتح طارئ فوري متجاوز للترباس الداخلي' },
+    description: { fr: 'Ouvre toutes les serrures et les laisse déverrouillées jusqu’à désactivation selon la procédure fabricant', en: 'Unlocks all locks and leaves them unlocked until cleared using the manufacturer procedure', ar: 'تفتح جميع الأقفال وتبقيها غير مقفلة حتى إلغاء الحالة وفق إجراء الشركة المصنعة' },
     badgeColor: 'rose',
     isStaffCard: true,
     isCommissioningCard: false,
