@@ -67,7 +67,7 @@ pub struct MembershipLedgerAnalysis {
     /// Events with invalid previous-actor links or self-frontier structure.
     pub rejected_events: Vec<RejectedMembershipEvent>,
     /// Direct exact dependencies missing from the supplied event history.
-    pub missing_dependencies: Vec<( [u8; 32], MissingMembershipDependency)>,
+    pub missing_dependencies: Vec<([u8; 32], MissingMembershipDependency)>,
 }
 
 /// Errors that prevent bounded structural analysis from starting.
@@ -105,7 +105,9 @@ pub fn analyze_membership_history(
 
     for event in events {
         let id = *event.event_id();
-        let wire = event.encode().map_err(MembershipLedgerError::InvalidEvent)?;
+        let wire = event
+            .encode()
+            .map_err(MembershipLedgerError::InvalidEvent)?;
         if let Some(existing) = canonical_by_id.get(&id) {
             if existing != &wire {
                 return Err(MembershipLedgerError::EventIdEquivocation);
@@ -153,7 +155,8 @@ pub fn analyze_membership_history(
 
         if draft.actor_sequence == 1 {
             if draft.previous_actor_event_id.is_some() {
-                invalid_reason = Some(MembershipStructureError::PreviousActorEventMismatch);
+                invalid_reason =
+                                Some(MembershipStructureError::PreviousActorEventMismatch);
             }
         } else {
             let previous_sequence = draft.actor_sequence - 1;
@@ -186,7 +189,11 @@ pub fn analyze_membership_history(
             }
         }
 
-        for MembershipFrontierEntry { device_id, sequence } in &draft.causal_frontier {
+        for MembershipFrontierEntry {
+            device_id,
+            sequence,
+        } in &draft.causal_frontier
+        {
             match actor_sequences.get(&(device_id.clone(), *sequence)) {
                 Some(ids) if ids.len() == 1 => {
                     event_dependencies.insert(ids[0]);
