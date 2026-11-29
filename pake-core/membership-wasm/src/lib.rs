@@ -476,34 +476,15 @@ mod tests {
             issued_at_ms: 1_795_000_000_000,
             reason: b"establishment created".to_vec(),
         };
-        let event = MembershipEvent::from_draft(draft)
-            .unwrap()
-            .with_recovery_proof(signature_bytes(recovery.sign(&MembershipEvent::from_draft(
-                MembershipEventDraft {
-                    kind: MembershipEventKind::Genesis,
-                    workspace_id: workspace_id.clone(),
-                    establishment_id: establishment_id.clone(),
-                    actor_device_id: owner_device_id.clone(),
-                    actor_sequence: 1,
-                    previous_actor_event_id: None,
-                    causal_frontier: Vec::new(),
-                    admin_set_digest: membership_admin_set_digest(&admins).unwrap(),
-                    target_device_id: owner_device_id.clone(),
-                    target_public_key: Some(owner_public_key),
-                    recovery_public_key: Some(recovery_public_key),
-                    role: Some(MembershipRole::Administrator),
-                    capabilities: MEMBERSHIP_CAPABILITY_P2P_EVENTS,
-                    pake_transcript_hash: None,
-                    issued_at_ms: 1_795_000_000_000,
-                    reason: b"establishment created".to_vec(),
-                },
-            ).unwrap().recovery_proof_bytes())))
+        let unsigned_event = MembershipEvent::from_draft(draft).unwrap();
+        let recovery_signature =
+            signature_bytes(recovery.sign(&unsigned_event.recovery_proof_bytes()));
+        let event = unsigned_event
+            .with_recovery_proof(recovery_signature)
             .unwrap();
+        let owner_signature = signature_bytes(owner.sign(&event.signing_bytes().unwrap()));
         let event = event
-            .with_signature(
-                owner_device_id.clone(),
-                signature_bytes(owner.sign(&event.signing_bytes().unwrap())),
-            )
+            .with_signature(owner_device_id.clone(), owner_signature)
             .unwrap();
         let event_bytes = event.encode().unwrap();
 
