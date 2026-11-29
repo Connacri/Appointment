@@ -173,8 +173,8 @@ pub fn analyze_membership_history(
                         }
                     }
                     Some(_) => {
-                    blocked_by_fork.insert(*id);
-                }
+                        blocked_by_fork.insert(*id);
+                    }
                     None => missing.push((
                         *id,
                         MissingMembershipDependency {
@@ -191,7 +191,9 @@ pub fn analyze_membership_history(
                 Some(ids) if ids.len() == 1 => {
                     event_dependencies.insert(ids[0]);
                 }
-                Some(_) => { blocked_by_fork.insert(*id); }
+                Some(_) => {
+                    blocked_by_fork.insert(*id);
+                }
                 None => missing.push((
                     *id,
                     MissingMembershipDependency {
