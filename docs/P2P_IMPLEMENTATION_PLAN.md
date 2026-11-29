@@ -784,3 +784,15 @@ Next implementation dependency discovered during IndexedDB audit:
 - IndexedDB migration must be additive to current schema v17, use strict-durability transactions, and keep anchor, append-only envelopes, evaluation projection and peer cursor atomic. No localStorage fallback for membership/P2P writes.
 
 The `v1.2.68` release pipeline is separate from this next source batch; do not treat it as published until Windows and Android artifacts are uploaded and the release job succeeds.
+
+
+## 2026-11-29 — local SQLite membership mutation path
+
+Added the first local append command to the Windows SQLite repository. It accepts a platform-signed canonical envelope, requires the actor to match the local device ID, verifies the independent anchor and scope, and atomically commits the immutable event with evaluator-derived projections. It deliberately does not update peer cursors.
+
+The local path preserves idempotence and equivocation fail-closed behavior. Invalid local authorization is rolled back; valid pending/disputed events remain retained. The API does not generate or export private keys; platform key providers remain a separate gate.
+
+Remaining:
+- Verify local append behavior on all Rust/Windows CI and add local equivocation/invalid-signature rollback tests.
+- Implement the same append-only log and anchor semantics in IndexedDB only after the shared Rust evaluator has a reviewed WebAssembly bridge.
+- Keep the 4,096-event bound until authenticated checkpoint/recovery and bounded replay are designed.

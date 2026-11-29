@@ -222,3 +222,16 @@ The evaluator test suite now includes:
 - Three-administrator removal: only the two remaining administrators form the quorum. The target administrator's signature is ineligible, and a single remaining administrator is insufficient.
 
 Web persistence remains a separate gap: the Capacitor `PakeCoreBridge` exposes SPAKE2+ only, not membership evaluation. Do not implement a TypeScript shadow evaluator. A reviewed Rust/WASM bridge is required before IndexedDB may activate membership projections; until then it must fail closed.
+
+
+## 10. Local SQLite append API — 2026-11-29
+
+Added `append_local_membership_event` alongside the inbound peer-page API. The local method:
+- Requires the signed envelope actor ID to equal the caller-supplied local device ID.
+- Requires canonical encoding, trusted anchor and exact establishment scope.
+- Atomically appends the event and rebuilds membership registry/conflict/evaluation projections.
+- Does not advance any peer cursor.
+- Returns idempotently for an identical envelope; same event ID with different envelope is retained as equivocation and freezes the projection.
+- Rolls back locally authored events rejected by historical authorization; valid pending/disputed events are retained for deterministic reconciliation.
+
+The implementation and tests are awaiting CI validation. IndexedDB parity remains blocked on exposing the same Rust evaluator to Web; no TypeScript shadow evaluator is allowed.

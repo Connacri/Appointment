@@ -453,3 +453,10 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - Added three-administrator removal-quorum coverage: a valid quorum from the two remaining administrators is accepted; a signature from the administrator being removed cannot count; one remaining-admin signature is insufficient.
 - Quality Checks on the previous test batch passed after restoring the previous push SHA to CI reachability. The PAKE Core test workflow and Windows PAKE build also passed. The current release build for v1.2.68 is still in progress at this note.
 - The Web PAKE bridge currently exposes only SPAKE2+ operations; it does not expose the Rust membership evaluator. IndexedDB membership parity must call the shared Rust evaluator (for example through a reviewed WASM bridge) rather than create a second TypeScript authorization implementation.
+
+
+### 2026-11-29 — local SQLite membership append API added
+
+- Added `PmsDatabase::append_local_membership_event`: accepts only canonical signed envelopes from the specified local device, checks the independent anchor/scope, appends immutably, re-evaluates the bounded history, persists registry/conflict/evaluation projections atomically, and does not advance a peer cursor.
+- Exact duplicate local delivery is idempotent. Same event ID with a different envelope is recorded as equivocation and freezes the membership projection. A locally authored event rejected by historical authorization is rolled back; valid pending/disputed events remain visible for reconciliation.
+- Added tests for local genesis append/replay idempotence and rejection of an envelope authored by another device. CI validation is pending.

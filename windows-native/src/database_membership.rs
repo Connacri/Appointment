@@ -793,6 +793,158 @@ impl PmsDatabase {
         Ok(report)
     }
 
+
+    /// Append one locally signed membership event without advancing a peer cursor.
+    ///
+    /// The platform signer must keep private keys outside this repository and pass
+    /// only a canonical signed envelope. Rejected local events are rolled back;
+    /// valid but causally pending/disputed events are retained for deterministic
+    /// reconciliation. A same-ID/different-envelope delivery freezes membership.
+    pub fn append_local_membership_event(
+        &mut self,
+        workspace: &str,
+        establishment: &str,
+        local_device_id: &[u8],
+        wire: &[u8],
+    ) -> Result<MembershipApplyReport, String> {
+        if local_device_id.is_empty()
+            || local_device_id.len() > 256
+            || wire.is_empty()
+            || wire.len() > MAX_MEMBERSHIP_EVENT_LENGTH
+        {
+            return Err("Invalid local membership event identity or envelope size.".into());
+        }
+
+        let event = MembershipEvent::decode(wire)
+            .map_err(|error| format!("Invalid local membership envelope: {error:?}"))?;
+        if event.encode().map_err(|error| format!("{error:?}"))? != wire {
+            return Err("Local membership envelope is not canonical.".into());
+        }
+        let draft = event.draft();
+        if draft.actor_device_id != local_device_id {
+            return Err("Local membership event actor does not match this device.".into());
+        }
+        if draft.workspace_id != workspace.as_bytes()
+            || draft.establishment_id != establishment.as_bytes()
+        {
+            return Err("Local membership event scope mismatch.".into());
+        }
+
+        let tx = self.connection.transaction().map_err(|error| error.to_string())?;
+        check_scope(&tx, workspace, establishment)?;
+        let anchor_row: Option<(Vec<u8>, Vec<u8>)> = tx
+            .query_row(
+                "SELECT owner_device_id,owner_public_key FROM membership_anchors
+                 WHERE workspace_id=?1 AND establishment_id=?2",
+                params![workspace, establishment],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        let (owner_id, owner_key) = anchor_row
+            .ok_or_else(|| "No independently provisioned membership anchor.".to_string())?;
+        let owner_key: [u8; 65] = owner_key
+            .try_into()
+            .map_err(|_| "Persisted membership anchor key is corrupt.".to_string())?;
+        let anchor = TrustedGenesisAnchor::new(
+            workspace.as_bytes().to_vec(),
+            establishment.as_bytes().to_vec(),
+            owner_id,
+            owner_key,
+        )
+        .map_err(|error| format!("Persisted membership anchor is invalid: {error:?}"))?;
+
+        let mut events = Vec::<MembershipEvent>::new();
+        let mut envelopes = BTreeMap::<[u8; 32], Vec<u8>>::new();
+        {
+            let mut query = tx
+                .prepare(
+                    "SELECT event_id,canonical_envelope FROM membership_events
+                     WHERE workspace_id=?1 AND establishment_id=?2",
+                )
+                .map_err(|error| error.to_string())?;
+            let rows = query
+                .query_map(params![workspace, establishment], |row| {
+                    Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+                })
+                .map_err(|error| error.to_string())?;
+            for row in rows {
+                let (raw_id, existing_wire) = row.map_err(|error| error.to_string())?;
+                let id: [u8; 32] = raw_id
+                    .try_into()
+                    .map_err(|_| "Persisted membership event ID is corrupt.".to_string())?;
+                let existing = MembershipEvent::decode(&existing_wire)
+                    .map_err(|error| format!("Persisted membership envelope is corrupt: {error:?}"))?;
+                if existing.event_id() != &id
+                    || existing.draft().workspace_id != anchor.workspace_id()
+                    || existing.draft().establishment_id != anchor.establishment_id()
+                {
+                    return Err("Persisted membership event scope or ID mismatch.".into());
+                }
+                envelopes.insert(id, existing_wire);
+                events.push(existing);
+            }
+        }
+
+        let id = *event.event_id();
+        let envelope = event
+            .canonical_envelope_bytes()
+            .map_err(|error| format!("{error:?}"))?;
+        if let Some(previous) = envelopes.get(&id) {
+            if previous == &envelope {
+                return Ok(MembershipApplyReport::default());
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO membership_event_equivocations(
+                    workspace_id,establishment_id,event_id,observed_envelope,received_from_peer
+                 ) VALUES (?1,?2,?3,?4,NULL)",
+                params![workspace, establishment, id.as_slice(), envelope],
+            )
+            .map_err(|error| error.to_string())?;
+            let mut equivocations = BTreeSet::new();
+            equivocations.insert(id);
+            fail_closed(&tx, workspace, establishment, &equivocations)?;
+            tx.commit().map_err(|error| error.to_string())?;
+            return Ok(MembershipApplyReport {
+                disputed_events: 1,
+                ..MembershipApplyReport::default()
+            });
+        }
+
+        let sequence = i64::try_from(draft.actor_sequence)
+            .map_err(|_| "Membership actor sequence exceeds SQLite range.".to_string())?;
+        tx.execute(
+            "INSERT INTO membership_events(
+                workspace_id,establishment_id,event_id,actor_device_id,actor_sequence,
+                event_kind,canonical_envelope,evaluation_status,received_from_peer
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,'pending',NULL)",
+            params![
+                workspace,
+                establishment,
+                id.as_slice(),
+                draft.actor_device_id,
+                sequence,
+                draft.kind as u8,
+                envelope
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+        events.push(event);
+
+        let evaluated = evaluate_membership_history(&events, &anchor)
+            .map_err(|error| format!("Local membership evaluation failed closed: {error:?}"))?;
+        if let Some(rejected) = evaluated.rejected_events.iter().find(|item| item.event_id == id) {
+            return Err(format!(
+                "Local membership event rejected by historical authorization: {:?}.",
+                rejected.reason
+            ));
+        }
+        let mut report = persist_projection(&tx, workspace, establishment, &events, &evaluated)?;
+        report.appended_events = 1;
+        tx.commit().map_err(|error| error.to_string())?;
+        Ok(report)
+    }
+
     /// Read the trusted anchor and current evaluator frontier digest.
     pub fn get_membership_snapshot(
         &self,
@@ -1115,6 +1267,68 @@ mod repository_tests {
         db.ensure_workspace("workspace-1", "owner-user", "Test Hotel")
             .unwrap();
         db
+    }
+
+
+    #[test]
+    fn local_membership_genesis_append_is_atomic_and_idempotent() {
+        let mut db = database();
+        let (anchor, wire, _) = genesis();
+        db.store_membership_anchor(
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
+
+        let first = db
+            .append_local_membership_event(
+                "workspace-1",
+                "hotel-1",
+                b"owner-device",
+                &wire,
+            )
+            .unwrap();
+        assert_eq!(first.appended_events, 1);
+        assert_eq!(first.accepted_events, 1);
+        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
+        assert_eq!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().len(), 1);
+
+        let replay = db
+            .append_local_membership_event(
+                "workspace-1",
+                "hotel-1",
+                b"owner-device",
+                &wire,
+            )
+            .unwrap();
+        assert_eq!(replay, MembershipApplyReport::default());
+        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
+    }
+
+    #[test]
+    fn local_membership_append_rejects_another_device_actor_without_writing() {
+        let mut db = database();
+        let (anchor, wire, _) = genesis();
+        db.store_membership_anchor(
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
+
+        assert!(db
+            .append_local_membership_event(
+                "workspace-1",
+                "hotel-1",
+                b"unexpected-device",
+                &wire,
+            )
+            .is_err());
+        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 0);
+        assert!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().is_empty());
     }
 
     #[test]
