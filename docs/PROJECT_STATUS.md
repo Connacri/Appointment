@@ -320,3 +320,12 @@ At the start of every new conversation or agent session:
 - Windows native CI now parses the PowerShell helper and checks that the CMD launcher is packaged. Commits: `1cdf9f1`, `cbd077d`, `86b98a4`, `ef19a5a`, `6311f46`, `10b6837`.
 - Verification status at handoff: source and workflow edits are committed to `main`; the workflow run was not yet visible. No claim of Windows runner validation or user-machine installation success until CI and a real Windows installation test pass.
 - Immediate user workaround: download and extract the complete `Appointment-PMS-Windows-Native-v*.zip`, then double-click `Install-Appointment.cmd`. Do not launch the standalone Setup EXE directly on a machine whose default TEMP path is denied. If all per-user temp locations are blocked, use `Install-Portable.ps1` or repair the Windows profile TEMP ACL / endpoint-security policy. User data under `%LOCALAPPDATA%\\Connacri\\Appointment` must remain untouched.
+
+
+### 2026-11-29 — installer handoff hardening
+
+- The Windows-native ZIP now treats `Install-Appointment.cmd` as the recommended installation entry point. The standalone Inno Setup EXE remains available for machines where the normal Windows TEMP directory is writable; this distinction is important because SetupLdr cannot run its own repair code before creating `IS-*.tmp`.
+- Release ZIP README and `docs/RELEASE.md` now say to extract the ZIP and launch the CMD helper first; direct Setup EXE launch is no longer presented as the universal path.
+- Latest commits: `046d528` (release ZIP instructions) and `4ad3bf7` (release documentation).
+- The quality run for `62678e47` completed successfully. The Windows Native workflow for `10b68379` remained queued behind an earlier in-progress Windows runner at the last inspection; no Windows helper parser/build result is claimed yet. Production Release for `046d528` was pending. Follow-up CI for `4ad3bf72` was queued/in progress.
+- The helper itself has not been executed on the user's affected Windows installation. Keep the issue open until a clean Windows account with an intentionally inaccessible default TEMP path completes the install, then verify app launch and that pre-existing database files under `%LOCALAPPDATA%\\Connacri\\Appointment` are unchanged.
