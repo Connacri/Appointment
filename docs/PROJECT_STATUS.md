@@ -399,3 +399,12 @@ At the start of every new conversation or agent session:
 - The new anchor requirement is a prerequisite to implementing the evaluator API and its replay/checkpoint model. Missing, mismatched or corrupt anchor data must fail closed.
 - Quality Checks run `46257030977` and Web Deploy run `46257031112` were queued for this documentation commit at handoff; no result is claimed until they complete.
 - No membership evaluator, durable membership persistence, authenticated transport or production multi-device mutation was enabled by this documentation-only change. The `SINGLE_DEVICE` safety gate remains unchanged.
+
+### 2026-11-29 — trusted genesis verification primitive
+
+- Implemented `TrustedGenesisAnchor` in `pake-core/src/membership.rs`. It is created from locally trusted workspace, establishment, owner-device and owner P-256 public-key data; it is explicitly not derived from the replicated event log.
+- Added `MembershipEvent::verify_trusted_genesis`: it requires Genesis kind, exact scope and owner identity/key match, exact singleton initial administrator-set digest, the owner's event signature and recovery-key proof of possession. Scope/key mismatches fail with a stable `TrustedGenesisMismatch` error.
+- Added regression coverage for a valid anchored genesis, wrong workspace and a forged owner key.
+- Implementation commit: `e477f37e79e74b88d5b91b187c96df30faf7254d`.
+- GitHub Actions run `46257266166` was still in progress at handoff. Do not claim Rust test/Clippy success until the Rust PAKE core and full quality checks finish.
+- Scope boundary: this is a trust-anchor verification primitive, **not** the membership state evaluator. Historical admin-frontier reconstruction, DAG/concurrency semantics, event transitions, durable membership stores and authenticated transport remain unimplemented. No P2P business writes are enabled; retain `SINGLE_DEVICE`.
