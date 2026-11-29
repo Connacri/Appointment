@@ -72,4 +72,6 @@ for (const asset of ['membership_wasm.js', 'membership_wasm_bg.wasm']) {
   }
 }
 
+run('node', ['--test', 'tests/membershipWasmRuntime.test.mjs']);
+
 console.log(`Membership WASM generated in ${path.relative(root, outputDir)}`);
