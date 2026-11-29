@@ -1,3 +1,7 @@
+[workspace]
+members = ["membership-core"]
+resolver = "2"
+
 [package]
 name = "appointment-pake-core"
 version = "0.1.0"
@@ -11,6 +15,7 @@ description = "Shared Rust SPAKE2+ enrollment core for Appointment Windows and A
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+appointment-membership-core = { path = "membership-core" }
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 blake2 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
