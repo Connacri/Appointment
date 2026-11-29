@@ -739,3 +739,32 @@ PAKE Core passed 37 tests, formatting, Clippy and cargo-audit on `5d9ba130b6168b
 6. Run physical LAN pairing, revocation and cross-platform recovery tests.
 
 The release gate remains unchanged: keep `SINGLE_DEVICE`; do not enable production multi-device business writes until every persistence, identity, transport and domain-invariant gate passes. The versioned administrator-fork resolution event remains deferred until a protocol version bump.
+
+
+## 2026-11-29 — verified membership persistence delta and next engineering sequence
+
+This entry supersedes older implementation-status statements only where current source now contains the described code.
+
+Implemented:
+- Pure Rust historical membership evaluator in `pake-core/src/membership_state.rs`, using the external trusted genesis anchor, event-specific causal snapshots and historical administrator signature/quorum verification.
+- Structural event DAG analyzer in `pake-core/src/membership_ledger.rs`.
+- Windows SQLite membership migrations 11/12 and atomic inbound page persistence in `windows-native/src/database_membership.rs`: canonical event append, equivocation evidence, evaluation, registry/conflict projection and peer cursor commit.
+- Inbound page bounds: 500 events / 4 MiB. Evaluator total-history bound: 4,096 events.
+- Exact-head Quality Checks `46307802955`, Web Deploy `46307802977` and Windows Native `46307803102` passed on source commit `98347edb`.
+
+Release pipeline correction:
+- Production Release `46307803046` incremented/tagged `v1.2.66`, but its Windows build failed before Rust tests because `windows-native/Cargo.lock` did not contain the full dependency graph that `cargo metadata` resolves in the regular Windows Native workflow.
+- The corrected lockfile in this batch is based on the exact successful Windows Native CI resolution, not an inferred hand-written dependency list. Keep `cargo test --locked`, Clippy `--locked` and build `--locked`; do not weaken reproducibility by removing the flag.
+- The v1.2.66 Android signing job was still running at the time of this note. The complete release is not considered published.
+
+Still open:
+- Local signed membership event append/commit API and IndexedDB membership store parity.
+- Authenticated checkpoint/recovery and replay/compaction before the 4,096-event limit or full-history replay becomes a production constraint.
+- Expanded evaluator adversarial/permutation tests.
+- Windows CNG/DPAPI and Android Keystore key providers.
+- Fully wired inviter/joiner PAKE orchestration and transcript-bound admission.
+- Authenticated Noise transport, durable ACK/retry, reconnect, event-range repair and anti-entropy.
+- Atomic booking, inventory and financial event/projection/conflict parity; no LWW for critical records.
+- Independent Supabase sync and physical cross-platform fault/convergence validation.
+
+Next execution order: (1) validate the lockfile repair in fresh Release CI; (2) add evaluator adversarial permutation tests; (3) specify checkpoint/recovery and remove unbounded full-history replay pressure; (4) complete local SQLite plus IndexedDB membership durability. Keep `SINGLE_DEVICE` until every release gate passes.

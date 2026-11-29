@@ -189,3 +189,26 @@ Still open:
 - Cross-platform persisted conformance and physical LAN pairing/revocation tests remain mandatory.
 
 **Safety gate unchanged:** keep `SINGLE_DEVICE`. Do not enable production multi-device business writes until persistence, platform keys, authenticated transport and business invariants pass their acceptance gates.
+
+
+## 8. Current implementation delta — 2026-11-29 (main 82ceb849)
+
+The previous statement that no SQLite membership persistence exists is superseded for the Windows inbound-page slice only.
+
+Implemented:
+- Pure Rust evaluator in `pake-core/src/membership_state.rs`.
+- SQLite migrations 11/12 and inbound-page repository in `windows-native/src/database_membership.rs`.
+- Atomic inbound transaction includes canonical event append, equivocation evidence, full-history evaluation, registry/conflict projection and peer cursor advancement.
+- Tests cover rollback, migration preservation, equivocation fail-closed behavior, anchor replacement refusal and reopen durability.
+
+Still missing:
+- Local signed membership event append/commit API.
+- IndexedDB membership persistence parity.
+- Authenticated checkpoint/recovery; evaluator bound is 4,096 events and SQLite currently re-evaluates the full stored history per inbound page.
+- Platform signing-key providers, end-to-end PAKE enrollment orchestration and authenticated Noise transport.
+- Durable ACK/retry, anti-entropy, event-range repair and business-event replication.
+- Physical cross-platform pairing/revocation/recovery evidence.
+
+The exact source-head CI on `98347edb` passed Quality Checks `46307802955`, Web Deploy `46307802977` and Windows Native `46307803102`. Production Release `46307803046` failed its Windows packaging job before tests because the committed Cargo lockfile was stale; a corrected lockfile is included in the current continuation batch. Android signing was still in progress at the last poll.
+
+**Safety gate:** retain `SINGLE_DEVICE`; no production multi-device business mutations until membership durability, platform keys, authenticated transport, transactionality and domain invariants pass.
