@@ -138,8 +138,11 @@ of canonical events and return:
 - derived active/revoked device registry and canonical frontier digest.
 
 The evaluator must be pure and deterministic. Persistence adapters own transactions; platform
-key providers own signing. The same conformance fixtures must run against Rust, TypeScript and
-the persisted SQLite/IndexedDB adapters.
+key providers own signing. Rust is the sole membership authorization implementation. The Web runtime
+calls it through a bounded, versioned WASM ABI; TypeScript tests may verify byte encoding, ABI
+transport and adapter behavior, but must not reimplement authorization or independently select
+accepted membership events. The same canonical conformance fixtures must run against native Rust
+and WASM, with persistence-adapter tests verifying that stored projections match evaluator output.
 
 ## 6. Acceptance gates
 
@@ -189,6 +192,10 @@ Still open:
 
 **Safety gate unchanged:** keep `SINGLE_DEVICE`. The later Windows SQLite slice does not close the IndexedDB, platform-key, authenticated-transport or business-invariant gates.
 
+
+## 8. WASM portability gate — 2026-11-30
+
+The current `pake-core` crate is not yet the WASM build unit. Source inspection found that the three production membership modules use `alloc` collections and cryptographic primitives, while the crate root also compiles the SPAKE2+ runtime with OS `sys_rng`, `std::sync` and `std::time`. The membership modules should be extracted into a dedicated `no_std + alloc` crate and re-exported by `pake-core` to preserve Windows/Android callers. A thin versioned WASM ABI should expose only bounded canonical event/anchor evaluation; private keys, PAKE runtime secrets, persistence and transport remain outside it. This is an architectural finding, not proof of target compilation. Track implementation and conformance in [issue #34](https://github.com/Connacri/Appointment/issues/34). IndexedDB parity remains tracked separately in [issue #33](https://github.com/Connacri/Appointment/issues/33) and must follow the WASM gate.
 
 ## 8. Current implementation delta — 2026-11-30 (main e46432c)
 
