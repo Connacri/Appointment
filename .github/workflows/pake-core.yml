@@ -27,22 +27,26 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Install Rust 1.88+
+      - name: Install Rust 1.88+ and WASM target
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          target: wasm32-unknown-unknown
 
       - name: Resolve PAKE core dependency lockfile
         run: cargo metadata --manifest-path pake-core/Cargo.toml --format-version 1 > /dev/null
 
       - name: Verify formatting
-        run: cargo fmt --manifest-path pake-core/Cargo.toml -- --check
+        run: cargo fmt --manifest-path pake-core/Cargo.toml --all -- --check
 
       - name: Run PAKE core and RFC 9383 tests
-        run: cargo test --manifest-path pake-core/Cargo.toml --locked
+        run: cargo test --manifest-path pake-core/Cargo.toml --workspace --locked
 
       - name: Run Clippy
-        run: cargo clippy --manifest-path pake-core/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path pake-core/Cargo.toml --workspace --all-targets --locked -- -D warnings
+
+      - name: Verify membership WASM ABI target
+        run: cargo check --manifest-path pake-core/Cargo.toml -p appointment-membership-wasm --target wasm32-unknown-unknown --locked
 
       - name: Cache cargo-audit
         uses: actions/cache@v4
