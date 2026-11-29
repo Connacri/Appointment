@@ -169,7 +169,10 @@ pub fn evaluate_membership_history(
         let id = *event.event_id();
         event_by_id.entry(id).or_insert(event);
         actor_sequences
-            .entry((event.draft().actor_device_id.clone(), event.draft().actor_sequence))
+            .entry((
+                event.draft().actor_device_id.clone(),
+                event.draft().actor_sequence,
+            ))
             .or_default()
             .push(id);
     }
@@ -315,9 +318,10 @@ pub fn evaluate_membership_history(
             });
             continue;
         }
-        if past.iter().any(|dependency| {
-            !matches!(status.get(dependency), Some(EventState::Accepted))
-        }) {
+        if past
+            .iter()
+            .any(|dependency| !matches!(status.get(dependency), Some(EventState::Accepted)))
+        {
             status.insert(*id, EventState::Pending);
             pending_events.push(pending(*id, MembershipPendingReason::InvalidDependency));
             continue;
@@ -328,12 +332,7 @@ pub fn evaluate_membership_history(
             .filter(|dependency| past.contains(*dependency))
             .copied()
             .collect::<Vec<_>>();
-        let snapshot = match derive_state(
-            &snapshot_ids,
-            &event_by_id,
-            &ancestors,
-            anchor,
-        ) {
+        let snapshot = match derive_state(&snapshot_ids, &event_by_id, &ancestors, anchor) {
             Ok(snapshot) => snapshot,
             Err(StateDerivationError::AdministratorFork) => {
                 status.insert(*id, EventState::Pending);
@@ -345,10 +344,7 @@ pub fn evaluate_membership_history(
             }
             Err(StateDerivationError::DeviceConflict) => {
                 status.insert(*id, EventState::Pending);
-                pending_events.push(pending(
-                    *id,
-                    MembershipPendingReason::DeviceStateConflict,
-                ));
+                pending_events.push(pending(*id, MembershipPendingReason::DeviceStateConflict));
                 continue;
             }
             Err(StateDerivationError::InvalidTransition) => {
@@ -424,12 +420,10 @@ pub fn evaluate_membership_history(
             }
         }
     }
-    administrator_forks.sort_by(|left, right| {
-        left.conflicting_event_ids.cmp(&right.conflicting_event_ids)
-    });
-    administrator_forks.dedup_by(|left, right| {
-        left.conflicting_event_ids == right.conflicting_event_ids
-    });
+    administrator_forks
+        .sort_by(|left, right| left.conflicting_event_ids.cmp(&right.conflicting_event_ids));
+    administrator_forks
+        .dedup_by(|left, right| left.conflicting_event_ids == right.conflicting_event_ids);
 
     let mut disputed_events = Vec::new();
     let accepted_before_conflict = accepted_order.clone();
@@ -490,10 +484,16 @@ pub fn evaluate_membership_history(
     frozen_or_disputed.extend(disputed_roots.iter().copied());
     for id in &accepted_before_conflict {
         let past = ancestors.get(id);
-        if frozen_roots.iter().any(|root| past.is_some_and(|set| set.contains(root))) {
+        if frozen_roots
+            .iter()
+            .any(|root| past.is_some_and(|set| set.contains(root)))
+        {
             frozen_or_disputed.insert(*id);
         }
-        if disputed_roots.iter().any(|root| past.is_some_and(|set| set.contains(root))) {
+        if disputed_roots
+            .iter()
+            .any(|root| past.is_some_and(|set| set.contains(root)))
+        {
             frozen_or_disputed.insert(*id);
         }
     }
@@ -508,7 +508,10 @@ pub fn evaluate_membership_history(
     for id in &disputed_roots {
         status.insert(*id, EventState::Disputed);
     }
-    for id in frozen_or_disputed.difference(&frozen_roots).filter(|id| !disputed_roots.contains(*id)) {
+    for id in frozen_or_disputed
+        .difference(&frozen_roots)
+        .filter(|id| !disputed_roots.contains(*id))
+    {
         status.insert(*id, EventState::Pending);
         pending_events.push(pending(*id, MembershipPendingReason::InvalidDependency));
     }
@@ -527,7 +530,9 @@ pub fn evaluate_membership_history(
     rejected_events.sort_by_key(|entry| entry.event_id);
     rejected_events.dedup_by_key(|entry| entry.event_id);
     disputed_events.sort_by(|left, right| {
-        left.event_id.cmp(&right.event_id).then(left.conflicting_event_ids.cmp(&right.conflicting_event_ids))
+        left.event_id
+            .cmp(&right.event_id)
+            .then(left.conflicting_event_ids.cmp(&right.conflicting_event_ids))
     });
     disputed_events.dedup_by(|left, right| {
         left.event_id == right.event_id && left.conflicting_event_ids == right.conflicting_event_ids
@@ -661,10 +666,7 @@ fn derive_state(
     Ok(state)
 }
 
-fn apply_event(
-    state: &mut MembershipState,
-    event: &MembershipEvent,
-) -> Result<(), ()> {
+fn apply_event(state: &mut MembershipState, event: &MembershipEvent) -> Result<(), ()> {
     let draft = event.draft();
     match draft.kind {
         MembershipEventKind::Genesis | MembershipEventKind::AdmitDevice => {
@@ -672,7 +674,11 @@ fn apply_event(
                 return Err(());
             }
             let public_key = draft.target_public_key.ok_or(())?;
-            if state.devices.values().any(|device| device.public_key == public_key) {
+            if state
+                .devices
+                .values()
+                .any(|device| device.public_key == public_key)
+            {
                 return Err(());
             }
             state.devices.insert(
@@ -731,7 +737,11 @@ fn apply_event(
         }
         MembershipEventKind::RotateRecovery => {
             let recovery_key = draft.recovery_public_key.ok_or(())?;
-            if state.devices.values().any(|device| device.public_key == recovery_key) {
+            if state
+                .devices
+                .values()
+                .any(|device| device.public_key == recovery_key)
+            {
                 return Err(());
             }
             state.recovery_public_key = Some(recovery_key);
@@ -804,10 +814,7 @@ fn sorted_pair(left: [u8; 32], right: [u8; 32]) -> Vec<[u8; 32]> {
     pair
 }
 
-fn pending(
-    event_id: [u8; 32],
-    reason: MembershipPendingReason,
-) -> PendingMembershipEvent {
+fn pending(event_id: [u8; 32], reason: MembershipPendingReason) -> PendingMembershipEvent {
     PendingMembershipEvent {
         event_id,
         reason,
@@ -843,11 +850,7 @@ mod tests {
         }
     }
 
-    fn signed(
-        event: MembershipEvent,
-        signer_id: &[u8],
-        key: &SigningKey,
-    ) -> MembershipEvent {
+    fn signed(event: MembershipEvent, signer_id: &[u8], key: &SigningKey) -> MembershipEvent {
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         event
             .with_signature(signer_id.to_vec(), signature.to_bytes().into())
@@ -926,7 +929,11 @@ mod tests {
             issued_at_ms: 1_795_000_000_100 + actor_sequence,
             reason: Vec::new(),
         };
-        signed(MembershipEvent::from_draft(draft).unwrap(), b"root", actor_key)
+        signed(
+            MembershipEvent::from_draft(draft).unwrap(),
+            b"root",
+            actor_key,
+        )
     }
 
     fn add_admin(
@@ -995,7 +1002,11 @@ mod tests {
             issued_at_ms: 1_795_000_002_000 + actor_sequence,
             reason: Vec::new(),
         };
-        signed(MembershipEvent::from_draft(draft).unwrap(), actor_id, signer)
+        signed(
+            MembershipEvent::from_draft(draft).unwrap(),
+            actor_id,
+            signer,
+        )
     }
 
     fn revoke(
@@ -1221,7 +1232,15 @@ mod tests {
             &[(b"root", &owner), (b"device-b", &device_b)],
         );
         let result = evaluate_membership_history(
-            &[add_y.clone(), admit_x, genesis, promote_b, add_x.clone(), admit_b, admit_y],
+            &[
+                add_y.clone(),
+                admit_x,
+                genesis,
+                promote_b,
+                add_x.clone(),
+                admit_b,
+                admit_y,
+            ],
             &anchor,
         )
         .unwrap();
