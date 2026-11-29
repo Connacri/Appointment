@@ -830,3 +830,168 @@ mod tests {
     }
 
 }
+
+
+
+#[cfg(test)]
+mod repository_tests {
+    use super::*;
+    use appointment_pake_core::{
+        membership_admin_set_digest, MembershipEventDraft, MembershipRole,
+        TrustedMembershipKey, MEMBERSHIP_SUPPORTED_CAPABILITIES,
+    };
+    use p256::ecdsa::{signature::Signer, SigningKey};
+
+    fn key(seed: u8) -> SigningKey {
+        SigningKey::from_slice(&[seed; 32]).unwrap()
+    }
+
+    fn public_key(key: &SigningKey) -> [u8; 65] {
+        key.verifying_key().to_encoded_point(false).as_bytes().try_into().unwrap()
+    }
+
+    fn genesis() -> (TrustedGenesisAnchor, Vec<u8>, SigningKey) {
+        let owner = key(31);
+        let recovery = key(32);
+        let owner_public = public_key(&owner);
+        let recovery_public = public_key(&recovery);
+        let trusted = [TrustedMembershipKey {
+            device_id: b"owner-device".to_vec(),
+            public_key: owner_public,
+        }];
+        let draft = MembershipEventDraft {
+            kind: appointment_pake_core::MembershipEventKind::Genesis,
+            workspace_id: b"workspace-1".to_vec(),
+            establishment_id: b"hotel-1".to_vec(),
+            actor_device_id: b"owner-device".to_vec(),
+            actor_sequence: 1,
+            previous_actor_event_id: None,
+            causal_frontier: Vec::new(),
+            admin_set_digest: membership_admin_set_digest(&trusted).unwrap(),
+            target_device_id: b"owner-device".to_vec(),
+            target_public_key: Some(owner_public),
+            recovery_public_key: Some(recovery_public),
+            role: Some(MembershipRole::Administrator),
+            capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_000_000,
+            reason: Vec::new(),
+        };
+        let event = MembershipEvent::from_draft(draft).unwrap();
+        let signature: p256::ecdsa::Signature = owner.sign(&event.signing_bytes().unwrap());
+        let event = event.with_signature(
+            b"owner-device".to_vec(), signature.to_bytes().into(),
+        ).unwrap();
+        let proof: p256::ecdsa::Signature = recovery.sign(&event.recovery_proof_bytes());
+        let event = event.with_recovery_proof(proof.to_bytes().into()).unwrap();
+        let wire = event.encode().unwrap();
+        let anchor = TrustedGenesisAnchor::new(
+            b"workspace-1".to_vec(), b"hotel-1".to_vec(),
+            b"owner-device".to_vec(), owner_public,
+        ).unwrap();
+        (anchor, wire, owner)
+    }
+
+    fn database() -> PmsDatabase {
+        let db = PmsDatabase::in_memory().unwrap();
+        db.ensure_workspace("workspace-1", "owner-user", "Test Hotel").unwrap();
+        db
+    }
+
+    #[test]
+    fn inbound_genesis_is_atomic_durable_and_replay_idempotent() {
+        let mut db = database();
+        let (anchor, wire, _) = genesis();
+        db.store_membership_anchor(
+            "workspace-1", "hotel-1", &anchor, MembershipAnchorSource::LocalCreation,
+        ).unwrap();
+
+        let first = db.apply_membership_inbound_batch(MembershipInboundBatch {
+            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-a",
+            expected_cursor: 0, next_cursor: 1, events: &[wire.clone()],
+        }).unwrap();
+        assert_eq!(first.appended_events, 1);
+        assert_eq!(first.accepted_events, 1);
+        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
+        assert_eq!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().len(), 1);
+        assert_eq!(db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a").unwrap(), 1);
+
+        let replay = db.apply_membership_inbound_batch(MembershipInboundBatch {
+            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-a",
+            expected_cursor: 1, next_cursor: 2, events: &[wire],
+        }).unwrap();
+        assert_eq!(replay.appended_events, 0);
+        assert_eq!(replay.accepted_events, 1);
+        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
+        assert_eq!(db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a").unwrap(), 2);
+    }
+
+    #[test]
+    fn cursor_mismatch_rolls_back_entire_inbound_page() {
+        let mut db = database();
+        let (anchor, wire, _) = genesis();
+        db.store_membership_anchor(
+            "workspace-1", "hotel-1", &anchor, MembershipAnchorSource::LocalCreation,
+        ).unwrap();
+        let result = db.apply_membership_inbound_batch(MembershipInboundBatch {
+            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-a",
+            expected_cursor: 9, next_cursor: 10, events: &[wire],
+        });
+        assert!(result.is_err());
+        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 0);
+        assert_eq!(db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a").unwrap(), 0);
+    }
+
+    #[test]
+    fn same_event_id_with_different_signed_envelope_clears_registry_and_freezes_frontier() {
+        let mut db = database();
+        let (anchor, wire, _) = genesis();
+        db.store_membership_anchor(
+            "workspace-1", "hotel-1", &anchor, MembershipAnchorSource::LocalCreation,
+        ).unwrap();
+        db.apply_membership_inbound_batch(MembershipInboundBatch {
+            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-a",
+            expected_cursor: 0, next_cursor: 1, events: &[wire.clone()],
+        }).unwrap();
+        assert_eq!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().len(), 1);
+
+        let original = MembershipEvent::decode(&wire).unwrap();
+        let intruder = key(33);
+        let forged_signature: p256::ecdsa::Signature =
+            intruder.sign(&original.signing_bytes().unwrap());
+        let equivocation = original.with_signature(
+            b"untrusted-device".to_vec(), forged_signature.to_bytes().into(),
+        ).unwrap().encode().unwrap();
+
+        let report = db.apply_membership_inbound_batch(MembershipInboundBatch {
+            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-b",
+            expected_cursor: 0, next_cursor: 1, events: &[equivocation],
+        }).unwrap();
+        assert_eq!(report.disputed_events, 1);
+        assert!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().is_empty());
+        let snapshot = db.get_membership_snapshot("workspace-1", "hotel-1").unwrap().unwrap();
+        assert_eq!(snapshot.frontier_digest, ZERO_DIGEST);
+        assert_eq!(db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-b").unwrap(), 1);
+    }
+
+    #[test]
+    fn anchor_cannot_be_silently_replaced() {
+        let mut db = database();
+        let (anchor, _, _) = genesis();
+        db.store_membership_anchor(
+            "workspace-1", "hotel-1", &anchor, MembershipAnchorSource::LocalCreation,
+        ).unwrap();
+        let other = key(44);
+        let replacement = TrustedGenesisAnchor::new(
+            b"workspace-1".to_vec(), b"hotel-1".to_vec(),
+            b"other-owner".to_vec(), public_key(&other),
+        ).unwrap();
+        assert!(db.store_membership_anchor(
+            "workspace-1", "hotel-1", &replacement,
+            MembershipAnchorSource::AuthenticatedRecovery,
+        ).is_err());
+        let snapshot = db.get_membership_snapshot("workspace-1", "hotel-1").unwrap().unwrap();
+        assert_eq!(snapshot.owner_device_id, b"owner-device");
+        assert_eq!(snapshot.anchor_source, MembershipAnchorSource::LocalCreation);
+    }
+}
