@@ -212,3 +212,13 @@ Still missing:
 The exact source-head CI on `98347edb` passed Quality Checks `46307802955`, Web Deploy `46307802977` and Windows Native `46307803102`. Production Release `46307803046` failed its Windows packaging job before tests because the committed Cargo lockfile was stale; a corrected lockfile is included in the current continuation batch. Android signing was still in progress at the last poll.
 
 **Safety gate:** retain `SINGLE_DEVICE`; no production multi-device business mutations until membership durability, platform keys, authenticated transport, transactionality and domain invariants pass.
+
+
+## 9. Governance-quorum adversarial coverage — 2026-11-29
+
+The evaluator test suite now includes:
+- RemoveAdmin followed by RotateRecovery, with three permutations of event arrival order and equality checks across accepted IDs, registry, recovery key, frontier, pending/rejected/disputed events and administrator forks.
+- Invalid recovery proof: the event is rejected and the previous recovery key remains authoritative.
+- Three-administrator removal: only the two remaining administrators form the quorum. The target administrator's signature is ineligible, and a single remaining administrator is insufficient.
+
+Web persistence remains a separate gap: the Capacitor `PakeCoreBridge` exposes SPAKE2+ only, not membership evaluation. Do not implement a TypeScript shadow evaluator. A reviewed Rust/WASM bridge is required before IndexedDB may activate membership projections; until then it must fail closed.

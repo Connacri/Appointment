@@ -979,6 +979,16 @@ mod tests {
             .unwrap()
     }
 
+    fn signed_by(mut event: MembershipEvent, signers: &[(&[u8], &SigningKey)]) -> MembershipEvent {
+        for (signer_id, key) in signers {
+            let signature: Signature = key.sign(&event.signing_bytes().unwrap());
+            event = event
+                .with_signature(signer_id.to_vec(), signature.to_bytes().into())
+                .unwrap();
+        }
+        event
+    }
+
     fn genesis() -> (
         MembershipEvent,
         TrustedGenesisAnchor,
@@ -1845,6 +1855,179 @@ mod tests {
             .find(|device| device.device_id == b"device-b")
             .unwrap();
         assert_eq!(demoted.role, MembershipRole::Operator);
+    }
+
+    #[test]
+    fn remove_admin_quorum_excludes_the_target_administrator() {
+        let (genesis, anchor, owner, _) = genesis();
+        let device_b = signing_key(81);
+        let device_c = signing_key(82);
+        let root_admin = TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: public_key(&owner),
+        };
+        let admit_b = admit(
+            2,
+            Some(*genesis.event_id()),
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let admit_c = admit(
+            3,
+            Some(*admit_b.event_id()),
+            b"device-c",
+            public_key(&device_c),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let promote_b = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 4,
+            previous: Some(*admit_c.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 3)],
+            target_id: b"device-b",
+            target_key: public_key(&device_b),
+            admins: core::slice::from_ref(&root_admin),
+            signers: &[(b"root", &owner)],
+        });
+        let admins_after_b = [
+            root_admin.clone(),
+            TrustedMembershipKey {
+                device_id: b"device-b".to_vec(),
+                public_key: public_key(&device_b),
+            },
+        ];
+        let promote_c = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 5,
+            previous: Some(*promote_b.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 4)],
+            target_id: b"device-c",
+            target_key: public_key(&device_c),
+            admins: &admins_after_b,
+            signers: &[(b"root", &owner), (b"device-b", &device_b)],
+        });
+        let admins_before_removal = [
+            root_admin,
+            admins_after_b[1].clone(),
+            TrustedMembershipKey {
+                device_id: b"device-c".to_vec(),
+                public_key: public_key(&device_c),
+            },
+        ];
+        let removal_draft = MembershipEventDraft {
+            kind: MembershipEventKind::RemoveAdmin,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: b"hotel".to_vec(),
+            actor_device_id: b"root".to_vec(),
+            actor_sequence: 6,
+            previous_actor_event_id: Some(*promote_c.event_id()),
+            causal_frontier: alloc::vec![frontier(b"root", 5)],
+            admin_set_digest: membership_admin_set_digest(&admins_before_removal).unwrap(),
+            target_device_id: b"device-c".to_vec(),
+            target_public_key: None,
+            recovery_public_key: None,
+            role: Some(MembershipRole::Operator),
+            capabilities: 0,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_011_006,
+            reason: b"administrator role removed".to_vec(),
+        };
+
+        let valid_quorum = signed_by(
+            MembershipEvent::from_draft(removal_draft.clone()).unwrap(),
+            &[(b"root", &owner), (b"device-b", &device_b)],
+        );
+        let target_attempts_to_vote = signed_by(
+            MembershipEvent::from_draft(removal_draft.clone()).unwrap(),
+            &[(b"root", &owner), (b"device-c", &device_c)],
+        );
+        let insufficient_quorum = signed_by(
+            MembershipEvent::from_draft(removal_draft).unwrap(),
+            &[(b"root", &owner)],
+        );
+        let removal_id = *valid_quorum.event_id();
+        assert_eq!(target_attempts_to_vote.event_id(), &removal_id);
+        assert_eq!(insufficient_quorum.event_id(), &removal_id);
+
+        let valid = evaluate_membership_history(
+            &[
+                genesis.clone(),
+                admit_b.clone(),
+                admit_c.clone(),
+                promote_b.clone(),
+                promote_c.clone(),
+                valid_quorum,
+            ],
+            &anchor,
+        )
+        .unwrap();
+        assert!(valid.accepted_event_ids.contains(&removal_id));
+        assert_eq!(
+            valid
+                .registry
+                .iter()
+                .find(|device| device.device_id == b"device-c")
+                .unwrap()
+                .role,
+            MembershipRole::Operator
+        );
+
+        let target_vote = evaluate_membership_history(
+            &[
+                genesis.clone(),
+                admit_b.clone(),
+                admit_c.clone(),
+                promote_b.clone(),
+                promote_c.clone(),
+                target_attempts_to_vote,
+            ],
+            &anchor,
+        )
+        .unwrap();
+        assert!(!target_vote.accepted_event_ids.contains(&removal_id));
+        assert!(target_vote
+            .rejected_events
+            .iter()
+            .any(|event| event.event_id == removal_id));
+        assert_eq!(
+            target_vote
+                .registry
+                .iter()
+                .find(|device| device.device_id == b"device-c")
+                .unwrap()
+                .role,
+            MembershipRole::Administrator
+        );
+
+        let insufficient = evaluate_membership_history(
+            &[
+                genesis,
+                admit_b,
+                admit_c,
+                promote_b,
+                promote_c,
+                insufficient_quorum,
+            ],
+            &anchor,
+        )
+        .unwrap();
+        assert!(!insufficient.accepted_event_ids.contains(&removal_id));
+        assert!(insufficient
+            .rejected_events
+            .iter()
+            .any(|event| event.event_id == removal_id));
+        assert_eq!(
+            insufficient
+                .registry
+                .iter()
+                .find(|device| device.device_id == b"device-c")
+                .unwrap()
+                .role,
+            MembershipRole::Administrator
+        );
     }
 
     #[test]

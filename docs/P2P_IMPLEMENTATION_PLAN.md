@@ -768,3 +768,19 @@ Still open:
 - Independent Supabase sync and physical cross-platform fault/convergence validation.
 
 Next execution order: (1) validate the lockfile repair in fresh Release CI; (2) add evaluator adversarial permutation tests; (3) specify checkpoint/recovery and remove unbounded full-history replay pressure; (4) complete local SQLite plus IndexedDB membership durability. Keep `SINGLE_DEVICE` until every release gate passes.
+
+
+## 2026-11-29 — governance quorum tests and Web evaluator dependency
+
+New evaluator tests cover:
+- Three permutations of a valid RemoveAdmin → RotateRecovery causal chain, preserving accepted events, registry, recovery key and frontier.
+- Rejection of recovery rotation when the possession proof is not signed by the proposed new recovery key.
+- Three-admin removal quorum: the target administrator is excluded from eligible signers and quorum calculation; the remaining administrators must satisfy the strict majority.
+
+Next implementation dependency discovered during IndexedDB audit:
+- `src/services/p2p/PakeCoreBridge.ts` exposes PAKE invitation/session operations only. It does not expose membership envelope validation or historical state evaluation.
+- `pake-core` currently has no WebAssembly membership bridge or wasm-bindgen integration.
+- Do not duplicate the Rust membership authorization rules in TypeScript. Before IndexedDB can safely derive active registry/conflict projections, expose the same Rust evaluator to Web through a reviewed WASM boundary, or keep Web membership in fail-closed/pending mode until that boundary exists.
+- IndexedDB migration must be additive to current schema v17, use strict-durability transactions, and keep anchor, append-only envelopes, evaluation projection and peer cursor atomic. No localStorage fallback for membership/P2P writes.
+
+The `v1.2.68` release pipeline is separate from this next source batch; do not treat it as published until Windows and Android artifacts are uploaded and the release job succeeds.

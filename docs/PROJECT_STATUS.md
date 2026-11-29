@@ -444,3 +444,12 @@ At the start of every new conversation or agent session:
 10. Close Windows SetupLdr Error 5 only after testing the affected Windows account with default TEMP denied and verifying existing data remains unchanged.
 
 Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device business writes until all membership, persistence, key, transport, transactionality and domain-invariant gates pass. SQLite and IndexedDB remain the selected engines; ObjectBox and FyroDB remain out of scope.
+
+
+### 2026-11-29 — evaluator governance-quorum hardening
+
+- Added passing adversarial coverage for a sequential administrator removal followed by recovery-key rotation, replayed under three event-arrival permutations.
+- Added rejection coverage for a recovery rotation whose possession proof is signed by the previous recovery key instead of the proposed new key.
+- Added three-administrator removal-quorum coverage: a valid quorum from the two remaining administrators is accepted; a signature from the administrator being removed cannot count; one remaining-admin signature is insufficient.
+- Quality Checks on the previous test batch passed after restoring the previous push SHA to CI reachability. The PAKE Core test workflow and Windows PAKE build also passed. The current release build for v1.2.68 is still in progress at this note.
+- The Web PAKE bridge currently exposes only SPAKE2+ operations; it does not expose the Rust membership evaluator. IndexedDB membership parity must call the shared Rust evaluator (for example through a reviewed WASM bridge) rather than create a second TypeScript authorization implementation.
