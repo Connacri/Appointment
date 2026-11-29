@@ -1,9 +1,8 @@
 # P2P Membership Ledger — Normative Contract
 
-Status: design contract for implementation; **not implemented or production-ready**.
+Status: normative contract; **partially implemented on Windows SQLite, not implemented in IndexedDB, and not production-ready**.
 Scope: coordinator-free Windows/Android membership admission, revocation and role governance.
-The Rust `pake-core/src/membership.rs` event envelope is the cryptographic primitive. This
-document specifies the missing deterministic state machine and persistence boundary.
+The Rust `pake-core` event envelope and deterministic evaluator are implemented. Windows SQLite has a partial durable repository. This document remains normative for the missing IndexedDB parity, platform identity, admission orchestration and transport boundaries.
 
 ## 1. Security and topology invariants
 
@@ -191,27 +190,27 @@ Still open:
 **Safety gate unchanged:** keep `SINGLE_DEVICE`. Do not enable production multi-device business writes until persistence, platform keys, authenticated transport and business invariants pass their acceptance gates.
 
 
-## 8. Current implementation delta — 2026-11-29 (main 82ceb849)
+## 8. Current implementation delta — 2026-11-30 (main e46432c)
 
-The previous statement that no SQLite membership persistence exists is superseded for the Windows inbound-page slice only.
+The previous statement that no membership persistence exists is superseded for the Windows SQLite implementation slice. Current evidence is the source commit `a51e255ad45e61612aa445e5109d331ef3b7ee27` and Quality Checks run `46320786125`.
 
 Implemented:
-- Pure Rust evaluator in `pake-core/src/membership_state.rs`.
-- SQLite migrations 11/12 and inbound-page repository in `windows-native/src/database_membership.rs`.
-- Atomic inbound transaction includes canonical event append, equivocation evidence, full-history evaluation, registry/conflict projection and peer cursor advancement.
-- Tests cover rollback, migration preservation, equivocation fail-closed behavior, anchor replacement refusal and reopen durability.
+- Pure Rust deterministic evaluator in `pake-core/src/membership_state.rs`, requiring an external `TrustedGenesisAnchor`.
+- SQLite migrations 11/12 and repository in `windows-native/src/database_membership.rs`.
+- Atomic inbound transaction includes canonical event append, same-ID/different-envelope evidence, complete-history evaluation, registry/conflict/evaluation projection and peer cursor advancement.
+- Local signed-event append verifies canonical encoding, exact local actor and scope, trusted anchor and historical authorization; it persists event and projections atomically and does not advance a peer cursor.
+- Repository tests cover migration idempotence/preservation, multiple actor events at one sequence, local append/replay, inbound replay, cursor mismatch, malformed-page rollback, equivocation fail-closed behavior, anchor replacement refusal, empty-page cursor skipping and SQLite reopen durability.
+- Quality Checks run `46320786125` passed all 9 jobs, including Windows Native Rust format/tests/Clippy, PAKE core tests/lint/audit, Android JNI, TypeScript, regression, P2P mutation-boundary and data-contract validation. Web Deploy `46320786260` and Production Release `46320786136` also passed; release v1.2.70 was published.
 
 Still missing:
-- Local signed membership event append/commit API.
-- IndexedDB membership persistence parity.
-- Authenticated checkpoint/recovery; evaluator bound is 4,096 events and SQLite currently re-evaluates the full stored history per inbound page.
-- Platform signing-key providers, end-to-end PAKE enrollment orchestration and authenticated Noise transport.
-- Durable ACK/retry, anti-entropy, event-range repair and business-event replication.
-- Physical cross-platform pairing/revocation/recovery evidence.
+- IndexedDB membership persistence parity: no browser/Android membership anchor, immutable membership log, equivocation evidence, registry/conflict/evaluation projection or membership peer-cursor repository exists. Tracking issue: [#33](https://github.com/Connacri/Appointment/issues/33).
+- A reviewed Rust/WASM interface to reuse the exact evaluator in Web/Android. Do not create a second TypeScript authorization evaluator.
+- Authenticated checkpoint/recovery; evaluator input is bounded to 4,096 events and SQLite currently reloads/re-evaluates the stored history for inbound pages.
+- Windows CNG/DPAPI, Android Keystore and WebCrypto signing-key providers; end-to-end inviter/joiner orchestration and durable signed admission.
+- Authenticated Noise transport, durable ACK/retry, reconnect, anti-entropy, event-range repair and business-event replication.
+- Physical cross-platform pairing/revocation/recovery evidence and independent cryptographic review.
 
-The exact source-head CI on `98347edb` passed Quality Checks `46307802955`, Web Deploy `46307802977` and Windows Native `46307803102`. Production Release `46307803046` failed its Windows packaging job before tests because the committed Cargo lockfile was stale; a corrected lockfile is included in the current continuation batch. Android signing was still in progress at the last poll.
-
-**Safety gate:** retain `SINGLE_DEVICE`; no production multi-device business mutations until membership durability, platform keys, authenticated transport, transactionality and domain invariants pass.
+**Safety gate:** retain `SINGLE_DEVICE`; no production multi-device business mutations until IndexedDB parity, platform keys, authenticated transport, transactionality and domain invariants pass.
 
 
 ## 9. Governance-quorum adversarial coverage — 2026-11-29
@@ -234,4 +233,4 @@ Added `append_local_membership_event` alongside the inbound peer-page API. The l
 - Returns idempotently for an identical envelope; same event ID with different envelope is retained as equivocation and freezes the projection.
 - Rolls back locally authored events rejected by historical authorization; valid pending/disputed events are retained for deterministic reconciliation.
 
-The implementation and tests are awaiting CI validation. IndexedDB parity remains blocked on exposing the same Rust evaluator to Web; no TypeScript shadow evaluator is allowed.
+The implementation and tests passed Quality Checks run `46320786125` on source commit `a51e255ad45e61612aa445e5109d331ef3b7ee27`. IndexedDB parity remains blocked on exposing the same Rust evaluator to Web; no TypeScript shadow evaluator is allowed.
