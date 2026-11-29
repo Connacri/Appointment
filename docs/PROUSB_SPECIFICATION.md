@@ -402,7 +402,7 @@ Octet 13-15: Date de fin
 
 ### 4.5 Carte Étage (Floor Card) — 0xD0
 
-**Rôle** : Ouvre toutes les chambres d'un étage sélectionné.
+**Rôle** : Ouvre toutes les chambres d'un étage sélectionné dans un bâtiment précis. Le périmètre est la paire `(BldNo, FlrNo)`.
 
 **Structure vérifiée sur cartes d'origine** (`CardInfo` IDs 1384-1393 de la base
 vivante, émises le 2026-11-04) :
@@ -448,35 +448,35 @@ Exemple authentique (étage 2, bâtiment 1, index 6) :
 
 **Rôle** : Ouvre toutes les chambres d'un bâtiment entier.
 
-**Différence** :
-- Octet 4 = numéro de bâtiment (1-3)
+**Candidat d'encodage actuel (non confirmé sur serrure physique)** :
+- Octet 4 = BldNo
 - Octet 5 = `0x00`
-- Octet 7 = `0x80 | BldNo` (même bâtiment que l'octet 4, pour que les deux
-  lectures possibles de la serrure retombent sur le même périmètre)
+- Octet 7 = `0x80 | BldNo`
 - Octet 9 = `0xC0 | cardIndex`
 
-> **Note d'implémentation.** L'octet 4 seul ne suffisait pas : la serrure
-> pouvait interpréter la valeur comme un niveau et ouvrir un autre périmètre.
-> Le bâtiment est donc dupliqué dans l'octet 7. À confirmer sur matériel avec
-> un encodeur réel (lecture de la carte après écriture + test d'ouverture sur
-> deux bâtiments).
+> **Limite de preuve.** Cette structure est une hypothèse du codec, pas une
+> disposition confirmée par un enregistrement Building Card authentique ni par
+> un test de serrure. Le problème signalé où une BuildingCard ouvre le second
+> bâtiment reste ouvert. La sémantique de BldNo zéro doit notamment être
+> vérifiée. Ne pas annoncer ce chemin comme corrigé avant un test croisé sur
+> deux bâtiments : la carte du bâtiment A doit ouvrir A et laisser B verrouillé,
+> et réciproquement.
 
 
 ### 4.7 Carte Urgence (Emergency Card) — 0xA0
 
-**Rôle** : Déverrouillage d'urgence immédiat, outrepasse le pêne dormant intérieur.
+**Rôle documenté par le fabricant** : déverrouille toutes les serrures et les laisse dans un état déverrouillé persistant. Ce n'est pas une simple ouverture ponctuelle.
 
 **Différence** :
-- Octet 4 = 0xFF
+- Octet 4 = 0xFF dans le codec actuel
 - Octet 9 = `0xA0 | cardIndex`
-- **Ignore la validité temporelle** (toujours valide)
-- **Outrepasse le pêne dormant** (force l'ouverture)
+- Le manuel ne précise pas si la validité temporelle est ignorée : aucune garantie n'est affirmée.
 
-**Ce que fait la serrure** :
-1. Vérifie le code site
-2. Vérifie le type 0xA0
-3. Déverrouille immédiatement, même si le pêne dormant est engagé
-4. Enregistre dans l'audit comme "emergency_open"
+**Sortie du mode Emergency selon le manuel** :
+1. Appuyer sur la poignée et présenter immédiatement la carte Emergency ; ou
+2. Ouvrir une fois avec une carte ordinaire (par exemple Master ou Floor).
+
+Cette carte est dangereuse : Appointment exige une confirmation explicite avant son émission. Le comportement persistant et la procédure de sortie doivent être testés physiquement avant déploiement.
 
 ### 4.8 Carte Groupe (Group Card) — 0x80
 
@@ -577,6 +577,12 @@ Octet 3-10: RecData (8 octets de données)
 Octet 11-36: Données supplémentaires
 Octet 36:  Séquence (0-32)
 ```
+
+### 4.16 Extension expérimentale Appointment 0x90 — Special Card
+
+Le manuel fabricant ne documente pas de carte 0x90 protégée par mot de passe. L'extension Appointment stocke un marqueur PIN de 8 bits vérifié uniquement par l'application lors de la lecture. Le firmware de la serrure n'authentifie pas ce PIN et aucune isolation physique par rapport aux cartes Master, Building, Floor ou Emergency n'est démontrée.
+
+**Cette extension n'est pas un contrôle d'accès sécurisé et ne doit pas être utilisée pour protéger une chambre.** Elle reste expérimentale jusqu'à reverse engineering du format constructeur et validation sur serrure réelle.
 
 ### 4.15 Carte Reset (IniCard) — 0x00
 
