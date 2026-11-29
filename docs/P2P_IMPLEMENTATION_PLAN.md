@@ -4,13 +4,13 @@ Status: active engineering plan. This document tracks implementation and release
 
 ## Verified implementation delta — 2026-11-30
 
-Verified on current source snapshot `b93f810e25a189bffda7c3116d11b5ff15a15360`; Quality Checks run [46323357461](https://github.com/Connacri/Appointment/actions/runs/46323357461) passed all 9 required jobs.
+Verified on source implementation `86cedf8793acea5fb65ba91f93c64f04c70edc98`; Quality Checks run [46323993692](https://github.com/Connacri/Appointment/actions/runs/46323993692) passed all 9 required jobs.
 
 - The Rust membership envelope, external trusted Genesis anchor, bounded structural analyzer and deterministic historical membership evaluator now live in `pake-core/membership-core`, a `no_std + alloc` crate. `appointment-pake-core` re-exports the API for native callers.
 - Windows SQLite membership persistence exists as a partial repository: anchor storage, canonical event log, equivocation evidence, rebuildable registry/conflict/evaluation projections, peer cursors, atomic inbound pages and local signed-event append.
 - Quality Checks run [46323357461](https://github.com/Connacri/Appointment/actions/runs/46323357461) passed all 9 jobs, including workspace membership/PAKE tests, Clippy, `wasm32-unknown-unknown` compilation of the no_std membership core, Windows Native tests/Clippy and the TypeScript/build gates. The latest published release remains v1.2.70; no new release is implied by this source change.
 - IndexedDB membership persistence is not implemented. The existing IndexedDB business P2P event log and legacy topology registry are not a substitute for signed membership storage. Its implementation is sequenced after the Rust/WASM evaluator boundary in [issue #34](https://github.com/Connacri/Appointment/issues/34); track the IndexedDB repository itself in [issue #33](https://github.com/Connacri/Appointment/issues/33).
-- The Web/Android runtime must reuse the Rust evaluator through a reviewed WASM bridge; a separate TypeScript membership authorization engine is prohibited. The no_std crate now compiles to `wasm32-unknown-unknown`, but the versioned JavaScript/WASM ABI and browser integration remain open.
+- The Web/Android runtime must reuse the Rust evaluator through the versioned wasm-bindgen ABI; a separate TypeScript membership authorization engine is prohibited. The ABI wrapper and native wire-conformance fixture are implemented and compile for `wasm32-unknown-unknown`. The TypeScript loader/adapter and real browser invocation remain open.
 - Source-level WASM audit: the membership modules (`membership.rs`, `membership_ledger.rs`, `membership_state.rs`) use `alloc` and cryptographic primitives without production references to OS RNG, clocks, threads or synchronization. The current `pake-core` crate root also includes the SPAKE2+ runtime (`getrandom` `sys_rng`, `std::sync`, `std::time`, PAKE dependencies with `std`), so compiling the whole crate directly to `wasm32-unknown-unknown` is not the safe route. Extract the membership modules into `appointment-membership-core` (`no_std + alloc`), re-export from `pake-core` to preserve native callers, then add a bounded/versioned WASM ABI. This is a source inspection finding; a WASM build has not yet been run. Track in [issue #34](https://github.com/Connacri/Appointment/issues/34).
 - Keep `SINGLE_DEVICE` as the only production-enabled mode. Pairing orchestration, platform signing-key providers, authenticated Noise transport, durable ACK/retry/anti-entropy and business-event replication remain open.
 
@@ -85,7 +85,7 @@ Acceptance: every supported entity has a documented local mutation, event, inbou
 - Keep PIN, KDF intermediates, verifier secrets and session keys inside Rust-owned zeroizing memory.
 - Benchmark Argon2id on the slowest supported Android hardware.
 - Implement non-exportable platform signing-key providers (Windows CNG/DPAPI and Android Keystore) and shared Rust/Android/Windows signature test vectors.
-- Preserve the implemented pure Rust membership evaluator as the single authorization policy. Extraction into `appointment-membership-core` (`no_std + alloc`), native API re-exports and the WASM target compile are complete and CI-verified. Next expose a bounded/versioned WASM interface with shared conformance vectors. Do not compile the PAKE runtime into this WASM target and do not create a TypeScript shadow evaluator. Track in [issue #34](https://github.com/Connacri/Appointment/issues/34).
+- Preserve the implemented pure Rust membership evaluator as the single authorization policy. Extraction into `appointment-membership-core` (`no_std + alloc`), native API re-exports, bounded/versioned wasm-bindgen ABI, native wire-conformance fixture and WASM target compilation are complete and CI-verified. Next add the TypeScript loader/adapter and execute shared fixtures through the actual browser WASM runtime. Do not compile the PAKE runtime into this WASM target and do not create a TypeScript shadow evaluator. Track in [issue #34](https://github.com/Connacri/Appointment/issues/34).
 - After the WASM ABI and cross-target conformance suite are green, complete IndexedDB membership persistence parity with the existing Windows SQLite repository. Use one transaction for anchor/event/equivocation, evaluator projection, conflicts and peer cursor; registry snapshots must be rebuildable from the immutable event log. Track in [issue #33](https://github.com/Connacri/Appointment/issues/33).
 - Bind the PAKE transcript hash and target device public key to the signed admission event; inviter and joiner must durably commit the same verified grant before activation.
 - Add restart-safe attempt/rate limiting without persisting the PIN.
@@ -165,7 +165,7 @@ Release gate: all automated checks pass, physical-device evidence is recorded, s
 
 ## Current next action
 
-Extraction and no_std target compilation are complete. Implement the bounded/versioned WASM ABI and shared native/WASM conformance fixtures next, keeping SPAKE2+ runtime and OS entropy outside WASM. Only after that gate passes, implement IndexedDB membership parity under issue #33. Keep `SINGLE_DEVICE` production-gated throughout.
+The bounded/versioned WASM ABI is implemented, with native conformance tests and a successful WASM-target compile. Next implement the TypeScript runtime adapter and browser-level conformance execution, keeping SPAKE2+ runtime and OS entropy outside WASM. Only after that gate passes, implement IndexedDB membership parity under issue #33. Keep `SINGLE_DEVICE` production-gated throughout.
 
 ## Evidence and status discipline
 
