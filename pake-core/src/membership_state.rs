@@ -1363,7 +1363,14 @@ mod tests {
             )
         };
         let result = evaluate_membership_history(
-            &[revoke_b.clone(), revoke_root.clone(), genesis, admit_x, admit_b, promote_b],
+            &[
+                revoke_b.clone(),
+                revoke_root.clone(),
+                genesis,
+                admit_x,
+                admit_b,
+                promote_b,
+            ],
             &anchor,
         )
         .unwrap();
