@@ -435,12 +435,12 @@ export const ProUsbLockSystemView: React.FC = () => {
     });
   }, [mdbSnapshot, resourceGroups]);
 
-  // Special Card (Carte Spéciale protégée par mot de passe isolée de tous les masters/bâtiments/étages)
+  // Experimental 0x90 app-only PIN marker; not documented or enforced by proUSB lock firmware.
   const [showSpecialCardModal, setShowSpecialCardModal] = useState(false);
   const [specialRoomNumber, setSpecialRoomNumber] = useState('101');
   const [specialPin, setSpecialPin] = useState('');
   const [specialHolderName, setSpecialHolderName] = useState('VIP Direction');
-  const [specialPurpose, setSpecialPurpose] = useState('Suite Présidentielle Sécurisée');
+  const [specialPurpose, setSpecialPurpose] = useState('Suite VIP (format expérimental)');
   const [specialValidityDays, setSpecialValidityDays] = useState(30);
 
   // Après un import de base, une sélection devenue invalide (ex. étage 5
@@ -757,7 +757,9 @@ export const ProUsbLockSystemView: React.FC = () => {
   };
 
   const handleIssueStaffCard = async () => {
-    const cardTitle = `Carte de Fonction · ${selectedStaffType.toUpperCase()} (${staffHolderName})`;
+    if (selectedStaffType === 'emergency' && !window.confirm('ATTENTION : Emergency déverrouille toutes les serrures et les laisse déverrouillées jusqu’à annulation selon la procédure fabricant. Continuer ?')) return;
+    if (selectedStaffType === 'building' && !window.confirm('BuildingCard ciblée sur BldNo=' + staffBuildingNo + '. Le codage binaire bâtiment n’est pas encore validé sur serrure physique. Testez une serrure du bâtiment ciblé et une serrure d’un autre bâtiment avant diffusion. Continuer ?')) return;
+    const cardTitle = 'Carte de Fonction · ' + selectedStaffType.toUpperCase() + ' (' + staffHolderName + ')';
     try {
       await runWithCardProgress(cardTitle, async (updateProgress) => {
         updateProgress(30, `Préparation de la trame ${selectedStaffType.toUpperCase()}...`);
@@ -848,10 +850,11 @@ export const ProUsbLockSystemView: React.FC = () => {
 
   const handleIssueSpecialCard = async () => {
     if (!specialPin || specialPin.trim().length < 4) {
-      showToast('error', 'Le mot de passe / code PIN doit comporter au moins 4 caractères.');
+      showToast('error', 'Le PIN applicatif doit comporter au moins 4 caractères.');
       return;
     }
-    const cardTitle = `Carte Spéciale Protégée · Chambre ${specialRoomNumber}`;
+    if (!window.confirm('Le format 0x90 n’est pas documenté par le manuel proUSB. Le PIN est un marqueur 8 bits vérifié uniquement par Appointment à la lecture ; la serrure ne l’authentifie pas et aucune isolation d’accès n’est garantie. Ne pas utiliser comme protection de chambre. Continuer ?')) return;
+    const cardTitle = 'Carte 0x90 expérimentale · Chambre ' + specialRoomNumber;
     try {
       await runWithCardProgress(cardTitle, async (updateProgress) => {
         updateProgress(25, "Préparation du marqueur PIN de la carte spéciale...");
@@ -1037,7 +1040,10 @@ export const ProUsbLockSystemView: React.FC = () => {
       | 'building'
       | 'emergency'
   ) => {
-    const cardTitle = `Carte de Mise en Service · ${step.toUpperCase()}${commissionRoom ? ` (Chambre ${commissionRoom})` : ''}`;
+    if ((step === 'reset' || step === 'hard_reset') && !window.confirm('ATTENTION : cette carte intervient dans la reconfiguration de la serrure. La procédure fabricant de réinitialisation peut effacer les données et autorisations de la serrure. Continuez uniquement si les données sont sauvegardées et la reprogrammation complète planifiée.')) return;
+    if (step === 'emergency' && !window.confirm('ATTENTION : Emergency déverrouille toutes les serrures et les laisse déverrouillées jusqu’à annulation selon la procédure fabricant. Confirmez-vous cette opération ?')) return;
+    if (step === 'building' && !window.confirm('BuildingCard ciblée sur BldNo=' + commissionBuilding + '. Le codage binaire bâtiment doit encore être validé sur serrure physique. Testez une serrure du bâtiment sélectionné et une serrure d’un autre bâtiment avant diffusion. Continuer ?')) return;
+    const cardTitle = 'Carte de Mise en Service · ' + step.toUpperCase() + (commissionRoom ? ' (Chambre ' + commissionRoom + ')' : '');
     try {
       await runWithCardProgress(cardTitle, async (updateProgress) => {
         updateProgress(30, `Initialisation étape ${step.toUpperCase()}...`);
