@@ -1104,8 +1104,8 @@ fn read_optional_fixed<const N: usize>(
 
 #[cfg(test)]
 mod tests {
-    use alloc::vec;
     use super::*;
+    use alloc::vec;
     use p256::ecdsa::{signature::Signer, SigningKey};
 
     fn signing_key(seed: u8) -> SigningKey {
