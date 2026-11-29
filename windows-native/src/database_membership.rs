@@ -198,12 +198,16 @@ mod tests {
         migrate_v11(&connection).unwrap();
 
         let name: String = connection
-            .query_row("SELECT name FROM workspaces WHERE id='w1'", [], |row| row.get(0))
+            .query_row("SELECT name FROM workspaces WHERE id='w1'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(name, "existing");
 
         let version: i64 = connection
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         assert_eq!(version, 11);
 
