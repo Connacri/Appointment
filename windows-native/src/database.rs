@@ -23,17 +23,16 @@ pub struct BookingConflictResolutionCommand<'a> {
 
 #[path = "database_entities.rs"]
 mod database_entities;
-#[path = "database_p2p.rs"]
-mod database_p2p;
 #[path = "database_membership.rs"]
 mod database_membership;
+#[path = "database_p2p.rs"]
+mod database_p2p;
 pub use database_entities::{LocalEntityDelete, LocalEntityMutation};
-pub use database_p2p::{NewP2pEvent, P2pEventLogEntry, P2pOutboundPage};
 pub use database_membership::{
-    MembershipAnchorSource, MembershipApplyReport, MembershipApplyStatus,
-    MembershipInboundBatch, MembershipRegistryEntry, MembershipStoredSnapshot,
+    MembershipAnchorSource, MembershipApplyReport, MembershipApplyStatus, MembershipInboundBatch,
+    MembershipRegistryEntry, MembershipStoredSnapshot,
 };
-
+pub use database_p2p::{NewP2pEvent, P2pEventLogEntry, P2pOutboundPage};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxEntry {
     pub id: String,
