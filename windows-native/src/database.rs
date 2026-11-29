@@ -209,7 +209,7 @@ fn backup_before_migration_if_needed(
     Ok(Some(backup_path))
 }
 
-const CURRENT_SCHEMA_VERSION: i64 = 11;
+const CURRENT_SCHEMA_VERSION: i64 = 12;
 const MAX_P2P_EVENT_BYTES: usize = 1024 * 1024;
 const MAX_P2P_BATCH_BYTES: usize = 4 * 1024 * 1024;
 
@@ -374,6 +374,7 @@ impl PmsDatabase {
         database_p2p::migrate_v9(&self.connection)?;
         database_p2p::migrate_v10(&self.connection)?;
         database_membership::migrate_v11(&self.connection)?;
+        database_membership::migrate_v12(&self.connection)?;
         Ok(())
     }
 
