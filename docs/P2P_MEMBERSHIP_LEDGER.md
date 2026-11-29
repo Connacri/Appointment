@@ -57,6 +57,24 @@ The ledger evaluator must enforce:
 - P-256 signatures on the wire must be canonical low-S signatures. Inputs produced by a platform
   signer may be normalized before encoding; received non-canonical signatures are rejected.
 
+### 2.1 Trusted genesis is an external trust anchor
+
+A genesis event must never establish its own trust merely because it is self-signed. The evaluator
+API must require a separately provisioned `TrustedGenesisAnchor` containing at least the exact
+workspace ID, establishment ID, owner device ID and owner P-256 public key. The anchor is
+created by the establishment-creation flow and persisted independently from the untrusted event
+log. Genesis is accepted only when its scope, actor, target device ID and target public key match
+that anchor, its administrator-set digest is the canonical digest of the anchored initial admin
+key, its owner signature verifies, and its recovery-key proof of possession verifies.
+
+A recovery checkpoint must itself be authenticated by the previously trusted recovery process;
+a checkpoint supplied by an arbitrary peer or reconstructed solely from its claimed registry is
+not a trust anchor. Missing, mismatched or corrupt anchor/checkpoint data fails closed. The
+evaluator must not silently promote the first event in a received batch to trusted genesis.
+
+This explicit input is required because signature verification against a key set extracted from
+the same untrusted genesis event would prove only self-consistency, not owner authorization.
+
 ## 3. Deterministic concurrent-event policy
 
 - Independent admissions of different device IDs may both apply when each event verifies against
@@ -77,7 +95,7 @@ The ledger evaluator must enforce:
   policy or an explicit authorized adjudication resolves them. This avoids silently discarding
   offline work while preventing a revoked device from being treated as globally current.
 - A stale or incomplete membership frontier cannot authorize a new admission, administrator
-  change, key rotation, or production replication session.
+  change, key rotation or production replication session.
 
 The dedicated administrator-fork resolution event requires a membership protocol version bump;
 do not add a new event kind silently to version 1 peers that correctly reject unknown kinds.
