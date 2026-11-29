@@ -127,10 +127,8 @@ pub fn analyze_membership_history(
     }
 
     let mut forks = Vec::new();
-    let mut forked_sequences = BTreeSet::new();
     for ((device_id, sequence), ids) in &actor_sequences {
         if ids.len() > 1 {
-            forked_sequences.insert((device_id.clone(), *sequence));
             forks.push(ForkedMembershipDependency {
                 device_id: device_id.clone(),
                 sequence: *sequence,
@@ -222,7 +220,7 @@ pub fn analyze_membership_history(
             {
                 continue;
             }
-            let deps = dependencies.get(id).expect("dependency entry exists");
+            let Some(deps) = dependencies.get(id) else { continue; };
             if deps.iter().all(|dependency| ready.contains(dependency)) {
                 newly_ready.push(*id);
             }
@@ -342,6 +340,22 @@ mod tests {
         assert_eq!(analysis.actor_chain_forks[0].conflicting_event_ids.len(), 2);
         assert!(analysis.structurally_ready_event_ids.is_empty());
         assert_eq!(analysis.pending_event_ids.len(), 2);
+    }
+
+    #[test]
+    fn descendants_of_actor_forks_remain_pending() {
+        let first = change_role(b"admin-a", 1, None, Vec::new(), b"device-x");
+        let fork = change_role(b"admin-a", 1, None, Vec::new(), b"device-y");
+        let descendant = change_role(
+            b"admin-a",
+            2,
+            Some(*first.event_id()),
+            alloc::vec![frontier(b"admin-a", 1)],
+            b"device-z",
+        );
+        let analysis = analyze_membership_history(&[descendant.clone(), first, fork]).unwrap();
+        assert!(analysis.structurally_ready_event_ids.is_empty());
+        assert_eq!(analysis.pending_event_ids.len(), 3);
     }
 
     #[test]
