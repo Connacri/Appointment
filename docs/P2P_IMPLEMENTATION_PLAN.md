@@ -691,3 +691,17 @@ The Windows native application is a Rust executable with a Rust Win32 event loop
 - These are platform protocol primitives, not an end-to-end pairing feature. Discovery is still presence-only; there is no signed membership grant/revocation chain, durable shared authority, TypeScript inviter/joiner orchestration, Noise transport, durable ACK/retry or anti-entropy. Multi-device writes remain read-only.
 - Immediate next work: define the signed establishment-scoped membership contract (authority key, admission grant, revocation, epoch/frontier, recovery and deterministic governance); persist it in IndexedDB and SQLite; implement secure platform signing-key providers; then wire UI/discovery and authenticated transport. Do not enable business replication before those gates and physical cross-platform tests pass.
 - Scope limitation: first workspace identity still comes from the existing authenticated/cached workspace flow. Anonymous offline workspace creation and later cloud claiming/migration remain separate work.
+
+
+## 2026-11-29 — normative membership ledger contract
+
+The deterministic membership evaluator and persistence contract is now specified in
+[ P2P_MEMBERSHIP_LEDGER.md ](P2P_MEMBERSHIP_LEDGER.md). It defines scope binding, actor-chain
+and causal-frontier validation, historical administrator-set verification, fail-closed handling
+of concurrent administrator changes, revocation semantics, SQLite/IndexedDB logical stores,
+transaction boundaries and cross-platform acceptance gates.
+
+This is a design contract only. The membership event DAG evaluator, versioned administrator-fork
+resolution event, durable event logs/derived registries/peer cursors and secure platform signing
+providers remain unimplemented. Do not treat the specification or the existing P-256 envelope
+verifier as production membership authorization.
