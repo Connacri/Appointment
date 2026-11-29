@@ -2,6 +2,18 @@
 
 Status: active engineering plan. This document tracks implementation and release gates; it is not a protocol implementation or a substitute for the data contract.
 
+## Verified implementation delta — 2026-11-30
+
+Verified on current `main` HEAD `e46432ceb9abae81d9185c7d3875d4e83844d6a0`; source implementation commit `a51e255ad45e61612aa445e5109d331ef3b7ee27`.
+
+- The Rust membership envelope, external trusted Genesis anchor, bounded structural analyzer and deterministic historical membership evaluator exist in `pake-core`.
+- Windows SQLite membership persistence exists as a partial repository: anchor storage, canonical event log, equivocation evidence, rebuildable registry/conflict/evaluation projections, peer cursors, atomic inbound pages and local signed-event append.
+- Quality Checks run `46320786125` passed all 9 jobs, including Windows Native Rust format/tests/Clippy and Rust PAKE tests/lint/audit. Web Deploy `46320786260` and Production Release `46320786136` passed; v1.2.70 was published.
+- IndexedDB membership persistence is not implemented. The existing IndexedDB business P2P event log and legacy topology registry are not a substitute for signed membership storage. Track the implementation in [issue #33](https://github.com/Connacri/Appointment/issues/33).
+- The Web/Android runtime must reuse the Rust evaluator through a reviewed WASM bridge; a separate TypeScript membership authorization engine is prohibited.
+- Keep `SINGLE_DEVICE` as the only production-enabled mode. Pairing orchestration, platform signing-key providers, authenticated Noise transport, durable ACK/retry/anti-entropy and business-event replication remain open.
+
+
 ## Product and architecture decisions
 
 - Default installation mode is `SINGLE_DEVICE`. The device operates locally without requiring a peer or cloud coordinator.
@@ -23,13 +35,13 @@ The following are repository implementations, not production-readiness claims:
 5. A device-topology contract with explicit `SINGLE_DEVICE` / `MULTI_DEVICE` modes and fail-closed mutation availability.
 6. Native IPv4 multicast presence discovery on Windows and Android. It announces presence only; it does not authenticate, pair, transport or replicate data.
 7. Booking overlap/conflict detection and durable conflict registries have implementation slices in IndexedDB and native SQLite. Native transactional resolution and split-page causal reconstruction now exist; physical cross-platform convergence remains unverified.
-8. The shared Rust `pake-core/src/membership.rs` implements canonical signed membership-event encoding/decoding, P-256 signature verification, admin-set digest checks, signature quorum rules and recovery-key proof-of-possession. It is a cryptographic envelope layer, not a membership ledger or deterministic state evaluator.
-9. Windows links the shared PAKE core directly as a Rust dependency and exposes a bounded enrollment service. Android exposes the same PAKE core through JNI/Capacitor. These bridges implement PAKE session handling only; no user-facing app orchestration or signed durable membership admission is complete.
+8. The shared Rust `pake-core` implements canonical signed membership-event encoding/decoding, P-256 signature verification, admin-set digest checks, quorum/recovery proofs, an external trusted Genesis anchor, a bounded structural DAG analyzer and a pure deterministic historical membership evaluator. It is still not a production membership service.
+9. Windows links the shared PAKE core and has a partial durable SQLite membership repository (trusted anchor, inbound pages, local signed append, event/equivocation log, projections and cursors). Android exposes PAKE session handling through JNI/Capacitor, but no IndexedDB membership repository or shared Rust/WASM evaluator bridge exists. No user-facing app orchestration or production signed durable admission is complete.
 
 ## Critical gaps — do not mark production-ready
 
 - The Rust PAKE core is linked into the Windows native executable and Android JNI/Capacitor bridge. The missing layer is app-level orchestration from LAN discovery and inviter approval through PAKE, signed admission and durable activation.
-- The Rust membership module defines and verifies canonical P-256 signed event envelopes and quorum/recovery proofs, but there is no deterministic membership DAG/state evaluator, persistent signed device-key provider, durable membership event log/registry, or end-to-end revocation/key-rotation implementation.
+- IndexedDB has no durable membership event/anchor/equivocation/registry/conflict/evaluation/cursor repository. The corresponding Windows SQLite slice and pure Rust evaluator are implemented; expose the same evaluator to Web through a reviewed WASM boundary before implementing IndexedDB projections. Persistent platform signing-key providers and end-to-end revocation/key-rotation orchestration remain open.
 - No selected and implemented authenticated encrypted peer transport exists. A derived candidate Noise PSK is not an operational Noise channel.
 - Discovery remains presence-only.
 - No complete live Windows↔Android replication session, durable ACK protocol, anti-entropy, event-range recovery or multi-hop relay is verified.
@@ -72,8 +84,8 @@ Acceptance: every supported entity has a documented local mutation, event, inbou
 - Keep PIN, KDF intermediates, verifier secrets and session keys inside Rust-owned zeroizing memory.
 - Benchmark Argon2id on the slowest supported Android hardware.
 - Implement non-exportable platform signing-key providers (Windows CNG/DPAPI and Android Keystore) and shared Rust/Android/Windows signature test vectors.
-- Complete the membership DAG/state evaluator: reconstruct the admin set at each event's causal frontier, retain missing-frontier events as pending, and deterministically apply concurrent revocation, role restriction and admin-set freeze rules.
-- Persist membership events, derived registry and membership peer cursors transactionally in SQLite and IndexedDB; registry snapshots must be rebuildable from the immutable event log.
+- Preserve the implemented pure Rust membership evaluator as the single authorization policy. Add shared conformance vectors and expose it to Web/Android through a reviewed WASM interface; do not create a TypeScript shadow evaluator.
+- Complete IndexedDB membership persistence parity with the existing Windows SQLite repository. Use one transaction for event append/equivocation, evaluator projection, conflicts and peer cursor; registry snapshots must be rebuildable from the immutable event log. Track in issue #33.
 - Bind the PAKE transcript hash and target device public key to the signed admission event; inviter and joiner must durably commit the same verified grant before activation.
 - Add restart-safe attempt/rate limiting without persisting the PIN.
 
