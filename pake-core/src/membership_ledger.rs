@@ -359,7 +359,7 @@ mod tests {
             alloc::vec![frontier(b"admin-a", 1)],
             b"device-x",
         );
-        let analysis = analyze_membership_history(&[event.clone()]).unwrap();
+        let analysis = analyze_membership_history(core::slice::from_ref(&event)).unwrap();
         assert!(analysis.structurally_ready_event_ids.is_empty());
         assert_eq!(analysis.pending_event_ids, alloc::vec![*event.event_id()]);
         assert_eq!(analysis.missing_dependencies.len(), 1);
