@@ -1,5 +1,5 @@
 [workspace]
-members = ["membership-core"]
+members = ["membership-core", "membership-wasm"]
 resolver = "2"
 
 [package]
