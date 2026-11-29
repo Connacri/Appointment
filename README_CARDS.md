@@ -21,8 +21,7 @@ Détail complet du format : [`README_SYSTEM_CARD.md`](./README_SYSTEM_CARD.md).
 - Le **code site est stocké en big-endian** : `24 B6` se lit `0x24B6`.
   Il n'est jamais modifié par un flag : la serrure compare les 16 bits entiers
   et répond `N9067 not a card for this system` sinon.
-- Les **cartes master** portent le site `00 00` : elles ne sont pas rattachées
-  à une installation et ouvrent toutes les serrures du lecteur.
+- Les **cartes Master observées** portent le site `00 00`. Le manuel fabricant décrit Master comme ouvrant toutes les serrures de l'hôtel/système. Ne pas déduire du seul code `00 00` une portée universelle entre hôtels : cette interprétation n'est pas validée sur toutes les serrures.
 - Les **cartes système** portent `[4..5] = ~site` (contrôle d'intégrité :
   `03 3B` → `FC C4`) et une date d'émission en `[10..12]`. Leurs octets
   `[13..15]` sont **aléatoires** (`rand()` ×3) : ce n'est pas une date de fin.
@@ -56,7 +55,7 @@ Détail complet du format : [`README_SYSTEM_CARD.md`](./README_SYSTEM_CARD.md).
 
 | Code | Name (FR/EN) | Role | Restrictions / Notes |
 |---|---|---|---|
-| `0x00` | Reset / IniCard | Réinitialisation usine | **Système** — carte physique à présenter devant la serrure (`0x01` reset, `0x0E` hard reset). Site `0000` = universelle |
+| `0x00` | Reset / IniCard | Réinitialisation / configuration | **Système** — carte physique ; la portée universelle du site `0000` reste une hypothèse à valider sur serrure réelle |
 | `0x10` | Record / Audit | Relevé d'audit | **Lecture système** — lit le journal des ouvertures |
 | `0x20` | Room Set | Affectation chambre | **Configuration** — assigne un numéro de chambre à la serrure |
 | `0x30` | Time Set | Synchronisation heure | **Configuration** — règle l'horloge interne du lecteur |
@@ -65,18 +64,20 @@ Détail complet du format : [`README_SYSTEM_CARD.md`](./README_SYSTEM_CARD.md).
 | `0x60` | Guest | Carte Client | **Lecture / Écriture** — accès chambre, max 365j, check-in < check-out |
 | `0x70` | Check-Out | Annulation séjour | **Écriture** — invalide la carte guest précédente |
 | `0x80` | Group | Carte d'accès groupe | **Lecture / Écriture** — limité aux salles du groupe |
-| `0xA0` | Emergency | Urgence | **Lecture / Écriture** — ouvre le pêne dormant, priorité max |
-| `0xB0` | Master | Passe maître | **Lecture / Écriture** — toutes chambres, site `00 00` |
+| `0xA0` | Emergency | Urgence | **Lecture / Écriture** — déverrouille toutes les serrures et les laisse déverrouillées jusqu'à annulation selon le manuel |
+| `0xB0` | Master | Passe maître | **Lecture / Écriture** — toutes les chambres de l'hôtel/système selon le manuel ; site `00 00` observé, portée inter-hôtels non validée |
 | `0xC0` | Building | Bâtiment | **Lecture / Écriture** — tout le bâtiment |
-| `0xD0` | Floor | Étage | **Lecture / Écriture** — tout un étage |
+| `0xD0` | Floor | Étage | **Lecture / Écriture** — un étage dans un bâtiment précis (BldNo + FlrNo) |
 
 ---
+
+**Extension expérimentale 0x90 :** elle n'apparaît pas dans la liste constructeur ci-dessus. Appointment stocke un marqueur PIN de 8 bits vérifié uniquement par l'application ; le firmware ne l'authentifie pas. Ce n'est pas une carte sécurisée et elle ne doit pas être utilisée pour protéger une chambre. Voir [réconciliation du manuel](./docs/PROUSB_VENDOR_MANUAL_RECONCILIATION.md).
 
 ## Business Rules (Expert Hôtelier) — Applied in Code
 
 - `encodeGuestCard`: `endMs > startMs`; `endMs - startMs ≤ 365 days`; heure
   d'émission réelle (`startMinute`) conservée comme sur les cartes d'origine
-- `encodeMasterCard`: site `00 00` pour master / emergency
+- `encodeMasterCard`: site `00 00` dans le format encodé pour master / emergency ; ne pas interpréter ce champ comme preuve d'une portée universelle inter-hôtels
 - `AppContext.addBooking`: `startDate < endDate`; stay ≤ 365 days
 - `decodeCardRecord`: année = fenêtre glissante de 16 ans résolue autour de
   l'année de référence → une carte de 2026 n'est plus lue « 2010 », une carte
