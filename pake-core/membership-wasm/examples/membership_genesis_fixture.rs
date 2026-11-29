@@ -71,7 +71,8 @@ fn main() {
     let event = unsigned_event
         .with_recovery_proof(recovery_signature)
         .expect("recovery proof is valid");
-    let owner_signature = signature_bytes(owner.sign(&event.signing_bytes().expect("signing bytes")));
+    let owner_signature =
+        signature_bytes(owner.sign(&event.signing_bytes().expect("signing bytes")));
     let event = event
         .with_signature(owner_device_id.clone(), owner_signature)
         .expect("owner signature is valid");
