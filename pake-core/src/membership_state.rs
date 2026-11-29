@@ -1474,13 +1474,13 @@ mod tests {
                 causal_frontier: alloc::vec![frontier(b"root", 4)],
                 admin_set_digest: membership_admin_set_digest(&admins).unwrap(),
                 target_device_id: b"device-b".to_vec(),
-                target_public_key: Some(public_key(&device_b)),
+                target_public_key: None,
                 recovery_public_key: None,
-                role: None,
+                role: Some(MembershipRole::Operator),
                 capabilities: 0,
                 pake_transcript_hash: None,
                 issued_at_ms: 1_795_000_006_000,
-                reason: Vec::new(),
+                reason: b"administrator role removed".to_vec(),
             };
             signed(MembershipEvent::from_draft(draft).unwrap(), b"root", &owner)
         };
