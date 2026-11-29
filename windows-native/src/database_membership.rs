@@ -4,7 +4,7 @@
 //! authorize peers or expose a business-write path; callers must evaluate the
 //! complete signed history before deriving registry state.
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 
 /// Trusted genesis source recorded independently from the replicated event log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,14 +97,11 @@ pub struct MembershipStoredSnapshot {
 }
 
 pub(super) fn migrate_v11(connection: &Connection) -> rusqlite::Result<()> {
-    let applied: bool = connection
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=11)",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?
-        .unwrap_or(false);
+    let applied: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=11)",
+        [],
+        |row| row.get(0),
+    )?;
     if applied {
         return Ok(());
     }
