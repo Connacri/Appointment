@@ -22,12 +22,14 @@ The following are repository implementations, not production-readiness claims:
 4. A ten-digit invitation generator and in-memory expiry/attempt guard in TypeScript. This is not yet wired to the Rust PAKE core.
 5. A device-topology contract with explicit `SINGLE_DEVICE` / `MULTI_DEVICE` modes and fail-closed mutation availability.
 6. Native IPv4 multicast presence discovery on Windows and Android. It announces presence only; it does not authenticate, pair, transport or replicate data.
-7. Booking overlap/conflict detection and durable conflict registries have implementation slices in IndexedDB and native SQLite. Cross-platform live replication and complete resolution parity remain open.
+7. Booking overlap/conflict detection and durable conflict registries have implementation slices in IndexedDB and native SQLite. Native transactional resolution and split-page causal reconstruction now exist; physical cross-platform convergence remains unverified.
+8. The shared Rust `pake-core/src/membership.rs` implements canonical signed membership-event encoding/decoding, P-256 signature verification, admin-set digest checks, signature quorum rules and recovery-key proof-of-possession. It is a cryptographic envelope layer, not a membership ledger or deterministic state evaluator.
+9. Windows links the shared PAKE core directly as a Rust dependency and exposes a bounded enrollment service. Android exposes the same PAKE core through JNI/Capacitor. These bridges implement PAKE session handling only; no user-facing app orchestration or signed durable membership admission is complete.
 
 ## Critical gaps — do not mark production-ready
 
-- The Rust PAKE core is not yet integrated into the Windows executable or Android APK.
-- No complete signed device identity, signed membership grant, persistent membership governance, key rotation or revocation protocol is integrated end-to-end.
+- The Rust PAKE core is linked into the Windows native executable and Android JNI/Capacitor bridge. The missing layer is app-level orchestration from LAN discovery and inviter approval through PAKE, signed admission and durable activation.
+- The Rust membership module defines and verifies canonical P-256 signed event envelopes and quorum/recovery proofs, but there is no deterministic membership DAG/state evaluator, persistent signed device-key provider, durable membership event log/registry, or end-to-end revocation/key-rotation implementation.
 - No selected and implemented authenticated encrypted peer transport exists. A derived candidate Noise PSK is not an operational Noise channel.
 - Discovery remains presence-only.
 - No complete live Windows↔Android replication session, durable ACK protocol, anti-entropy, event-range recovery or multi-hop relay is verified.
@@ -66,13 +68,14 @@ Acceptance: every supported entity has a documented local mutation, event, inbou
 
 ### Phase 1 — enrollment and device trust
 
-- Integrate the Rust PAKE core through a narrow opaque-handle API on Windows and Android.
+- Keep the existing Windows direct-Rust and Android JNI/Capacitor PAKE bridges bounded; complete the user-facing inviter/joiner orchestration without exposing PIN-derived secrets or session keys to JavaScript.
 - Keep PIN, KDF intermediates, verifier secrets and session keys inside Rust-owned zeroizing memory.
 - Benchmark Argon2id on the slowest supported Android hardware.
-- Implement platform key storage (Windows DPAPI; Android Keystore where available).
-- Define canonical device identity, workspace/establishment scope binding, signed grants, role authorization, membership epochs, revocation and key rotation.
-- Persist membership state transactionally and make enrollment recovery idempotent.
-- Add rate limiting that survives process restart where appropriate without persisting the PIN.
+- Implement non-exportable platform signing-key providers (Windows CNG/DPAPI and Android Keystore) and shared Rust/Android/Windows signature test vectors.
+- Complete the membership DAG/state evaluator: reconstruct the admin set at each event's causal frontier, retain missing-frontier events as pending, and deterministically apply concurrent revocation, role restriction and admin-set freeze rules.
+- Persist membership events, derived registry and membership peer cursors transactionally in SQLite and IndexedDB; registry snapshots must be rebuildable from the immutable event log.
+- Bind the PAKE transcript hash and target device public key to the signed admission event; inviter and joiner must durably commit the same verified grant before activation.
+- Add restart-safe attempt/rate limiting without persisting the PIN.
 
 Acceptance: Windows↔Android pairing succeeds with the same protocol vectors; wrong PIN, replay, expired invite, duplicate admission, revoked device, altered scope, stale epoch and interrupted admission are rejected safely.
 
