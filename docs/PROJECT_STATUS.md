@@ -389,3 +389,13 @@ At the start of every new conversation or agent session:
 - Protocol review confirmed that `docs/P2P_MEMBERSHIP_LEDGER.md` is the detailed evaluator contract. It requires exact causal-frontier administrator snapshots, no arrival-time winner for concurrent admin changes, same-device revocation precedence, preservation of concurrent-with-revocation evidence as disputed/provisional, and a protocol-version bump for explicit administrator-fork resolution.
 - Important implementation hazard: the existing event envelope's `AdmitDevice` event shape allows only Viewer/Operator, while `AddAdmin` is a distinct majority-governed event. The evaluator must preserve that distinction; it must not interpret an admission role field as an admin promotion.
 - Next code slice remains pure Rust evaluator design/implementation with conformance fixtures. It must not call the structural analyzer's deterministic topological tie-break into an authorization order for concurrent events. Independent events must be evaluated against their own causal snapshots; concurrent admin transitions must freeze at the common ancestor. Persistence and platform key-provider integration remain later stages.
+
+
+### 2026-11-29 — membership evaluator trust-anchor prerequisite
+
+- Latest documentation commit: `d8db39c4d2a53e64180b5867f6af592e870c1185`.
+- Tightened `docs/P2P_MEMBERSHIP_LEDGER.md`: the pure evaluator must receive an external `TrustedGenesisAnchor` binding workspace, establishment, owner device ID and owner P-256 public key. It must not promote a self-signed genesis event received from an untrusted peer into a trust root.
+- Rationale from source review: `MembershipEvent::verify_signatures` verifies signatures against a caller-supplied administrator key set, but the event envelope alone cannot establish that the initial key belongs to the establishment owner. If the evaluator derives its initial trusted key set solely from the genesis event, it proves self-consistency rather than owner authorization.
+- The new anchor requirement is a prerequisite to implementing the evaluator API and its replay/checkpoint model. Missing, mismatched or corrupt anchor data must fail closed.
+- Quality Checks run `46257030977` and Web Deploy run `46257031112` were queued for this documentation commit at handoff; no result is claimed until they complete.
+- No membership evaluator, durable membership persistence, authenticated transport or production multi-device mutation was enabled by this documentation-only change. The `SINGLE_DEVICE` safety gate remains unchanged.
