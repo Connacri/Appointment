@@ -3,7 +3,8 @@
 
 //! Shared SPAKE2+ enrollment core for Appointment.
 //!
-//! This crate implements only the PIN-to-SPAKE2+ protocol layer. It does not
+//! This crate implements the PIN-to-SPAKE2+ protocol layer and re-exports the
+//! deterministic membership authorization core. PAKE success alone does not
 //! authorize a device, persist membership, provide a transport, or enable PMS
 //! mutations. Callers must still enforce inviter approval, signed admission
 //! and durable membership before activation.
@@ -21,14 +22,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 extern crate alloc;
 
-mod membership;
-pub use membership::*;
-
-mod membership_ledger;
-pub use membership_ledger::*;
-
-mod membership_state;
-pub use membership_state::*;
+pub use appointment_membership_core::*;
 
 /// Number of ASCII decimal digits in an enrollment PIN.
 pub const PIN_LENGTH: usize = 10;
