@@ -176,8 +176,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust stable
+      - name: Install Rust stable and WASM target
         uses: dtolnay/rust-toolchain@stable
+        with:
+          target: wasm32-unknown-unknown
 
       - name: Resolve pending PAKE core lockfile changes (temporary)
         run: |
@@ -188,10 +190,13 @@ jobs:
         run: cargo fmt --manifest-path pake-core/Cargo.toml --all -- --check
 
       - name: Run PAKE core tests
-        run: cargo test --manifest-path pake-core/Cargo.toml --locked
+        run: cargo test --manifest-path pake-core/Cargo.toml --workspace --locked
 
       - name: Run Clippy
-        run: cargo clippy --manifest-path pake-core/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path pake-core/Cargo.toml --workspace --all-targets --locked -- -D warnings
+
+      - name: Check no_std membership core for WebAssembly
+        run: cargo check --manifest-path pake-core/Cargo.toml -p appointment-membership-core --target wasm32-unknown-unknown --locked
 
       - name: Cache cargo-audit
         uses: actions/cache@v4
