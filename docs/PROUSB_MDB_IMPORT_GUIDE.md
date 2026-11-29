@@ -1,5 +1,7 @@
 # Tutoriel — analyser et importer CardLock.mdb dans Appointment PMS
 
+Avant toute restauration, suivre [le guide de récupération non destructive](./PROUSB_MDB_RECOVERY.md). Le tutoriel ci-dessous décrit l'import en lecture seule et la validation de la hiérarchie.
+
 ## 1. Avant de commencer : sélectionner la bonne base
 
 1. Fermer proUSB avant de copier ou restaurer la base.
