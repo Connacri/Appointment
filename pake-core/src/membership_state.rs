@@ -466,6 +466,32 @@ pub fn evaluate_membership_history(
         }
     }
 
+    // A device concurrently removed from the administrator set cannot have
+    // its independent branch accepted merely because its own frontier is stale.
+    for removal_id in &accepted_before_conflict {
+        let removal = event_by_id[removal_id];
+        if removal.draft().kind != MembershipEventKind::RemoveAdmin {
+            continue;
+        }
+        for event_id in &accepted_before_conflict {
+            if event_id == removal_id {
+                continue;
+            }
+            let candidate = event_by_id[event_id];
+            if candidate.draft().actor_device_id == removal.draft().target_device_id
+                && !is_governance_event(candidate.draft().kind)
+                && causal_graph.is_concurrent(*removal_id, *event_id)
+            {
+                disputed_roots.insert(*event_id);
+                disputed_events.push(DisputedMembershipEvent {
+                    event_id: *event_id,
+                    target_device_id: removal.draft().target_device_id.clone(),
+                    conflicting_event_ids: sorted_pair(*removal_id, *event_id),
+                });
+            }
+        }
+    }
+
     // A governance fork freezes both branches and every descendant. A disputed
     // device mutation also blocks descendants until an explicit future adjudication.
     let mut frozen_descendants = BTreeSet::new();
@@ -1395,6 +1421,112 @@ mod tests {
                 .unwrap()
                 .role,
             MembershipRole::Administrator
+        );
+    }
+
+    #[test]
+    fn concurrent_event_from_removed_admin_is_disputed() {
+        let (genesis, anchor, owner, _) = genesis();
+        let device_b = signing_key(61);
+        let device_x = signing_key(62);
+        let root_admin = TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: public_key(&owner),
+        };
+        let admit_b = admit(
+            2,
+            Some(*genesis.event_id()),
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let admit_x = admit(
+            3,
+            Some(*admit_b.event_id()),
+            b"device-x",
+            public_key(&device_x),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let promote_b = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 4,
+            previous: Some(*admit_x.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 3)],
+            target_id: b"device-b",
+            target_key: public_key(&device_b),
+            admins: core::slice::from_ref(&root_admin),
+            signers: &[(b"root", &owner)],
+        });
+        let admins = [
+            root_admin,
+            TrustedMembershipKey {
+                device_id: b"device-b".to_vec(),
+                public_key: public_key(&device_b),
+            },
+        ];
+        let remove_admin = {
+            let draft = MembershipEventDraft {
+                kind: MembershipEventKind::RemoveAdmin,
+                workspace_id: b"workspace".to_vec(),
+                establishment_id: b"hotel".to_vec(),
+                actor_device_id: b"root".to_vec(),
+                actor_sequence: 5,
+                previous_actor_event_id: Some(*promote_b.event_id()),
+                causal_frontier: alloc::vec![frontier(b"root", 4)],
+                admin_set_digest: membership_admin_set_digest(&admins).unwrap(),
+                target_device_id: b"device-b".to_vec(),
+                target_public_key: Some(public_key(&device_b)),
+                recovery_public_key: None,
+                role: None,
+                capabilities: 0,
+                pake_transcript_hash: None,
+                issued_at_ms: 1_795_000_006_000,
+                reason: Vec::new(),
+            };
+            signed(
+                MembershipEvent::from_draft(draft).unwrap(),
+                b"root",
+                &owner,
+            )
+        };
+        let concurrent_event = role_change(RoleChangeArgs {
+            actor_id: b"device-b",
+            actor_sequence: 1,
+            previous: None,
+            frontier_entries: alloc::vec![frontier(b"root", 4)],
+            target_id: b"device-x",
+            role: MembershipRole::Viewer,
+            admins: &admins,
+            signer: &device_b,
+        });
+        let result = evaluate_membership_history(
+            &[
+                concurrent_event.clone(),
+                remove_admin.clone(),
+                genesis,
+                admit_b,
+                promote_b,
+                admit_x,
+            ],
+            &anchor,
+        )
+        .unwrap();
+        assert!(result.accepted_event_ids.contains(remove_admin.event_id()));
+        assert!(!result.accepted_event_ids.contains(concurrent_event.event_id()));
+        assert!(result.disputed_events.iter().any(|item| {
+            item.event_id == *concurrent_event.event_id()
+                && item.target_device_id == b"device-b"
+        }));
+        assert_eq!(
+            result
+                .registry
+                .iter()
+                .find(|device| device.device_id == b"device-b")
+                .unwrap()
+                .role,
+            MembershipRole::Operator
         );
     }
 
