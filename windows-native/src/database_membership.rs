@@ -1439,5 +1439,4 @@ mod repository_tests {
             .unwrap();
         assert_ne!(snapshot.frontier_digest, ZERO_DIGEST);
     }
-
 }
