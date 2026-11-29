@@ -3,9 +3,18 @@
 version = 4
 
 [[package]]
+name = "appointment-membership-core"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "p256",
+]
+
+[[package]]
 name = "appointment-pake-core"
 version = "0.1.0"
 dependencies = [
+ "appointment-membership-core",
  "argon2",
  "blake2",
  "getrandom",
