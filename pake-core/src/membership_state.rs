@@ -135,7 +135,9 @@ pub struct MembershipEvaluation {
     pub registry: Vec<MembershipDeviceRecord>,
     /// Current recovery public key, if Genesis and recovery rotation are valid.
     pub recovery_public_key: Option<[u8; 65]>,
-    /// Digest of accepted event IDs in canonical causal order.
+    /// Maximal accepted actor/sequence frontier, sorted by device ID.
+    pub causal_frontier: Vec<MembershipFrontierEntry>,
+    /// Digest of the canonical causal frontier vector.
     pub frontier_digest: [u8; 32],
 }
 
@@ -538,10 +540,27 @@ pub fn evaluate_membership_history(
 
     let final_state = derive_state(&accepted_order, &event_by_id, &ancestors, anchor)
         .unwrap_or_else(|_| MembershipState::empty());
-    let mut hasher = Blake2s256::new();
-    hasher.update(b"APPMEMB1-ACCEPTED-FRONTIER");
+    let mut frontier_by_device = BTreeMap::<Vec<u8>, u64>::new();
     for id in &accepted_order {
-        hasher.update(id);
+        let draft = event_by_id[id].draft();
+        frontier_by_device
+            .entry(draft.actor_device_id.clone())
+            .and_modify(|sequence| *sequence = (*sequence).max(draft.actor_sequence))
+            .or_insert(draft.actor_sequence);
+    }
+    let causal_frontier = frontier_by_device
+        .into_iter()
+        .map(|(device_id, sequence)| MembershipFrontierEntry {
+            device_id,
+            sequence,
+        })
+        .collect::<Vec<_>>();
+    let mut hasher = Blake2s256::new();
+    hasher.update(b"APPMEMB1-CAUSAL-FRONTIER");
+    for entry in &causal_frontier {
+        hasher.update((entry.device_id.len() as u16).to_be_bytes());
+        hasher.update(&entry.device_id);
+        hasher.update(entry.sequence.to_be_bytes());
     }
     let digest: [u8; 32] = hasher.finalize().into();
 
@@ -567,6 +586,7 @@ pub fn evaluate_membership_history(
         administrator_forks,
         registry: final_state.devices.into_values().collect(),
         recovery_public_key: final_state.recovery_public_key,
+        causal_frontier,
         frontier_digest: digest,
     })
 }
@@ -1077,6 +1097,38 @@ mod tests {
         assert_eq!(result.registry[0].device_id, b"root");
         assert_eq!(result.registry[0].role, MembershipRole::Administrator);
         assert!(result.rejected_events.is_empty());
+    }
+
+    #[test]
+    fn out_of_scope_events_cannot_fork_an_establishment_actor_chain() {
+        let (genesis, anchor, _, _) = genesis();
+        let mut other_scope_draft = genesis.draft().clone();
+        other_scope_draft.workspace_id = b"other-workspace".to_vec();
+        let other_scope = MembershipEvent::from_draft(other_scope_draft).unwrap();
+
+        let result = evaluate_membership_history(&[other_scope.clone(), genesis.clone()], &anchor)
+            .unwrap();
+        assert_eq!(result.accepted_event_ids, alloc::vec![*genesis.event_id()]);
+        assert!(result.rejected_events.iter().any(|event| {
+            event.event_id == *other_scope.event_id()
+                && event.reason == MembershipRejectionReason::ScopeMismatch
+        }));
+    }
+
+    #[test]
+    fn duplicate_event_id_with_different_signature_envelope_is_equivocation() {
+        let (genesis, _, owner, _) = genesis();
+        let mut alternate = MembershipEvent::from_draft(genesis.draft().clone()).unwrap();
+        let signature: Signature = owner.sign(&alternate.signing_bytes().unwrap());
+        alternate = alternate
+            .with_signature(b"alternate-signer".to_vec(), signature.to_bytes().into())
+            .unwrap();
+
+        assert_eq!(genesis.event_id(), alternate.event_id());
+        assert_eq!(
+            analyze_membership_history(&[genesis, alternate]),
+            Err(MembershipLedgerError::EventIdEquivocation)
+        );
     }
 
     #[test]
