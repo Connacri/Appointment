@@ -322,7 +322,9 @@ impl MembershipEvent {
         {
             return Err(MembershipError::InvalidEventShape);
         }
-        self.recovery_proof_signature = Some(signature);
+        let parsed = Signature::from_slice(&signature)
+            .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+        self.recovery_proof_signature = Some(parsed.normalize_s().to_bytes().into());
         Ok(self)
     }
 
@@ -340,9 +342,11 @@ impl MembershipEvent {
         {
             return Err(MembershipError::InvalidSignatureSet);
         }
+        let parsed = Signature::from_slice(&signature)
+            .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
         self.signatures.push(MembershipSignature {
             signer_device_id,
-            signature,
+            signature: parsed.normalize_s().to_bytes().into(),
         });
         self.signatures
             .sort_by(|left, right| left.signer_device_id.cmp(&right.signer_device_id));
@@ -996,7 +1000,8 @@ mod tests {
             0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2,
             0xfc, 0x63, 0x25, 0x51,
         ];
-        let mut bytes: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
+        let canonical = signature.clone().normalize_s();
+        let mut bytes: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = canonical.to_bytes().into();
         let mut borrow = 0i16;
         for index in (0..32).rev() {
             let difference = ORDER[index] as i16 - bytes[32 + index] as i16 - borrow;
@@ -1085,21 +1090,47 @@ mod tests {
             MembershipEvent::from_draft(genesis_draft(admin_public_key, recovery_public_key))
                 .unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
-        let high_signature = high_s_signature(&signature);
-        assert_ne!(high_signature.clone().normalize_s(), high_signature);
-        let event = event
-            .with_signature(b"device-root".to_vec(), high_signature.to_bytes().into())
-            .unwrap();
         let recovery_proof: Signature = recovery_key.sign(&event.recovery_proof_bytes());
+        let canonical_signer = signature.clone().normalize_s();
+        let canonical_recovery = recovery_proof.clone().normalize_s();
         let event = event
+            .with_signature(b"device-root".to_vec(), signature.to_bytes().into())
+            .unwrap()
             .with_recovery_proof(recovery_proof.to_bytes().into())
             .unwrap();
         let trusted = [TrustedMembershipKey {
             device_id: b"device-root".to_vec(),
             public_key: admin_public_key,
         }];
+        assert_eq!(event.verify_signatures(&trusted).unwrap(), 1);
+
+        let mut high_signer_wire = event.encode().unwrap();
+        let signer_bytes = canonical_signer.to_bytes();
+        let signer_offset = high_signer_wire
+            .windows(MEMBERSHIP_SIGNATURE_LENGTH)
+            .rposition(|window| window == signer_bytes.as_slice())
+            .unwrap();
+        let high_signer = high_s_signature(&canonical_signer).to_bytes();
+        high_signer_wire[signer_offset..signer_offset + MEMBERSHIP_SIGNATURE_LENGTH]
+            .copy_from_slice(&high_signer);
+        let high_signer_event = MembershipEvent::decode(&high_signer_wire).unwrap();
         assert_eq!(
-            event.verify_signatures(&trusted),
+            high_signer_event.verify_signatures(&trusted),
+            Err(MembershipError::InvalidSignature)
+        );
+
+        let mut high_recovery_wire = event.encode().unwrap();
+        let recovery_bytes = canonical_recovery.to_bytes();
+        let recovery_offset = high_recovery_wire
+            .windows(MEMBERSHIP_SIGNATURE_LENGTH)
+            .rposition(|window| window == recovery_bytes.as_slice())
+            .unwrap();
+        let high_recovery = high_s_signature(&canonical_recovery).to_bytes();
+        high_recovery_wire[recovery_offset..recovery_offset + MEMBERSHIP_SIGNATURE_LENGTH]
+            .copy_from_slice(&high_recovery);
+        let high_recovery_event = MembershipEvent::decode(&high_recovery_wire).unwrap();
+        assert_eq!(
+            high_recovery_event.verify_signatures(&trusted),
             Err(MembershipError::InvalidSignature)
         );
     }
