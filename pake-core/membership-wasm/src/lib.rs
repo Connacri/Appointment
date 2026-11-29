@@ -67,10 +67,6 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 
-    fn u8(&mut self) -> Result<u8, AbiError> {
-        Ok(self.take(1)?[0])
-    }
-
     fn u16(&mut self) -> Result<u16, AbiError> {
         let bytes: [u8; 2] = self
             .take(2)?
@@ -451,7 +447,7 @@ mod tests {
     }
 
     fn public_key(key: &SigningKey) -> [u8; PUBLIC_KEY_LENGTH] {
-        let bytes = key.verifying_key().to_encoded_point(false);
+        let bytes = key.verifying_key().to_sec1_point(false);
         let mut output = [0u8; PUBLIC_KEY_LENGTH];
         output.copy_from_slice(bytes.as_bytes());
         output
