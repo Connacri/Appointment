@@ -125,6 +125,61 @@ pub struct TrustedMembershipKey {
     pub public_key: [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH],
 }
 
+/// Independently provisioned trust root for one establishment's genesis event.
+///
+/// This value must be created and persisted by the establishment-creation flow,
+/// outside the replicated membership log. Never construct it from a peer's
+/// untrusted Genesis event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustedGenesisAnchor {
+    workspace_id: Vec<u8>,
+    establishment_id: Vec<u8>,
+    owner_device_id: Vec<u8>,
+    owner_public_key: [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH],
+}
+
+impl TrustedGenesisAnchor {
+    /// Create an anchor from locally trusted establishment-creation data.
+    pub fn new(
+        workspace_id: Vec<u8>,
+        establishment_id: Vec<u8>,
+        owner_device_id: Vec<u8>,
+        owner_public_key: [u8; MEMBERSHIP_PUBLIC_KEY_LENGTH],
+    ) -> Result<Self, MembershipError> {
+        validate_identifier(&workspace_id)?;
+        validate_identifier(&establishment_id)?;
+        validate_identifier(&owner_device_id)?;
+        VerifyingKey::from_sec1_bytes(&owner_public_key)
+            .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+        Ok(Self {
+            workspace_id,
+            establishment_id,
+            owner_device_id,
+            owner_public_key,
+        })
+    }
+
+    /// Workspace identity pinned when the establishment was created.
+    pub fn workspace_id(&self) -> &[u8] {
+        &self.workspace_id
+    }
+
+    /// Establishment identity pinned when the establishment was created.
+    pub fn establishment_id(&self) -> &[u8] {
+        &self.establishment_id
+    }
+
+    /// Owner device identity pinned when the establishment was created.
+    pub fn owner_device_id(&self) -> &[u8] {
+        &self.owner_device_id
+    }
+
+    /// Owner P-256 public key pinned when the establishment was created.
+    pub fn owner_public_key(&self) -> &[u8; MEMBERSHIP_PUBLIC_KEY_LENGTH] {
+        &self.owner_public_key
+    }
+}
+
 /// Fields required to construct an unsigned membership event.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MembershipEventDraft {
@@ -204,6 +259,8 @@ pub enum MembershipError {
     RecoveryProofRequired,
     /// The encoded event is truncated, malformed or has trailing bytes.
     InvalidEncoding,
+    /// The genesis event does not match the independently trusted owner anchor.
+    TrustedGenesisMismatch,
 }
 
 /// Compute the required signature count for the v1 policy.
@@ -264,6 +321,38 @@ pub fn membership_admin_set_digest(
 }
 
 impl MembershipEvent {
+    /// Verify that this event is the genesis authorized by an independently
+    /// provisioned establishment owner anchor.
+    ///
+    /// The anchor must come from local establishment creation or an already
+    /// authenticated recovery process, never from this replicated event log.
+    /// This verifies scope, owner identity/key, the singleton initial admin set,
+    /// the owner's event signature and recovery-key proof of possession.
+    pub fn verify_trusted_genesis(
+        &self,
+        anchor: &TrustedGenesisAnchor,
+    ) -> Result<usize, MembershipError> {
+        let draft = &self.draft;
+        if draft.kind != MembershipEventKind::Genesis
+            || draft.workspace_id != anchor.workspace_id
+            || draft.establishment_id != anchor.establishment_id
+            || draft.actor_device_id != anchor.owner_device_id
+            || draft.target_device_id != anchor.owner_device_id
+            || draft.target_public_key.as_ref() != Some(&anchor.owner_public_key)
+        {
+            return Err(MembershipError::TrustedGenesisMismatch);
+        }
+
+        let trusted_owner = [TrustedMembershipKey {
+            device_id: anchor.owner_device_id.clone(),
+            public_key: anchor.owner_public_key,
+        }];
+        if membership_admin_set_digest(&trusted_owner)? != draft.admin_set_digest {
+            return Err(MembershipError::TrustedGenesisMismatch);
+        }
+        self.verify_signatures(&trusted_owner)
+    }
+
     /// Construct a canonical unsigned event and compute its stable event ID.
     pub fn from_draft(draft: MembershipEventDraft) -> Result<Self, MembershipError> {
         validate_draft(&draft)?;
@@ -1078,6 +1167,59 @@ mod tests {
         assert_eq!(event.verify_signatures(&trusted).unwrap(), 1);
         let encoded = event.encode().unwrap();
         assert_eq!(MembershipEvent::decode(&encoded).unwrap(), event);
+    }
+
+    #[test]
+    fn genesis_requires_independent_owner_anchor_and_exact_scope() {
+        let owner = signing_key(71);
+        let recovery = signing_key(72);
+        let owner_public = public_key(&owner);
+        let recovery_public = public_key(&recovery);
+        let anchor = TrustedGenesisAnchor::new(
+            b"workspace-1".to_vec(),
+            b"establishment-1".to_vec(),
+            b"device-root".to_vec(),
+            owner_public,
+        )
+        .unwrap();
+
+        let event = MembershipEvent::from_draft(genesis_draft(owner_public, recovery_public))
+            .unwrap();
+        let owner_signature: Signature = owner.sign(&event.signing_bytes().unwrap());
+        let event = event
+            .with_signature(b"device-root".to_vec(), owner_signature.to_bytes().into())
+            .unwrap();
+        let recovery_signature: Signature = recovery.sign(&event.recovery_proof_bytes());
+        let event = event
+            .with_recovery_proof(recovery_signature.to_bytes().into())
+            .unwrap();
+
+        assert_eq!(event.verify_trusted_genesis(&anchor), Ok(1));
+
+        let wrong_scope = TrustedGenesisAnchor::new(
+            b"other-workspace".to_vec(),
+            b"establishment-1".to_vec(),
+            b"device-root".to_vec(),
+            owner_public,
+        )
+        .unwrap();
+        assert_eq!(
+            event.verify_trusted_genesis(&wrong_scope),
+            Err(MembershipError::TrustedGenesisMismatch)
+        );
+
+        let attacker = signing_key(73);
+        let forged_anchor = TrustedGenesisAnchor::new(
+            b"workspace-1".to_vec(),
+            b"establishment-1".to_vec(),
+            b"device-root".to_vec(),
+            public_key(&attacker),
+        )
+        .unwrap();
+        assert_eq!(
+            event.verify_trusted_genesis(&forged_anchor),
+            Err(MembershipError::TrustedGenesisMismatch)
+        );
     }
 
     #[test]
