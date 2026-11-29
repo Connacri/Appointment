@@ -75,7 +75,7 @@ pub struct MembershipLedgerAnalysis {
 pub enum MembershipLedgerError {
     /// The batch exceeds the strict in-memory event bound.
     TooManyEvents,
-    /// An event cannot produce its canonical wire representation.
+    /// An event cannot produce its canonical unsigned representation.
     InvalidEvent(MembershipError),
     /// One event ID was associated with different canonical wire bytes.
     EventIdEquivocation,
@@ -106,7 +106,7 @@ pub fn analyze_membership_history(
     for event in events {
         let id = *event.event_id();
         let wire = event
-            .encode()
+            .signing_bytes()
             .map_err(MembershipLedgerError::InvalidEvent)?;
         if let Some(existing) = canonical_by_id.get(&id) {
             if existing != &wire {
