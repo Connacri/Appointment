@@ -614,6 +614,36 @@ impl MembershipEvent {
         Ok(bytes)
     }
 
+    /// Return the canonical complete event envelope, including recovery proof
+    /// and the exact sorted administrator-signature set.
+    ///
+    /// Unlike encode(), this structural identity method permits an empty signature
+    /// set so the DAG analyzer can inspect unsigned test fixtures. Replicated events
+    /// must still pass encode() and historical signature verification. Two envelopes
+    /// with the same unsigned event ID but different proof/signature bytes are not
+    /// interchangeable and are treated as equivocation by the ledger.
+    pub fn canonical_envelope_bytes(&self) -> Result<Vec<u8>, MembershipError> {
+        let mut bytes = self.signing_bytes()?;
+        validate_signature_order(&self.signatures)?;
+        append_bytes(&mut bytes, &self.event_id)?;
+        match self.recovery_proof_signature.as_ref() {
+            Some(signature) => {
+                bytes.push(1);
+                append_bytes(&mut bytes, signature)?;
+            }
+            None => bytes.push(0),
+        }
+        append_u16(&mut bytes, self.signatures.len() as u16);
+        for signature in &self.signatures {
+            append_bytes_u16(&mut bytes, &signature.signer_device_id)?;
+            append_bytes(&mut bytes, &signature.signature)?;
+        }
+        if bytes.len() > MAX_MEMBERSHIP_EVENT_LENGTH {
+            return Err(MembershipError::InvalidLength);
+        }
+        Ok(bytes)
+    }
+
     /// Decode and fully validate an untrusted canonical membership event.
     pub fn decode(wire: &[u8]) -> Result<Self, MembershipError> {
         if wire.len() > MAX_MEMBERSHIP_EVENT_LENGTH {
