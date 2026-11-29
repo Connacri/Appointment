@@ -1,0 +1,32 @@
+name: Build Membership WASM
+description: Build the versioned Rust membership evaluator and generate browser bindings.
+runs:
+  using: composite
+  steps:
+    - name: Install Rust stable and WebAssembly target
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        target: wasm32-unknown-unknown
+
+    - name: Cache Rust build and wasm-bindgen CLI
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/bin/wasm-bindgen
+          ~/.cargo/registry
+          ~/.cargo/git
+          pake-core/target
+        key: membership-wasm-${{ runner.os }}-0.2.130-${{ hashFiles('pake-core/Cargo.lock') }}
+        restore-keys: |
+          membership-wasm-${{ runner.os }}-0.2.130-
+
+    - name: Install pinned wasm-bindgen CLI
+      shell: bash
+      run: |
+        if ! command -v wasm-bindgen >/dev/null 2>&1 || ! wasm-bindgen --version | grep -q '0.2.130'; then
+          cargo install wasm-bindgen-cli --locked --version 0.2.130 --force
+        fi
+
+    - name: Build browser WASM package
+      shell: bash
+      run: npm run p2p:wasm:build
