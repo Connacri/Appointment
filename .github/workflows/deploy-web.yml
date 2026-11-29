@@ -56,6 +56,12 @@ jobs:
         env:
           VITE_BASE: ./
 
+      - name: Verify generated membership WASM assets
+        run: |
+          set -euo pipefail
+          test -s dist/wasm/membership/membership_wasm.js
+          test -s dist/wasm/membership/membership_wasm_bg.wasm
+
       - name: Verify GitHub Pages base-path assets
         run: |
           set -euo pipefail
