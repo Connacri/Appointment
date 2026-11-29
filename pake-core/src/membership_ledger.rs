@@ -77,7 +77,7 @@ pub enum MembershipLedgerError {
     TooManyEvents,
     /// An event cannot produce its canonical unsigned representation.
     InvalidEvent(MembershipError),
-    /// One event ID was associated with different canonical wire bytes.
+    /// One event ID was associated with different canonical signed-envelope bytes.
     EventIdEquivocation,
     /// An event contains more causal dependencies than the protocol bound.
     TooManyDependencies,
@@ -106,7 +106,7 @@ pub fn analyze_membership_history(
     for event in events {
         let id = *event.event_id();
         let wire = event
-            .signing_bytes()
+            .canonical_envelope_bytes()
             .map_err(MembershipLedgerError::InvalidEvent)?;
         if let Some(existing) = canonical_by_id.get(&id) {
             if existing != &wire {
