@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  * 
  * proUSB Card Encoders & Decoders
- * Faithful implementation of the verified proUSB record layouts:
+ * Implementation of the verified proUSB record layouts:
  * - 16 bytes raw payload (CardInfo.CardData)
  * - 20 bytes on card (including 4-byte trailer calculated by reader)
- * - Exact bit-packing for all 13 card families
+ * - 13 vendor-documented card families; 0x90 is an experimental Appointment extension
  */
 
 import {
@@ -163,9 +163,9 @@ function randomTail(): [number, number, number] {
   return [bytes[0], bytes[1], bytes[2]];
 }
 
-/** CardLock numeric identifiers are bytes: BldNo fits in the low nibble of byte [7]. */
+/** Building identifiers are 0-15; Guest/Floor cards store BldNo in byte [7]. */
 export const MAX_CARDLOCK_BUILDING = 0x0f;
-/** Floor numbers live in byte [4]; the guest layout keeps 7 bits for the floor. */
+/** Floor numbers are 0-127; Guest/Floor card layouts store the floor in byte [6]. */
 export const MAX_CARDLOCK_FLOOR = 0x7f;
 
 /**
