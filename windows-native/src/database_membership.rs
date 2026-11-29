@@ -1134,7 +1134,7 @@ mod repository_tests {
                 peer_id: "peer-a",
                 expected_cursor: 0,
                 next_cursor: 1,
-                events: &[wire.clone()],
+                events: std::slice::from_ref(&wire),
             })
             .unwrap();
         assert_eq!(first.appended_events, 1);
@@ -1229,7 +1229,7 @@ mod repository_tests {
             peer_id: "peer-a",
             expected_cursor: 0,
             next_cursor: 1,
-            events: &[wire.clone()],
+            events: std::slice::from_ref(&wire),
         })
         .unwrap();
         assert_eq!(
