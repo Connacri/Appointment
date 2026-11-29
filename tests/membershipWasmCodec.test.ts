@@ -17,6 +17,41 @@ function u32(value: number): number[] {
   return [(value >>> 24) & 0xff, (value >>> 16) & 0xff, (value >>> 8) & 0xff, value & 0xff];
 }
 
+
+function u64(value: bigint): number[] {
+  const bytes = new Array<number>(8);
+  for (let index = 7; index >= 0; index -= 1) {
+    bytes[index] = Number(value & 0xffn);
+    value >>= 8n;
+  }
+  return bytes;
+}
+
+function bytes16(value: number[]): number[] {
+  return [...u16(value.length), ...value];
+}
+
+function completeSuccessResponse(): Uint8Array {
+  const id1 = new Array(32).fill(1);
+  const id2 = new Array(32).fill(2);
+  const id3 = new Array(32).fill(3);
+  const device = [0x64];
+  const publicKey = new Array(65).fill(8);
+  return Uint8Array.from([
+    ...responseMagic, ...u16(1), 0,
+    ...u32(1), ...id1, // accepted
+    ...u32(1), ...id2, 1, ...u16(1), ...id3, ...bytes16(device), ...u64(7n), // pending
+    ...u32(1), ...id3, 4, 12, // rejected
+    ...u32(1), ...id1, ...bytes16([0x74]), ...u16(1), ...id2, // disputed
+    ...u32(1), ...bytes16(device), ...u64(9n), ...u16(1), ...id3, // actor fork
+    ...u32(1), ...u16(1), ...id1, ...u16(1), ...bytes16(device), ...u64(5n), // admin fork + ancestor
+    ...u32(1), ...bytes16(device), ...publicKey, 2, ...u64(0x1234n), 1, ...id2, 1, ...id3, // registry
+    1, ...publicKey, // recovery key
+    ...u16(1), ...bytes16(device), ...u64(10n), // causal frontier
+    ...new Array(32).fill(4), // frontier digest
+  ]);
+}
+
 function minimalSuccessResponse(): Uint8Array {
   return Uint8Array.from([
     ...responseMagic,
@@ -80,6 +115,27 @@ test('rejects invalid anchor keys and oversized membership events before WASM', 
     }),
     /1–32768 bytes/,
   );
+});
+
+test('decodes every nested v1 membership projection in the documented wire order', () => {
+  const response = decodeMembershipEvaluationResponse(completeSuccessResponse());
+  assert.equal(response.acceptedEventIds.length, 1);
+  assert.deepEqual(response.acceptedEventIds[0], new Uint8Array(32).fill(1));
+  assert.equal(response.pendingEvents[0].reason, 1);
+  assert.equal(response.pendingEvents[0].missingDependencies[0].sequence, 7n);
+  assert.deepEqual(response.pendingEvents[0].missingDependencies[0].deviceId, Uint8Array.of(0x64));
+  assert.equal(response.rejectedEvents[0].reason, 4);
+  assert.equal(response.rejectedEvents[0].detail, 12);
+  assert.deepEqual(response.disputedEvents[0].targetDeviceId, Uint8Array.of(0x74));
+  assert.equal(response.actorChainForks[0].sequence, 9n);
+  assert.equal(response.administratorForks[0].commonAncestorFrontier[0].sequence, 5n);
+  assert.equal(response.registry[0].role, 2);
+  assert.equal(response.registry[0].capabilities, 0x1234n);
+  assert.equal(response.registry[0].status, 1);
+  assert.deepEqual(response.registry[0].revocationEventId, new Uint8Array(32).fill(3));
+  assert.deepEqual(response.recoveryPublicKey, new Uint8Array(65).fill(8));
+  assert.equal(response.causalFrontier[0].sequence, 10n);
+  assert.deepEqual(response.frontierDigest, new Uint8Array(32).fill(4));
 });
 
 test('decodes a complete empty success response and copies the frontier digest', () => {
