@@ -878,15 +878,10 @@ impl CausalGraph {
         result
     }
 
-    fn common_ancestor_indices(
-        &self,
-        left: [u8; 32],
-        right: [u8; 32],
-    ) -> Vec<usize> {
-        let (Some(left_index), Some(right_index)) = (
-            self.index_by_id.get(&left),
-            self.index_by_id.get(&right),
-        ) else {
+    fn common_ancestor_indices(&self, left: [u8; 32], right: [u8; 32]) -> Vec<usize> {
+        let (Some(left_index), Some(right_index)) =
+            (self.index_by_id.get(&left), self.index_by_id.get(&right))
+        else {
             return Vec::new();
         };
         let mut result = Vec::new();
