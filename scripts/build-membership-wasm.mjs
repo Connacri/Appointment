@@ -14,10 +14,11 @@ const wasmFile = path.join(
   'appointment_membership_wasm.wasm',
 );
 
-function run(command, args) {
+function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: root,
     stdio: 'inherit',
+    env: options.env ? { ...process.env, ...options.env } : process.env,
   });
 
   if (result.error) {
@@ -54,6 +55,18 @@ run('cargo', [
 await rm(outputDir, { recursive: true, force: true });
 await mkdir(outputDir, { recursive: true });
 
+const fixturePath = path.join(outputDir, 'membership_genesis_request.bin');
+run('cargo', [
+  'run',
+  '--manifest-path',
+  'pake-core/Cargo.toml',
+  '--package',
+  'appointment-membership-wasm',
+  '--example',
+  'membership_genesis_fixture',
+  '--locked',
+], { env: { MEMBERSHIP_WASM_FIXTURE_PATH: fixturePath } });
+
 run('wasm-bindgen', [
   '--target',
   'web',
@@ -72,6 +85,7 @@ for (const asset of ['membership_wasm.js', 'membership_wasm_bg.wasm']) {
   }
 }
 
-run('node', ['--test', 'tests/membershipWasmRuntime.test.mjs']);
+run('node', ['--import', 'tsx', '--test', 'tests/membershipWasmRuntime.test.mjs']);
+await rm(fixturePath, { force: true });
 
 console.log(`Membership WASM generated in ${path.relative(root, outputDir)}`);
