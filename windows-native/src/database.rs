@@ -3523,7 +3523,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(schema_version, 10);
+        assert_eq!(schema_version, 12);
         let registry_exists: bool = reopened
             .connection
             .query_row(
@@ -4260,7 +4260,7 @@ mod tests {
     }
 
     #[test]
-    fn local_schema_v10_tracks_inbound_cursors_outbound_acks_and_booking_conflicts() {
+    fn local_schema_v12_tracks_p2p_and_membership_storage() {
         let db = database();
         let outbox_sql: String = db
             .connection
@@ -4348,7 +4348,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 12);
         assert!(outbox_sql.contains("'conflict'"));
         assert!(
             entity_records_exists,
