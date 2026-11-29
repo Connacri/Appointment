@@ -161,7 +161,7 @@ Do not enable multi-device business writes until all of these pass:
 
 Until these gates pass, keep production P2P and multi-device business mutations fail-closed.
 
-## 7. Implementation status — 2026-11-29
+## 7. Implementation status — 2026-11-29 (historical snapshot; superseded by §8)
 
 The pure Rust evaluator is now implemented in `pake-core/src/membership_state.rs`. This section records implementation state; the normative rules above remain the protocol contract.
 
@@ -180,14 +180,14 @@ Verification on the membership evaluator code commit `5d9ba130b6168bfcffe7630402
 
 Still open:
 
-- No durable SQLite or IndexedDB membership event log, registry projection, conflict table or peer cursor. The required atomic inbound-page transaction is not implemented.
+- At the time of this historical snapshot, no durable membership repository existed. Windows SQLite persistence was added later and is documented in §8; IndexedDB membership parity remains open.
 - No Windows CNG/DPAPI or Android Keystore signing-key provider, no user-facing inviter/joiner workflow, and no authenticated Noise transport.
 - No durable ACK/retry, reconnect/anti-entropy, event-range repair, or portable membership recovery/checkpoint format.
 - No business-event replication or domain-specific conflict resolution for reservations, room inventory or finance. Those domains must not use LWW.
 - The versioned administrator-fork resolution event is intentionally absent; adding it requires a protocol version bump.
 - Cross-platform persisted conformance and physical LAN pairing/revocation tests remain mandatory.
 
-**Safety gate unchanged:** keep `SINGLE_DEVICE`. Do not enable production multi-device business writes until persistence, platform keys, authenticated transport and business invariants pass their acceptance gates.
+**Safety gate unchanged:** keep `SINGLE_DEVICE`. The later Windows SQLite slice does not close the IndexedDB, platform-key, authenticated-transport or business-invariant gates.
 
 
 ## 8. Current implementation delta — 2026-11-30 (main e46432c)
