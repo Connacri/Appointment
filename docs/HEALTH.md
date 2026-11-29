@@ -1,6 +1,6 @@
 # HEALTH.md — Engineering Health Scorecard
 
-Score: **88/100** (Refreshed: 2026-11-05)
+Score: **88/100** (legacy snapshot: 2026-11-05; not recalculated on 2026-11-29)
 
 > The previous score (100/100) was not evidence-based: it claimed “zero runtime bloat”
 > while the initial JS payload was 1.75 MB (494 kB gzip). The score is corrected here
@@ -187,3 +187,33 @@ verbatim. `scripts/verify-cardinfo.ts` → **31/31 green**.
 - Verified both updated files by reading them back; `opencode.json` parses as
   valid JSON. No application source, database, credentials or release workflow
   was changed. CI status was not checked as part of this configuration-only cleanup.
+
+
+## 2026-11-29 — CardLock evidence correction (supersedes the 2026-11-05 byte-layout claim)
+
+The 2026-11-05 note above incorrectly described the FloorCard byte layout as
+`[4] = floorNo` and `[7] = 0x80 | BldNo`. The current codec and
+`docs/PROUSB_SPECIFICATION.md` use the genuine FloorCard records (CardInfo IDs
+1384-1393): `[4..5] = 0x7F00`, `[6] = floorNo`, `[7] = plain BldNo`, and
+`[9] = 0xD0 | cardIndex`. The vendor manual confirms that FloorCard scope is
+one floor within one building; it does not define these raw bytes.
+
+The BuildingCard candidate remains `[4] = BldNo`, `[7] = 0x80 | BldNo`,
+`[9] = 0xC0 | cardIndex`, but it is **not verified against a genuine
+BuildingCard record or a physical lock**. The reported wrong/second-building
+scope issue is still open. Encoder read-back is not proof of lock behavior.
+The UI now asks for explicit confirmation and warns that a two-building
+physical test is required.
+
+The vendor manual also states that Emergency unlocks all locks and leaves them
+unlocked until cleared using the documented procedure. Appointment now warns
+before issuing Emergency. The 0x90 Special Card is not documented by the
+manufacturer: its 8-bit PIN marker is checked only by Appointment, not by lock
+firmware. The UI now labels it experimental and explicitly denies any access
+security guarantee.
+
+Source-backed operational details and the MDB recovery procedure are recorded
+in `docs/PROUSB_VENDOR_MANUAL_RECONCILIATION.md` and
+`docs/PROUSB_MDB_RECOVERY.md`. Unit tests validate encoder bytes and decoded
+scope only; the two-building lock test, Emergency-state test, and new-hotel
+recommissioning test remain physical acceptance gates.
