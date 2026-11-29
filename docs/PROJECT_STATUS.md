@@ -329,3 +329,14 @@ At the start of every new conversation or agent session:
 - Latest commits: `046d528` (release ZIP instructions) and `4ad3bf7` (release documentation).
 - The quality run for `62678e47` completed successfully. The Windows Native workflow for `10b68379` remained queued behind an earlier in-progress Windows runner at the last inspection; no Windows helper parser/build result is claimed yet. Production Release for `046d528` was pending. Follow-up CI for `4ad3bf72` was queued/in progress.
 - The helper itself has not been executed on the user's affected Windows installation. Keep the issue open until a clean Windows account with an intentionally inaccessible default TEMP path completes the install, then verify app launch and that pre-existing database files under `%LOCALAPPDATA%\\Connacri\\Appointment` are unchanged.
+
+
+### 2026-11-29 — CI recheck after v1.2.55
+
+- Latest observed release commit on main: `bee1b029c6545294764e426c2a6cea662d1d9b3a` (`v1.2.55`).
+- Quality Checks for commit `ef1cba3f` completed successfully (run `46243776330`): P2P mutation boundary, data contract, TypeScript, regression/i18n, production build, Android JNI tests/lint/audit, Windows native Rust format/tests/Clippy, PAKE core tests/lint/audit all passed.
+- Web Deploy for `ef1cba3f` passed its quality gate and built/uploaded the Pages artifact; the deploy step was still in progress at last inspection.
+- Windows Native (Rust) run `46243582675` for `10b68379` advanced from queue to the Windows runner and was still installing stable Rust; no result yet for PowerShell parser validation, Inno Setup packaging or EXE build.
+- Production Release run `46243744191` for `046d528e` was pending. This is not evidence that v1.2.55 contains a newly built Windows installer; the latest release tag/asset must be checked after the release workflow completes.
+- Membership implementation remains intentionally gated. The current Rust membership file is still the signed envelope codec/verifier only; the deterministic evaluator and durable stores specified in `docs/P2P_MEMBERSHIP_LEDGER.md` have not been implemented. No production multi-device writes are enabled.
+- The next safe engineering slice is the pure evaluator with deterministic DAG/actor-chain validation and explicit pending/fork outcomes, followed by signature verification against reconstructed historical administrator sets. Do not add persistence before the evaluator's semantics and conformance fixtures are stable.
