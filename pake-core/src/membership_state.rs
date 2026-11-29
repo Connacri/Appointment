@@ -1163,6 +1163,45 @@ mod tests {
         signed(MembershipEvent::from_draft(draft).unwrap(), b"root", signer)
     }
 
+    fn rotate_recovery(
+        actor_sequence: u64,
+        previous: [u8; 32],
+        frontier_entries: Vec<MembershipFrontierEntry>,
+        admins: &[TrustedMembershipKey],
+        signers: &[(&[u8], &SigningKey)],
+        recovery_public_key: [u8; 65],
+        recovery_proof_signer: &SigningKey,
+    ) -> MembershipEvent {
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::RotateRecovery,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: b"hotel".to_vec(),
+            actor_device_id: b"root".to_vec(),
+            actor_sequence,
+            previous_actor_event_id: Some(previous),
+            causal_frontier: frontier_entries,
+            admin_set_digest: membership_admin_set_digest(admins).unwrap(),
+            target_device_id: b"recovery-rotation".to_vec(),
+            target_public_key: None,
+            recovery_public_key: Some(recovery_public_key),
+            role: None,
+            capabilities: 0,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_010_000 + actor_sequence,
+            reason: b"rotate establishment recovery key".to_vec(),
+        };
+        let event = MembershipEvent::from_draft(draft).unwrap();
+        let proof: Signature = recovery_proof_signer.sign(&event.recovery_proof_bytes());
+        let mut event = event.with_recovery_proof(proof.to_bytes().into()).unwrap();
+        for (signer_id, key) in signers {
+            let signature: Signature = key.sign(&event.signing_bytes().unwrap());
+            event = event
+                .with_signature(signer_id.to_vec(), signature.to_bytes().into())
+                .unwrap();
+        }
+        event
+    }
+
     #[test]
     fn anchored_genesis_is_the_only_trust_root() {
         let (genesis, anchor, _, _) = genesis();
@@ -1694,5 +1733,175 @@ mod tests {
             .unwrap();
         assert_eq!(target.status, MembershipDeviceStatus::Revoked);
         assert_eq!(target.revocation_event_id, Some(*revoke_x.event_id()));
+    }
+
+    #[test]
+    fn remove_admin_then_rotate_recovery_is_permutation_stable() {
+        let (genesis, anchor, owner, _) = genesis();
+        let device_b = signing_key(71);
+        let next_recovery = signing_key(72);
+        let root_admin = TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: public_key(&owner),
+        };
+        let admit_b = admit(
+            2,
+            Some(*genesis.event_id()),
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let promote_b = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 3,
+            previous: Some(*admit_b.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 2)],
+            target_id: b"device-b",
+            target_key: public_key(&device_b),
+            admins: core::slice::from_ref(&root_admin),
+            signers: &[(b"root", &owner)],
+        });
+        let admins_before_removal = [
+            root_admin.clone(),
+            TrustedMembershipKey {
+                device_id: b"device-b".to_vec(),
+                public_key: public_key(&device_b),
+            },
+        ];
+        let remove_draft = MembershipEventDraft {
+            kind: MembershipEventKind::RemoveAdmin,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: b"hotel".to_vec(),
+            actor_device_id: b"root".to_vec(),
+            actor_sequence: 4,
+            previous_actor_event_id: Some(*promote_b.event_id()),
+            causal_frontier: alloc::vec![frontier(b"root", 3)],
+            admin_set_digest: membership_admin_set_digest(&admins_before_removal).unwrap(),
+            target_device_id: b"device-b".to_vec(),
+            target_public_key: None,
+            recovery_public_key: None,
+            role: Some(MembershipRole::Operator),
+            capabilities: 0,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_010_004,
+            reason: b"administrator role removed".to_vec(),
+        };
+        let remove_admin = signed(
+            MembershipEvent::from_draft(remove_draft).unwrap(),
+            b"root",
+            &owner,
+        );
+        let rotate = rotate_recovery(
+            5,
+            *remove_admin.event_id(),
+            alloc::vec![frontier(b"root", 4)],
+            core::slice::from_ref(&root_admin),
+            &[(b"root", &owner)],
+            public_key(&next_recovery),
+            &next_recovery,
+        );
+
+        let batches = [
+            alloc::vec![
+                rotate.clone(),
+                remove_admin.clone(),
+                promote_b.clone(),
+                admit_b.clone(),
+                genesis.clone(),
+            ],
+            alloc::vec![
+                genesis.clone(),
+                promote_b.clone(),
+                rotate.clone(),
+                admit_b.clone(),
+                remove_admin.clone(),
+            ],
+            alloc::vec![remove_admin.clone(), genesis, admit_b, rotate, promote_b,],
+        ];
+        let first = evaluate_membership_history(&batches[0], &anchor).unwrap();
+        for batch in batches.iter().skip(1) {
+            let result = evaluate_membership_history(batch, &anchor).unwrap();
+            assert_eq!(first.accepted_event_ids, result.accepted_event_ids);
+            assert_eq!(first.registry, result.registry);
+            assert_eq!(first.recovery_public_key, result.recovery_public_key);
+            assert_eq!(first.causal_frontier, result.causal_frontier);
+            assert_eq!(first.frontier_digest, result.frontier_digest);
+            assert_eq!(first.pending_events, result.pending_events);
+            assert_eq!(first.rejected_events, result.rejected_events);
+            assert_eq!(first.disputed_events, result.disputed_events);
+            assert_eq!(first.administrator_forks, result.administrator_forks);
+        }
+
+        assert_eq!(first.accepted_event_ids.len(), 5);
+        assert_eq!(first.registry.len(), 2);
+        assert_eq!(first.recovery_public_key, Some(public_key(&next_recovery)));
+        assert!(first.pending_events.is_empty());
+        assert!(first.rejected_events.is_empty());
+        assert!(first.disputed_events.is_empty());
+        let demoted = first
+            .registry
+            .iter()
+            .find(|device| device.device_id == b"device-b")
+            .unwrap();
+        assert_eq!(demoted.role, MembershipRole::Operator);
+    }
+
+    #[test]
+    fn recovery_rotation_requires_proof_from_the_new_recovery_key() {
+        let (genesis, anchor, owner, old_recovery) = genesis();
+        let device_b = signing_key(73);
+        let next_recovery = signing_key(74);
+        let root_admin = TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: public_key(&owner),
+        };
+        let admit_b = admit(
+            2,
+            Some(*genesis.event_id()),
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let promote_b = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 3,
+            previous: Some(*admit_b.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 2)],
+            target_id: b"device-b",
+            target_key: public_key(&device_b),
+            admins: core::slice::from_ref(&root_admin),
+            signers: &[(b"root", &owner)],
+        });
+        let admins = [
+            root_admin,
+            TrustedMembershipKey {
+                device_id: b"device-b".to_vec(),
+                public_key: public_key(&device_b),
+            },
+        ];
+        let invalid_rotation = rotate_recovery(
+            4,
+            *promote_b.event_id(),
+            alloc::vec![frontier(b"root", 3)],
+            &admins,
+            &[(b"root", &owner), (b"device-b", &device_b)],
+            public_key(&next_recovery),
+            &old_recovery,
+        );
+        let invalid_id = *invalid_rotation.event_id();
+        let result = evaluate_membership_history(
+            &[invalid_rotation, promote_b, genesis.clone(), admit_b],
+            &anchor,
+        )
+        .unwrap();
+
+        assert!(!result.accepted_event_ids.contains(&invalid_id));
+        assert!(result
+            .rejected_events
+            .iter()
+            .any(|event| event.event_id == invalid_id));
+        assert_eq!(result.recovery_public_key, Some(public_key(&old_recovery)));
     }
 }
