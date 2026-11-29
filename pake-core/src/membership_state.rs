@@ -1217,16 +1217,16 @@ mod tests {
             core::slice::from_ref(&root_admin),
             &owner,
         );
-        let promote_b = add_admin(
-            b"root",
-            5,
-            Some(*admit_y.event_id()),
-            alloc::vec![frontier(b"root", 4)],
-            b"device-b",
-            public_key(&device_b),
-            core::slice::from_ref(&root_admin),
-            &[(b"root", &owner)],
-        );
+        let promote_b = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 5,
+            previous: Some(*admit_y.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 4)],
+            target_id: b"device-b",
+            target_key: public_key(&device_b),
+            admins: core::slice::from_ref(&root_admin),
+            signers: &[(b"root", &owner)],
+        });
         let admins = [
             root_admin.clone(),
             TrustedMembershipKey {
