@@ -395,7 +395,7 @@ impl MembershipEvent {
                 .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
             let recovery_signature = Signature::from_slice(recovery_proof)
                 .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
-            if recovery_signature.normalize_s().is_some() {
+            if recovery_signature.clone().normalize_s() != recovery_signature {
                 return Err(MembershipError::InvalidSignature);
             }
             recovery_key
@@ -470,7 +470,7 @@ impl MembershipEvent {
                 .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
             let parsed = Signature::from_slice(&signature.signature)
                 .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
-            if parsed.normalize_s().is_some() {
+            if parsed.clone().normalize_s() != parsed {
                 return Err(MembershipError::InvalidSignature);
             }
             key.verify(&bytes, &parsed)
@@ -992,9 +992,9 @@ mod tests {
         // P-256 group order, big-endian. Replacing s with n-s creates the
         // mathematically equivalent but non-canonical high-S ECDSA form.
         const ORDER: [u8; 32] = [
-            0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
-            0xff, 0xff, 0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84,
-            0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+            0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2,
+            0xfc, 0x63, 0x25, 0x51,
         ];
         let mut bytes: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = signature.to_bytes().into();
         let mut borrow = 0i16;
@@ -1081,14 +1081,12 @@ mod tests {
         let recovery_key = signing_key(42);
         let admin_public_key = public_key(&key);
         let recovery_public_key = public_key(&recovery_key);
-        let event = MembershipEvent::from_draft(genesis_draft(
-            admin_public_key,
-            recovery_public_key,
-        ))
-        .unwrap();
+        let event =
+            MembershipEvent::from_draft(genesis_draft(admin_public_key, recovery_public_key))
+                .unwrap();
         let signature: Signature = key.sign(&event.signing_bytes().unwrap());
         let high_signature = high_s_signature(&signature);
-        assert!(high_signature.normalize_s().is_some());
+        assert_ne!(high_signature.clone().normalize_s(), high_signature);
         let event = event
             .with_signature(b"device-root".to_vec(), high_signature.to_bytes().into())
             .unwrap();
