@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -18,7 +18,6 @@ function run(command, args) {
   const result = spawnSync(command, args, {
     cwd: root,
     stdio: 'inherit',
-    shell: process.platform === 'win32',
   });
 
   if (result.error) {
@@ -32,7 +31,6 @@ function run(command, args) {
 const version = spawnSync('wasm-bindgen', ['--version'], {
   cwd: root,
   encoding: 'utf8',
-  shell: process.platform === 'win32',
 });
 
 if (version.error || version.status !== 0 || !version.stdout.includes('0.2.130')) {
@@ -65,5 +63,13 @@ run('wasm-bindgen', [
   'membership_wasm',
   path.relative(root, wasmFile),
 ]);
+
+for (const asset of ['membership_wasm.js', 'membership_wasm_bg.wasm']) {
+  const assetPath = path.join(outputDir, asset);
+  const assetInfo = await stat(assetPath).catch(() => undefined);
+  if (!assetInfo?.isFile() || assetInfo.size === 0) {
+    throw new Error(`wasm-bindgen did not generate a valid ${asset} asset`);
+  }
+}
 
 console.log(`Membership WASM generated in ${path.relative(root, outputDir)}`);
