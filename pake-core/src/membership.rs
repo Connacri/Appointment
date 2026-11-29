@@ -1183,8 +1183,8 @@ mod tests {
         )
         .unwrap();
 
-        let event = MembershipEvent::from_draft(genesis_draft(owner_public, recovery_public))
-            .unwrap();
+        let event =
+            MembershipEvent::from_draft(genesis_draft(owner_public, recovery_public)).unwrap();
         let owner_signature: Signature = owner.sign(&event.signing_bytes().unwrap());
         let event = event
             .with_signature(b"device-root".to_vec(), owner_signature.to_bytes().into())
