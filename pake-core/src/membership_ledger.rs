@@ -155,8 +155,7 @@ pub fn analyze_membership_history(
 
         if draft.actor_sequence == 1 {
             if draft.previous_actor_event_id.is_some() {
-                invalid_reason =
-                                Some(MembershipStructureError::PreviousActorEventMismatch);
+                invalid_reason = Some(MembershipStructureError::PreviousActorEventMismatch);
             }
         } else {
             let previous_sequence = draft.actor_sequence - 1;
@@ -170,7 +169,8 @@ pub fn analyze_membership_history(
                 match actor_sequences.get(&(draft.actor_device_id.clone(), previous_sequence)) {
                     Some(ids) if ids.len() == 1 => {
                         if ids[0] != previous_id {
-                            invalid_reason = Some(MembershipStructureError::PreviousActorEventMismatch);
+                            invalid_reason =
+                                Some(MembershipStructureError::PreviousActorEventMismatch);
                         } else {
                             event_dependencies.insert(previous_id);
                         }
