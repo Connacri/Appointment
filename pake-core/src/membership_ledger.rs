@@ -143,6 +143,7 @@ pub fn analyze_membership_history(
     let mut missing = Vec::<([u8; 32], MissingMembershipDependency)>::new();
     let mut rejected = Vec::new();
     let mut structurally_invalid = BTreeSet::new();
+    let mut blocked_by_fork = BTreeSet::new();
 
     for (id, event) in &event_by_id {
         let draft = event.draft();
@@ -173,7 +174,7 @@ pub fn analyze_membership_history(
                             event_dependencies.insert(previous_id);
                         }
                     }
-                    Some(_) => {}
+                    Some(_) => { blocked_by_fork.insert(*id); }
                     None => missing.push((
                         *id,
                         MissingMembershipDependency {
@@ -190,7 +191,7 @@ pub fn analyze_membership_history(
                 Some(ids) if ids.len() == 1 => {
                     event_dependencies.insert(ids[0]);
                 }
-                Some(_) => {}
+                Some(_) => { blocked_by_fork.insert(*id); }
                 None => missing.push((
                     *id,
                     MissingMembershipDependency {
@@ -215,6 +216,7 @@ pub fn analyze_membership_history(
         for id in event_by_id.keys() {
             if ready.contains(id)
                 || structurally_invalid.contains(id)
+                || blocked_by_fork.contains(id)
                 || forks.iter().any(|fork| fork.conflicting_event_ids.contains(id))
                 || missing.iter().any(|(event_id, _)| event_id == id)
             {
@@ -244,6 +246,7 @@ pub fn analyze_membership_history(
         .copied()
         .collect::<Vec<_>>();
     missing.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+    missing.dedup();
     rejected.sort_by_key(|entry| entry.event_id);
 
     Ok(MembershipLedgerAnalysis {
