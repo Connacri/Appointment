@@ -172,7 +172,9 @@ pub fn analyze_membership_history(
                             event_dependencies.insert(previous_id);
                         }
                     }
-                    Some(_) => { blocked_by_fork.insert(*id); }
+                    Some(_) => {
+                    blocked_by_fork.insert(*id);
+                }
                     None => missing.push((
                         *id,
                         MissingMembershipDependency {
@@ -202,7 +204,10 @@ pub fn analyze_membership_history(
 
         if let Some(reason) = invalid_reason {
             structurally_invalid.insert(*id);
-            rejected.push(RejectedMembershipEvent { event_id: *id, reason });
+            rejected.push(RejectedMembershipEvent {
+                event_id: *id,
+                reason,
+            });
         }
         dependencies.insert(*id, event_dependencies);
     }
@@ -215,12 +220,16 @@ pub fn analyze_membership_history(
             if ready.contains(id)
                 || structurally_invalid.contains(id)
                 || blocked_by_fork.contains(id)
-                || forks.iter().any(|fork| fork.conflicting_event_ids.contains(id))
+                || forks
+                    .iter()
+                    .any(|fork| fork.conflicting_event_ids.contains(id))
                 || missing.iter().any(|(event_id, _)| event_id == id)
             {
                 continue;
             }
-            let Some(deps) = dependencies.get(id) else { continue; };
+            let Some(deps) = dependencies.get(id) else {
+                continue;
+            };
             if deps.iter().all(|dependency| ready.contains(dependency)) {
                 newly_ready.push(*id);
             }
@@ -285,11 +294,15 @@ mod tests {
             pake_transcript_hash: None,
             issued_at_ms: sequence + 1,
             reason: Vec::new(),
-        }).unwrap()
+        })
+        .unwrap()
     }
 
     fn frontier(device: &[u8], sequence: u64) -> MembershipFrontierEntry {
-        MembershipFrontierEntry { device_id: device.to_vec(), sequence }
+        MembershipFrontierEntry {
+            device_id: device.to_vec(),
+            sequence,
+        }
     }
 
     #[test]
@@ -304,14 +317,28 @@ mod tests {
         );
         let independent = change_role(b"admin-b", 1, None, Vec::new(), b"device-z");
 
-        let analysis = analyze_membership_history(&[second.clone(), independent.clone(), first.clone()]).unwrap();
+        let analysis =
+            analyze_membership_history(&[second.clone(), independent.clone(), first.clone()])
+                .unwrap();
         assert_eq!(analysis.structurally_ready_event_ids.len(), 3);
-        let first_position = analysis.structurally_ready_event_ids.iter().position(|id| id == first.event_id()).unwrap();
-        let second_position = analysis.structurally_ready_event_ids.iter().position(|id| id == second.event_id()).unwrap();
+        let first_position = analysis
+            .structurally_ready_event_ids
+            .iter()
+            .position(|id| id == first.event_id())
+            .unwrap();
+        let second_position = analysis
+            .structurally_ready_event_ids
+            .iter()
+            .position(|id| id == second.event_id())
+            .unwrap();
         assert!(first_position < second_position);
 
-        let permuted = analyze_membership_history(&[first.clone(), second.clone(), independent]).unwrap();
-        assert_eq!(analysis.structurally_ready_event_ids, permuted.structurally_ready_event_ids);
+        let permuted =
+            analyze_membership_history(&[first.clone(), second.clone(), independent]).unwrap();
+        assert_eq!(
+            analysis.structurally_ready_event_ids,
+            permuted.structurally_ready_event_ids
+        );
     }
 
     #[test]
@@ -362,7 +389,10 @@ mod tests {
     fn identical_delivery_is_idempotently_collapsed() {
         let event = change_role(b"admin-a", 1, None, Vec::new(), b"device-x");
         let analysis = analyze_membership_history(&[event.clone(), event.clone()]).unwrap();
-        assert_eq!(analysis.structurally_ready_event_ids, alloc::vec![*event.event_id()]);
+        assert_eq!(
+            analysis.structurally_ready_event_ids,
+            alloc::vec![*event.event_id()]
+        );
         assert!(analysis.actor_chain_forks.is_empty());
     }
 }
