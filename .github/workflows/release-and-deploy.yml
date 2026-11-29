@@ -213,6 +213,9 @@ jobs:
       - name: Install Node dependencies
         uses: ./.github/actions/npm-install
 
+      - name: Setup Membership WASM toolchain
+        uses: ./.github/actions/build-membership-wasm
+
       - name: Build Web Production Assets (relative base for WebView)
         run: npm run build
         env:
