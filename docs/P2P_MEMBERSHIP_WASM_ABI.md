@@ -2,7 +2,7 @@
 
 Status: implemented in `pake-core/membership-wasm`; Rust unit tests, Clippy and the
 `wasm32-unknown-unknown` target are part of the required CI checks. This document is
-the wire contract for a future TypeScript adapter. It does not enable production P2P.
+the wire contract for the TypeScript adapter. It does not enable production P2P.
 
 ## Runtime boundary
 
@@ -18,6 +18,21 @@ platform private key, PAKE PIN, PAKE scalar, session key or transport access.
 
 Only public trust-anchor fields and canonical signed membership events cross the
 boundary. Private signing keys remain in their platform providers.
+
+## Browser build and lazy loading
+
+The production build runs `scripts/build-membership-wasm.mjs`, which compiles
+`appointment-membership-wasm` for `wasm32-unknown-unknown` and generates the
+`wasm-bindgen --target web` assets under `public/wasm/membership`. The generated
+assets are build outputs and are not committed. CI provisions Rust stable, the
+WASM target and the pinned `wasm-bindgen-cli 0.2.130` through
+`.github/actions/build-membership-wasm`.
+
+`src/services/p2p/membershipWasm.ts` exposes `loadMembershipWasm()`. It dynamically
+imports the generated module only when called, shares one initialization promise,
+checks ABI version 1 and clears a failed promise so transient load errors can be
+retried. This loader is not yet the request/response codec and no production
+membership flow calls it yet.
 
 ## Integer and length encoding
 
@@ -164,4 +179,4 @@ and checks stable error responses for unsupported versions and trailing bytes.
 The Rust workspace CI runs native tests/Clippy and compiles
 `appointment-membership-wasm` for `wasm32-unknown-unknown`.
 
-A JavaScript IndexedDB adapter and browser runtime loading path are not yet implemented.
+The lazy TypeScript loader and production asset-generation path are implemented. The strict TypeScript binary codec, actual browser invocation and cross-target fixture parity remain open; IndexedDB membership persistence is not implemented.
