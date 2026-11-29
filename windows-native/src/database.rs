@@ -25,8 +25,14 @@ pub struct BookingConflictResolutionCommand<'a> {
 mod database_entities;
 #[path = "database_p2p.rs"]
 mod database_p2p;
+#[path = "database_membership.rs"]
+mod database_membership;
 pub use database_entities::{LocalEntityDelete, LocalEntityMutation};
 pub use database_p2p::{NewP2pEvent, P2pEventLogEntry, P2pOutboundPage};
+pub use database_membership::{
+    MembershipAnchorSource, MembershipApplyReport, MembershipApplyStatus,
+    MembershipInboundBatch, MembershipRegistryEntry, MembershipStoredSnapshot,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutboxEntry {
@@ -204,7 +210,7 @@ fn backup_before_migration_if_needed(
     Ok(Some(backup_path))
 }
 
-const CURRENT_SCHEMA_VERSION: i64 = 10;
+const CURRENT_SCHEMA_VERSION: i64 = 11;
 const MAX_P2P_EVENT_BYTES: usize = 1024 * 1024;
 const MAX_P2P_BATCH_BYTES: usize = 4 * 1024 * 1024;
 
@@ -368,6 +374,7 @@ impl PmsDatabase {
         database_p2p::migrate_v8(&self.connection)?;
         database_p2p::migrate_v9(&self.connection)?;
         database_p2p::migrate_v10(&self.connection)?;
+        database_membership::migrate_v11(&self.connection)?;
         Ok(())
     }
 
