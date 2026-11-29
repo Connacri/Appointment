@@ -1014,7 +1014,7 @@ class LockManager {
       type: 'special',
       cardIndex: 9,
       roomNumber: params.roomNumber,
-      holderName: `${params.holderName} (🔐 Spéciale - ${params.specialDescription || 'Accès Restreint'})`,
+      holderName: `${params.holderName} (0x90 expérimental - ${params.specialDescription || 'PIN applicatif'})`,
       operator: params.operator,
       issuedAt: new Date().toISOString(),
       status: 'active',
