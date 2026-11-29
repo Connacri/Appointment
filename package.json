@@ -14,7 +14,9 @@
     "i18n:check": "node --import tsx scripts/check-i18n.ts",
     "typecheck": "tsc --noEmit",
     "data-contract:check": "node scripts/verify-data-contract.mjs",
-    "p2p:check": "node scripts/check-p2p-mutation-boundaries.mjs"
+    "p2p:check": "node scripts/check-p2p-mutation-boundaries.mjs",
+    "prebuild": "npm run p2p:wasm:build",
+    "p2p:wasm:build": "node scripts/build-membership-wasm.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.95.0",
