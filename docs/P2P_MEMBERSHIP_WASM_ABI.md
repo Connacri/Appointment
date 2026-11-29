@@ -183,4 +183,4 @@ and checks stable error responses for unsupported versions and trailing bytes.
 The Rust workspace CI runs native tests/Clippy and compiles
 `appointment-membership-wasm` for `wasm32-unknown-unknown`.
 
-The lazy TypeScript loader and production asset-generation path are implemented. The strict TypeScript binary codec and thin adapter are implemented and covered by Node regression tests. Actual browser invocation and cross-target fixture parity remain open; IndexedDB membership persistence is not implemented.
+The lazy TypeScript loader and production asset-generation path are implemented. The strict TypeScript binary codec and thin adapter are implemented. A deterministic Rust-signed Genesis request is generated during the build, evaluated by the generated WASM module in Node, and decoded by the TypeScript codec; all four runtime smoke/conformance tests pass. Actual browser/WebView loader invocation remains open; IndexedDB membership persistence is not implemented.
