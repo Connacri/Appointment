@@ -220,4 +220,40 @@ mod tests {
             .unwrap();
         assert_eq!(tables, 6);
     }
+    #[test]
+    fn migration_preserves_multiple_events_at_the_same_actor_sequence() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
+                 INSERT INTO schema_migrations(version) VALUES (10);",
+            )
+            .unwrap();
+
+        migrate_v11(&connection).unwrap();
+
+        for event_id in [[0x11u8; 32], [0x22u8; 32]] {
+            connection
+                .execute(
+                    "INSERT INTO membership_events(
+                       workspace_id,establishment_id,event_id,actor_device_id,
+                       actor_sequence,event_kind,canonical_envelope,evaluation_status
+                     ) VALUES ('workspace','hotel',?1,'device-a',7,2,X'01','pending')",
+                    rusqlite::params![event_id.as_slice()],
+                )
+                .unwrap();
+        }
+
+        let fork_evidence: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM membership_events
+                 WHERE workspace_id='workspace' AND establishment_id='hotel'
+                   AND actor_device_id=X'6465766963652d61' AND actor_sequence=7",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(fork_evidence, 2);
+    }
+
 }
