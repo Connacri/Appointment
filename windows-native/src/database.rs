@@ -3579,7 +3579,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(schema_version, 10);
+        assert_eq!(schema_version, 12);
     }
 
     #[test]
