@@ -757,6 +757,10 @@ export const ProUsbLockSystemView: React.FC = () => {
   };
 
   const handleIssueStaffCard = async () => {
+    if (selectedStaffType === 'special') {
+      setShowSpecialCardModal(true);
+      return;
+    }
     if (selectedStaffType === 'emergency' && !window.confirm('ATTENTION : Emergency déverrouille toutes les serrures et les laisse déverrouillées jusqu’à annulation selon la procédure fabricant. Continuer ?')) return;
     if (selectedStaffType === 'building' && !window.confirm('BuildingCard ciblée sur BldNo=' + staffBuildingNo + '. Le codage binaire bâtiment n’est pas encore validé sur serrure physique. Testez une serrure du bâtiment ciblé et une serrure d’un autre bâtiment avant diffusion. Continuer ?')) return;
     const cardTitle = 'Carte de Fonction · ' + selectedStaffType.toUpperCase() + ' (' + staffHolderName + ')';
@@ -874,7 +878,7 @@ export const ProUsbLockSystemView: React.FC = () => {
         setCardResult({
           success: true,
           title: 'Carte 0x90 expérimentale émise — ne pas utiliser comme protection d’accès',
-          message: `Carte 0x90 écrite et relue pour la chambre ${specialRoomNumber} (${specialPurpose}). Le PIN est vérifié par Appointment à la lecture ; la serrure doit être testée pour confirmer le support firmware. L’expiration est suivie localement et n’est pas garantie par la trame spéciale.`,
+          message: `Carte 0x90 écrite et relue pour la chambre ${specialRoomNumber} (${specialPurpose}). Le PIN est un marqueur 8 bits vérifié uniquement par Appointment ; la serrure ne l’authentifie pas. Le manuel proUSB ne documente pas cette famille et aucune isolation physique n’est garantie. L’expiration est locale.`,
           details: [
             { label: 'Chambre Spéciale', value: specialRoomNumber },
             { label: 'Titulaire', value: specialHolderName },
@@ -1040,7 +1044,8 @@ export const ProUsbLockSystemView: React.FC = () => {
       | 'building'
       | 'emergency'
   ) => {
-    if ((step === 'reset' || step === 'hard_reset') && !window.confirm('ATTENTION : cette carte intervient dans la reconfiguration de la serrure. La procédure fabricant de réinitialisation peut effacer les données et autorisations de la serrure. Continuez uniquement si les données sont sauvegardées et la reprogrammation complète planifiée.')) return;
+    if ((step === 'reset' || step === 'hard_reset') && !window.confirm('ATTENTION : cette carte intervient dans la reconfiguration de la serrure. La procédure fabricant de réinitialisation peut effacer les données et autorisations de la serrure. Conservez la carte système séparément et continuez uniquement si les données sont sauvegardées et la reprogrammation complète planifiée.')) return;
+    if ((step === 'reset' || step === 'hard_reset') && universalSystemCard && !window.confirm('Vous émettez une carte système universelle. Elle peut être reconnue par des serrures d’autres établissements selon leur état de configuration. Confirmez-vous l’émission ?')) return;
     if (step === 'emergency' && !window.confirm('ATTENTION : Emergency déverrouille toutes les serrures et les laisse déverrouillées jusqu’à annulation selon la procédure fabricant. Confirmez-vous cette opération ?')) return;
     if (step === 'building' && !window.confirm('BuildingCard ciblée sur BldNo=' + commissionBuilding + '. Le codage binaire bâtiment doit encore être validé sur serrure physique. Testez une serrure du bâtiment sélectionné et une serrure d’un autre bâtiment avant diffusion. Continuer ?')) return;
     const cardTitle = 'Carte de Mise en Service · ' + step.toUpperCase() + (commissionRoom ? ' (Chambre ' + commissionRoom + ')' : '');
@@ -1066,11 +1071,11 @@ export const ProUsbLockSystemView: React.FC = () => {
         });
 
         updateProgress(90, "Vérification des paramètres serrure...");
-        showToast('success', `Carte de mise en service (${step.toUpperCase()}) émise avec succès !`);
+        showToast('success', `Carte ${step.toUpperCase()} écrite et relue par l’encodeur. Vérification sur serrure physique requise.`);
         setCardResult({
           success: true,
           title: `Carte de mise en service (${step.toUpperCase()}) encodée`,
-          message: 'La carte est prête. Présentez-la à la serrure pour la configurer.',
+          message: 'La relecture de l’encodeur confirme les octets écrits, pas le comportement de la serrure. Présentez la carte à une serrure de test et vérifiez le résultat avant déploiement.',
           details: [
             { label: 'Type', value: step.toUpperCase() },
             { label: 'Trame (hex)', value: newCard.rawHex },
