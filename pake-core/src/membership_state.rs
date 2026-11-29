@@ -652,7 +652,15 @@ fn derive_state(
             }
             let left_kind = left_event.draft().kind;
             let right_kind = right_event.draft().kind;
-            if left_kind == MembershipEventKind::RevokeDevice && is_device_mutation(right_kind) {
+            if left_kind == MembershipEventKind::RevokeDevice
+                && right_kind == MembershipEventKind::RevokeDevice
+            {
+                // Concurrent revocations are idempotent: retain both signed events,
+                // but project the terminal revoked state only once.
+                skipped.insert(*right);
+            } else if left_kind == MembershipEventKind::RevokeDevice
+                && is_device_mutation(right_kind)
+            {
                 skipped.insert(*right);
             } else if right_kind == MembershipEventKind::RevokeDevice
                 && is_device_mutation(left_kind)
@@ -1284,6 +1292,89 @@ mod tests {
                 .role,
             MembershipRole::Administrator
         );
+    }
+
+    #[test]
+    fn concurrent_revocations_are_idempotent_and_keep_both_events() {
+        let (genesis, anchor, owner, _) = genesis();
+        let device_b = signing_key(51);
+        let device_x = signing_key(52);
+        let root_admin = TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: public_key(&owner),
+        };
+        let admit_x = admit(
+            2,
+            Some(*genesis.event_id()),
+            b"device-x",
+            public_key(&device_x),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let admit_b = admit(
+            3,
+            Some(*admit_x.event_id()),
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let promote_b = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 4,
+            previous: Some(*admit_b.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 3)],
+            target_id: b"device-b",
+            target_key: public_key(&device_b),
+            admins: core::slice::from_ref(&root_admin),
+            signers: &[(b"root", &owner)],
+        });
+        let admins = [
+            root_admin,
+            TrustedMembershipKey {
+                device_id: b"device-b".to_vec(),
+                public_key: public_key(&device_b),
+            },
+        ];
+        let revoke_root = revoke(5, *promote_b.event_id(), b"device-x", &admins, &owner);
+        let revoke_b = {
+            let draft = MembershipEventDraft {
+                kind: MembershipEventKind::RevokeDevice,
+                workspace_id: b"workspace".to_vec(),
+                establishment_id: b"hotel".to_vec(),
+                actor_device_id: b"device-b".to_vec(),
+                actor_sequence: 1,
+                previous_actor_event_id: None,
+                causal_frontier: alloc::vec![frontier(b"root", 4)],
+                admin_set_digest: membership_admin_set_digest(&admins).unwrap(),
+                target_device_id: b"device-x".to_vec(),
+                target_public_key: None,
+                recovery_public_key: None,
+                role: None,
+                capabilities: 0,
+                pake_transcript_hash: None,
+                issued_at_ms: 1_795_000_005_001,
+                reason: b"device retired".to_vec(),
+            };
+            signed(
+                MembershipEvent::from_draft(draft).unwrap(),
+                b"device-b",
+                &device_b,
+            )
+        };
+        let result = evaluate_membership_history(
+            &[revoke_b.clone(), revoke_root.clone(), genesis, admit_x, admit_b, promote_b],
+            &anchor,
+        )
+        .unwrap();
+        assert!(result.accepted_event_ids.contains(revoke_root.event_id()));
+        assert!(result.accepted_event_ids.contains(revoke_b.event_id()));
+        let target = result
+            .registry
+            .iter()
+            .find(|device| device.device_id == b"device-x")
+            .unwrap();
+        assert_eq!(target.status, MembershipDeviceStatus::Revoked);
     }
 
     #[test]
