@@ -73,14 +73,15 @@ jobs:
       - name: Validate temp-safe installer launcher syntax
         shell: pwsh
         run: |
+          $tokens = $null
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile(
-            "installer\\Install-With-Temp-Fallback.ps1",
-            [ref]$null,
+            "installer\Install-With-Temp-Fallback.ps1",
+            [ref]$tokens,
             [ref]$errors
           ) | Out-Null
           if ($errors.Count -gt 0) { throw ($errors | Out-String) }
-          if (-not (Test-Path "installer\\Install-Appointment.cmd")) { throw "Installer launcher is missing." }
+          if (-not (Test-Path "installer\Install-Appointment.cmd")) { throw "Installer launcher is missing." }
 
       - name: Build installer
         shell: pwsh
