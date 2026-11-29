@@ -12,6 +12,7 @@ strip = true
 panic = "abort"
 
 [dependencies]
+blake2 = "0.10"
 appointment-pake-core = { path = "../pake-core" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
