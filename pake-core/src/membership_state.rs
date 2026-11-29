@@ -1106,8 +1106,8 @@ mod tests {
         other_scope_draft.workspace_id = b"other-workspace".to_vec();
         let other_scope = MembershipEvent::from_draft(other_scope_draft).unwrap();
 
-        let result = evaluate_membership_history(&[other_scope.clone(), genesis.clone()], &anchor)
-            .unwrap();
+        let result =
+            evaluate_membership_history(&[other_scope.clone(), genesis.clone()], &anchor).unwrap();
         assert_eq!(result.accepted_event_ids, alloc::vec![*genesis.event_id()]);
         assert!(result.rejected_events.iter().any(|event| {
             event.event_id == *other_scope.event_id()
