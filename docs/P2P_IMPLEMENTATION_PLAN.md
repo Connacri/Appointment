@@ -705,3 +705,14 @@ This is a design contract only. The membership event DAG evaluator, versioned ad
 resolution event, durable event logs/derived registries/peer cursors and secure platform signing
 providers remain unimplemented. Do not treat the specification or the existing P-256 envelope
 verifier as production membership authorization.
+
+
+## 2026-11-29 — structural membership analyzer implementation slice
+
+The first pure Rust structural analyzer is now implemented in `pake-core/src/membership_ledger.rs` and exported by `pake-core/src/lib.rs`. It accepts a bounded unordered event batch, verifies canonical unsigned event-ID integrity through `signing_bytes()`, collapses identical deliveries, reports actor-sequence forks without selecting a winner, reports missing exact causal dependencies, rejects malformed previous-actor structure, keeps fork descendants pending and returns deterministic topological order.
+
+Regression tests cover input permutation, missing dependencies, actor-chain forks, fork descendants and duplicate delivery. This closes only the structural-DAG subtask. It does not close the membership evaluator or authorization phase: no historical administrator-set reconstruction, event-kind transition semantics, signature/quorum validation at each causal frontier, revocation/recovery state, administrator-fork resolution event, or durable registry/log exists yet.
+
+CI correction: Clippy found a cloned one-element slice in a test; it was replaced with `core::slice::from_ref` in commit `a4f6779e`. The exact-head PAKE Core run `46244595193` and Quality Checks run `46244595132` must finish green before this slice is considered verified. Windows Native, Windows PAKE, Android ABI, Web Deploy and Production Release are also tracked on that head. Do not claim artifact publication until the release run succeeds.
+
+Immediate next implementation slice after CI: create pure, replayable membership-state types and fixtures for Genesis/AdmitDevice/ChangeRole/RevokeDevice/RotateRecovery/AddAdmin/RemoveAdmin. Reconstruct the active administrator set at each event's exact causal frontier, call the existing `MembershipEvent::verify_signatures` only with that reconstructed set, and classify pending, accepted, disputed, rejected and frozen outcomes explicitly. Do not implement the versioned administrator-fork resolution kind without a protocol version bump. Keep persistence and business writes gated until replay semantics pass adversarial permutation/fork/revocation tests.
