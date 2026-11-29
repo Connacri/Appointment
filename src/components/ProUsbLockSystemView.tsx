@@ -869,7 +869,7 @@ export const ProUsbLockSystemView: React.FC = () => {
           specialDescription: specialPurpose,
           validityDays: specialValidityDays,
         });
-        updateProgress(90, "Vérification de l'isolation d'accès...");
+        updateProgress(90, "Relecture des octets par l'encodeur (sans validation firmware)...");
         showToast('success', 'Carte 0x90 expérimentale écrite et relue. Le marqueur PIN reste applicatif et non sécurisé par la serrure.');
         setCardResult({
           success: true,
@@ -878,7 +878,7 @@ export const ProUsbLockSystemView: React.FC = () => {
           details: [
             { label: 'Chambre Spéciale', value: specialRoomNumber },
             { label: 'Titulaire', value: specialHolderName },
-            { label: 'Protection', value: 'Marqueur PIN 8 bits — non certifié comme protection cryptographique matérielle' },
+            { label: 'Sécurité', value: 'Aucune protection firmware — marqueur PIN applicatif 8 bits uniquement' },
             { label: 'Usage / Motif', value: specialPurpose },
             { label: 'Validité locale', value: `${record.validUntil} (non garantie par le firmware)` },
             { label: 'Trame (Hex)', value: record.rawHex },
@@ -891,7 +891,7 @@ export const ProUsbLockSystemView: React.FC = () => {
       showToast('error', `Erreur : ${err.message}`);
       setCardResult({
         success: false,
-        title: "Échec de l'écriture de la Carte Spéciale",
+        title: "Échec de l'écriture de la carte 0x90 expérimentale",
         message: err.message,
         details: [{ label: 'Chambre', value: specialRoomNumber }],
       });
@@ -1843,7 +1843,7 @@ export const ProUsbLockSystemView: React.FC = () => {
                 className="px-3.5 py-2 bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-700 hover:to-rose-700 text-white font-bold rounded-xl text-xs shadow-md transition flex items-center gap-2 cursor-pointer"
               >
                 <KeyRound size={15} />
-                <span>🔐 Créer Carte Spéciale (avec mot de passe)</span>
+                <span>Créer carte 0x90 expérimentale (PIN logiciel)</span>
               </button>
             </div>
 
@@ -1853,7 +1853,7 @@ export const ProUsbLockSystemView: React.FC = () => {
                 { type: 'master' as const, label: 'Master (Passe Général Tous Bâtiments)', icon: Lock },
                 { type: 'floor' as const, label: 'Étage (Propre au Bâtiment)', icon: Layers },
                 { type: 'building' as const, label: 'Bâtiment Spécifique', icon: Building },
-                { type: 'special' as const, label: '🔐 Spéciale (Mot de passe)', icon: KeyRound },
+                { type: 'special' as const, label: '0x90 expérimentale (PIN logiciel)', icon: KeyRound },
                 { type: 'emergency' as const, label: 'Urgence (Pompiers)', icon: Flame },
                 { type: 'group' as const, label: 'Groupe', icon: UserCheck },
                 { type: 'checkout' as const, label: 'Check-Out Annulation', icon: Unlock },
@@ -1964,18 +1964,18 @@ export const ProUsbLockSystemView: React.FC = () => {
                 <div className="md:col-span-2 p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-xl space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="font-bold text-amber-900 dark:text-amber-200">
-                      Carte Spéciale Protégée par Mot de Passe
+                      Carte 0x90 expérimentale — PIN applicatif
                     </span>
                     <button
                       type="button"
                       onClick={() => setShowSpecialCardModal(true)}
                       className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs cursor-pointer"
                     >
-                      Ouvrir Assistant Sécurisé
+                      Ouvrir l’assistant expérimental
                     </button>
                   </div>
                   <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                    Cette carte est réservée à une chambre spéciale et est isolée de tous les autres passes maîtres, étages et bâtiments.
+                    Cette extension 0x90 n’est pas documentée par le fabricant. Le PIN est un marqueur 8 bits vérifié uniquement par Appointment ; il n’est pas contrôlé par la serrure et ne garantit aucune isolation d’accès.
                   </p>
                 </div>
               )}
@@ -3510,7 +3510,7 @@ export const ProUsbLockSystemView: React.FC = () => {
         )}
       </div>
 
-      {/* MODAL: CRÉATION CARTE SPÉCIALE AVEC MOT DE PASSE */}
+      {/* MODAL: CRÉATION CARTE 0x90 EXPÉRIMENTALE */}
       {showSpecialCardModal && (
         <div
           className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-xs overflow-y-auto pms-modal-backdrop"
@@ -3527,7 +3527,7 @@ export const ProUsbLockSystemView: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="font-extrabold text-sm leading-tight">
-                    Création d'une Carte Spéciale (avec mot de passe)
+                    Création d’une carte 0x90 expérimentale (PIN logiciel)
                   </h3>
                   <p className="text-[11px] text-amber-100">
                     Carte spéciale 0x90 · PIN vérifié dans Appointment ; compatibilité serrure à confirmer
@@ -3555,12 +3555,10 @@ export const ProUsbLockSystemView: React.FC = () => {
               <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/80 rounded-xl text-amber-900 dark:text-amber-200 text-[11px] space-y-1">
                 <div className="font-bold flex items-center gap-1.5">
                   <ShieldCheck size={14} className="text-amber-600" />
-                  <span>Isolation Totale & Sécurité Renforcée</span>
+                  <span>Limites de sécurité du format 0x90</span>
                 </div>
                 <p className="leading-relaxed">
-                  Cette carte est réservée à une chambre spéciale et est <strong>strictement isolée</strong> :
-                  elle ne peut être ouverte ni par les passes maîtres généraux, ni par les cartes bâtiments,
-                  ni par les cartes étages, ni par les cartes urgences ou pompiers.
+                  Le format 0x90 n’est pas présent dans le manuel proUSB. Le PIN est un marqueur 8 bits vérifié uniquement par Appointment ; <strong>la serrure ne l’authentifie pas</strong> et aucune isolation physique n’est garantie.
                 </p>
               </div>
 
@@ -3585,10 +3583,10 @@ export const ProUsbLockSystemView: React.FC = () => {
                 </select>
               </div>
 
-              {/* Security Password / PIN */}
+              {/* PIN applicatif (marqueur 8 bits) */}
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
-                  <span>Mot de passe / Code PIN de la Carte Spéciale *</span>
+                  <span>PIN applicatif (marqueur 8 bits) *</span>
                   <span className="text-[10px] text-rose-500 font-semibold">Min. 4 caractères</span>
                 </label>
                 <input
@@ -3596,7 +3594,7 @@ export const ProUsbLockSystemView: React.FC = () => {
                   required
                   value={specialPin}
                   onChange={(e) => setSpecialPin(e.target.value)}
-                  placeholder="Entrez le mot de passe confidentiel (Ex: 8844 ou secret2026)"
+                  placeholder="PIN applicatif (4 caractères minimum)"
                   className="w-full p-2.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/30 dark:bg-slate-850 font-mono text-xs font-bold text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500"
                 />
                 <span className="text-[10px] text-slate-400 mt-1 block">
@@ -3666,7 +3664,7 @@ export const ProUsbLockSystemView: React.FC = () => {
                   className="px-5 py-2 bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-700 hover:to-rose-700 text-white font-bold rounded-xl shadow-md transition flex items-center gap-2 cursor-pointer disabled:opacity-75"
                 >
                   <ShieldCheck size={16} />
-                  <span>Encoder la Carte Spéciale</span>
+                  <span>Écrire la carte 0x90 expérimentale</span>
                 </button>
               </div>
             </form>
