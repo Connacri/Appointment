@@ -178,7 +178,6 @@ pub(super) fn migrate_v11(connection: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-
 /// Additive migration for retaining same-ID/different-envelope equivocation evidence.
 pub(super) fn migrate_v12(connection: &Connection) -> rusqlite::Result<()> {
     let applied: bool = connection.query_row(
@@ -209,16 +208,15 @@ pub(super) fn migrate_v12(connection: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-
 use blake2::{Blake2s256, Digest};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::PmsDatabase;
 use appointment_pake_core::{
-    evaluate_membership_history, MembershipDeviceStatus, MembershipEvent,
-    MembershipEvaluation, MembershipEvaluationError, MembershipFrontierEntry,
-    TrustedGenesisAnchor, MAX_MEMBERSHIP_EVENT_LENGTH,
+    evaluate_membership_history, MembershipDeviceStatus, MembershipEvaluation,
+    MembershipEvaluationError, MembershipEvent, MembershipFrontierEntry, TrustedGenesisAnchor,
+    MAX_MEMBERSHIP_EVENT_LENGTH,
 };
 
 const MAX_MEMBERSHIP_PAGE_EVENTS: usize = 500;
@@ -241,15 +239,23 @@ fn source_from_db(value: &str) -> Result<MembershipAnchorSource, String> {
 }
 
 fn check_scope(tx: &Transaction<'_>, workspace: &str, establishment: &str) -> Result<(), String> {
-    if workspace.trim().is_empty() || establishment.trim().is_empty()
-        || workspace.len() > 256 || establishment.len() > 256 {
+    if workspace.trim().is_empty()
+        || establishment.trim().is_empty()
+        || workspace.len() > 256
+        || establishment.len() > 256
+    {
         return Err("Membership scope is empty or exceeds its bound.".into());
     }
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id=?1)",
-        params![workspace], |row| row.get(0),
-    ).map_err(|e| e.to_string())?;
-    if !exists { return Err("Membership workspace does not exist.".into()); }
+    let exists: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id=?1)",
+            params![workspace],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !exists {
+        return Err("Membership workspace does not exist.".into());
+    }
     Ok(())
 }
 
@@ -270,21 +276,31 @@ fn conflict_key(kind: &str, ids: &[[u8; 32]]) -> [u8; 32] {
     let mut h = Blake2s256::new();
     h.update(b"APPOINTMENT-MEMBERSHIP-CONFLICT-V1");
     h.update(kind.as_bytes());
-    for id in ids { h.update(id); }
+    for id in ids {
+        h.update(id);
+    }
     h.finalize().into()
 }
 
 fn store_conflict(
-    tx: &Transaction<'_>, workspace: &str, establishment: &str, kind: &str,
-    ids: &[[u8; 32]], frontier: &[MembershipFrontierEntry],
+    tx: &Transaction<'_>,
+    workspace: &str,
+    establishment: &str,
+    kind: &str,
+    ids: &[[u8; 32]],
+    frontier: &[MembershipFrontierEntry],
 ) -> Result<(), String> {
-    if ids.is_empty() { return Ok(()); }
+    if ids.is_empty() {
+        return Ok(());
+    }
     let mut ids = ids.to_vec();
     ids.sort_unstable();
     ids.dedup();
     let mut encoded_ids = Vec::with_capacity(2 + ids.len() * 32);
     encoded_ids.extend_from_slice(&(ids.len() as u16).to_be_bytes());
-    for id in &ids { encoded_ids.extend_from_slice(id); }
+    for id in &ids {
+        encoded_ids.extend_from_slice(id);
+    }
     let key = conflict_key(kind, &ids);
     tx.execute(
         "INSERT INTO membership_conflicts(
@@ -294,31 +310,44 @@ fn store_conflict(
          ON CONFLICT(workspace_id,establishment_id,conflict_id) DO UPDATE SET
            conflicting_event_ids=excluded.conflicting_event_ids,
            common_ancestor_frontier=excluded.common_ancestor_frontier,status='open'",
-        params![workspace, establishment, key.as_slice(), kind,
-            encoded_ids, frontier_bytes(frontier)?],
-    ).map_err(|e| e.to_string())?;
+        params![
+            workspace,
+            establishment,
+            key.as_slice(),
+            kind,
+            encoded_ids,
+            frontier_bytes(frontier)?
+        ],
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 fn fail_closed(
-    tx: &Transaction<'_>, workspace: &str, establishment: &str, ids: &BTreeSet<[u8; 32]>,
+    tx: &Transaction<'_>,
+    workspace: &str,
+    establishment: &str,
+    ids: &BTreeSet<[u8; 32]>,
 ) -> Result<(), String> {
     tx.execute(
         "UPDATE membership_events SET evaluation_status='pending'
          WHERE workspace_id=?1 AND establishment_id=?2",
         params![workspace, establishment],
-    ).map_err(|e| e.to_string())?;
+    )
+    .map_err(|e| e.to_string())?;
     for id in ids {
         tx.execute(
             "UPDATE membership_events SET evaluation_status='disputed'
              WHERE workspace_id=?1 AND establishment_id=?2 AND event_id=?3",
             params![workspace, establishment, id.as_slice()],
-        ).map_err(|e| e.to_string())?;
+        )
+        .map_err(|e| e.to_string())?;
     }
     tx.execute(
         "DELETE FROM membership_registry WHERE workspace_id=?1 AND establishment_id=?2",
         params![workspace, establishment],
-    ).map_err(|e| e.to_string())?;
+    )
+    .map_err(|e| e.to_string())?;
     tx.execute(
         "INSERT INTO membership_evaluation_state(
            workspace_id,establishment_id,frontier_digest,recovery_public_key
@@ -327,36 +356,53 @@ fn fail_closed(
            frontier_digest=excluded.frontier_digest,recovery_public_key=NULL,
            evaluated_at=CURRENT_TIMESTAMP",
         params![workspace, establishment, ZERO_DIGEST.as_slice()],
-    ).map_err(|e| e.to_string())?;
+    )
+    .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 fn persist_projection(
-    tx: &Transaction<'_>, workspace: &str, establishment: &str,
-    events: &[MembershipEvent], result: &MembershipEvaluation,
+    tx: &Transaction<'_>,
+    workspace: &str,
+    establishment: &str,
+    events: &[MembershipEvent],
+    result: &MembershipEvaluation,
 ) -> Result<MembershipApplyReport, String> {
     let accepted: BTreeSet<_> = result.accepted_event_ids.iter().copied().collect();
     let pending: BTreeSet<_> = result.pending_events.iter().map(|x| x.event_id).collect();
     let disputed: BTreeSet<_> = result.disputed_events.iter().map(|x| x.event_id).collect();
     let rejected: BTreeSet<_> = result.rejected_events.iter().map(|x| x.event_id).collect();
 
-    tx.execute("DELETE FROM membership_registry WHERE workspace_id=?1 AND establishment_id=?2",
-        params![workspace, establishment]).map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM membership_conflicts WHERE workspace_id=?1 AND establishment_id=?2",
-        params![workspace, establishment]).map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM membership_registry WHERE workspace_id=?1 AND establishment_id=?2",
+        params![workspace, establishment],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM membership_conflicts WHERE workspace_id=?1 AND establishment_id=?2",
+        params![workspace, establishment],
+    )
+    .map_err(|e| e.to_string())?;
 
     for event in events {
         let id = *event.event_id();
-        let status = if accepted.contains(&id) { "accepted" }
-            else if pending.contains(&id) { "pending" }
-            else if disputed.contains(&id) { "disputed" }
-            else if rejected.contains(&id) { "rejected" }
-            else { return Err("Evaluator omitted an event classification.".into()); };
+        let status = if accepted.contains(&id) {
+            "accepted"
+        } else if pending.contains(&id) {
+            "pending"
+        } else if disputed.contains(&id) {
+            "disputed"
+        } else if rejected.contains(&id) {
+            "rejected"
+        } else {
+            return Err("Evaluator omitted an event classification.".into());
+        };
         tx.execute(
             "UPDATE membership_events SET evaluation_status=?4
              WHERE workspace_id=?1 AND establishment_id=?2 AND event_id=?3",
             params![workspace, establishment, id.as_slice(), status],
-        ).map_err(|e| e.to_string())?;
+        )
+        .map_err(|e| e.to_string())?;
     }
 
     for device in &result.registry {
@@ -369,24 +415,50 @@ fn persist_projection(
                workspace_id,establishment_id,device_id,public_key,role,capabilities,status,
                admission_event_id,revocation_event_id
              ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![workspace, establishment, device.device_id, device.public_key.as_slice(),
+            params![
+                workspace,
+                establishment,
+                device.device_id,
+                device.public_key.as_slice(),
                 device.role as u8,
-                i64::try_from(device.capabilities).map_err(|_| "Capability value exceeds SQLite range.")?,
-                status, device.admission_event_id.as_slice(),
-                device.revocation_event_id.map(|id| id.to_vec())],
-        ).map_err(|e| e.to_string())?;
+                i64::try_from(device.capabilities)
+                    .map_err(|_| "Capability value exceeds SQLite range.")?,
+                status,
+                device.admission_event_id.as_slice(),
+                device.revocation_event_id.map(|id| id.to_vec())
+            ],
+        )
+        .map_err(|e| e.to_string())?;
     }
     for fork in &result.actor_chain_forks {
-        store_conflict(tx, workspace, establishment, "actor_fork",
-            &fork.conflicting_event_ids, &[])?;
+        store_conflict(
+            tx,
+            workspace,
+            establishment,
+            "actor_fork",
+            &fork.conflicting_event_ids,
+            &[],
+        )?;
     }
     for fork in &result.administrator_forks {
-        store_conflict(tx, workspace, establishment, "administrator_fork",
-            &fork.conflicting_event_ids, &fork.common_ancestor_frontier)?;
+        store_conflict(
+            tx,
+            workspace,
+            establishment,
+            "administrator_fork",
+            &fork.conflicting_event_ids,
+            &fork.common_ancestor_frontier,
+        )?;
     }
     for conflict in &result.disputed_events {
-        store_conflict(tx, workspace, establishment, "device_state",
-            &conflict.conflicting_event_ids, &[])?;
+        store_conflict(
+            tx,
+            workspace,
+            establishment,
+            "device_state",
+            &conflict.conflicting_event_ids,
+            &[],
+        )?;
     }
     tx.execute(
         "INSERT INTO membership_evaluation_state(
@@ -395,9 +467,14 @@ fn persist_projection(
          ON CONFLICT(workspace_id,establishment_id) DO UPDATE SET
            frontier_digest=excluded.frontier_digest,
            recovery_public_key=excluded.recovery_public_key,evaluated_at=CURRENT_TIMESTAMP",
-        params![workspace, establishment, result.frontier_digest.as_slice(),
-            result.recovery_public_key.map(|key| key.to_vec())],
-    ).map_err(|e| e.to_string())?;
+        params![
+            workspace,
+            establishment,
+            result.frontier_digest.as_slice(),
+            result.recovery_public_key.map(|key| key.to_vec())
+        ],
+    )
+    .map_err(|e| e.to_string())?;
 
     Ok(MembershipApplyReport {
         appended_events: 0,
@@ -412,21 +489,28 @@ impl PmsDatabase {
     /// Store a trust anchor provisioned locally or by authenticated recovery.
     /// An existing anchor cannot be replaced by an ordinary peer or silent retry.
     pub fn store_membership_anchor(
-        &mut self, workspace: &str, establishment: &str,
-        anchor: &TrustedGenesisAnchor, source: MembershipAnchorSource,
+        &mut self,
+        workspace: &str,
+        establishment: &str,
+        anchor: &TrustedGenesisAnchor,
+        source: MembershipAnchorSource,
     ) -> Result<(), String> {
         if anchor.workspace_id() != workspace.as_bytes()
-            || anchor.establishment_id() != establishment.as_bytes() {
+            || anchor.establishment_id() != establishment.as_bytes()
+        {
             return Err("Trusted membership anchor scope mismatch.".into());
         }
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         check_scope(&tx, workspace, establishment)?;
-        let old: Option<(Vec<u8>, Vec<u8>, String)> = tx.query_row(
-            "SELECT owner_device_id,owner_public_key,anchor_source FROM membership_anchors
+        let old: Option<(Vec<u8>, Vec<u8>, String)> = tx
+            .query_row(
+                "SELECT owner_device_id,owner_public_key,anchor_source FROM membership_anchors
              WHERE workspace_id=?1 AND establishment_id=?2",
-            params![workspace, establishment],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        ).optional().map_err(|e| e.to_string())?;
+                params![workspace, establishment],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
         if let Some((device, key, old_source)) = old {
             if device != anchor.owner_device_id() || key.as_slice() != anchor.owner_public_key() {
                 return Err("Trusted genesis anchor already exists; explicit authenticated recovery required.".into());
@@ -437,9 +521,15 @@ impl PmsDatabase {
                 "INSERT INTO membership_anchors(
                    workspace_id,establishment_id,owner_device_id,owner_public_key,anchor_source
                  ) VALUES (?1,?2,?3,?4,?5)",
-                params![workspace, establishment, anchor.owner_device_id(),
-                    anchor.owner_public_key().as_slice(), source_name(source)],
-            ).map_err(|e| e.to_string())?;
+                params![
+                    workspace,
+                    establishment,
+                    anchor.owner_device_id(),
+                    anchor.owner_public_key().as_slice(),
+                    source_name(source)
+                ],
+            )
+            .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())
     }
@@ -447,66 +537,104 @@ impl PmsDatabase {
     /// Atomically append and evaluate one authenticated peer page, then advance its cursor.
     /// The caller must authenticate the transport peer before invoking this repository API.
     pub fn apply_membership_inbound_batch(
-        &mut self, batch: MembershipInboundBatch<'_>,
+        &mut self,
+        batch: MembershipInboundBatch<'_>,
     ) -> Result<MembershipApplyReport, String> {
-        let MembershipInboundBatch { workspace_id, establishment_id, peer_id,
-            expected_cursor, next_cursor, events: wires } = batch;
-        if peer_id.trim().is_empty() || peer_id.len() > 256 || expected_cursor < 0
-            || next_cursor < expected_cursor || wires.len() > MAX_MEMBERSHIP_PAGE_EVENTS {
+        let MembershipInboundBatch {
+            workspace_id,
+            establishment_id,
+            peer_id,
+            expected_cursor,
+            next_cursor,
+            events: wires,
+        } = batch;
+        if peer_id.trim().is_empty()
+            || peer_id.len() > 256
+            || expected_cursor < 0
+            || next_cursor < expected_cursor
+            || wires.len() > MAX_MEMBERSHIP_PAGE_EVENTS
+        {
             return Err("Invalid membership page metadata.".into());
         }
-        let bytes = wires.iter().try_fold(0usize, |sum, wire| {
-            if wire.is_empty() || wire.len() > MAX_MEMBERSHIP_EVENT_LENGTH { None }
-            else { sum.checked_add(wire.len()) }
-        }).ok_or_else(|| "Invalid or oversized membership envelope.".to_string())?;
+        let bytes = wires
+            .iter()
+            .try_fold(0usize, |sum, wire| {
+                if wire.is_empty() || wire.len() > MAX_MEMBERSHIP_EVENT_LENGTH {
+                    None
+                } else {
+                    sum.checked_add(wire.len())
+                }
+            })
+            .ok_or_else(|| "Invalid or oversized membership envelope.".to_string())?;
         if bytes > MAX_MEMBERSHIP_PAGE_BYTES {
             return Err("Membership page exceeds 4 MiB.".into());
         }
 
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         check_scope(&tx, workspace_id, establishment_id)?;
-        let anchor_row: Option<(Vec<u8>, Vec<u8>)> = tx.query_row(
-            "SELECT owner_device_id,owner_public_key FROM membership_anchors
+        let anchor_row: Option<(Vec<u8>, Vec<u8>)> = tx
+            .query_row(
+                "SELECT owner_device_id,owner_public_key FROM membership_anchors
              WHERE workspace_id=?1 AND establishment_id=?2",
-            params![workspace_id, establishment_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ).optional().map_err(|e| e.to_string())?;
+                params![workspace_id, establishment_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
         let (owner_id, owner_key) = anchor_row
             .ok_or_else(|| "No independently provisioned membership anchor.".to_string())?;
-        let owner_key: [u8; 65] = owner_key.try_into()
+        let owner_key: [u8; 65] = owner_key
+            .try_into()
             .map_err(|_| "Persisted membership anchor key is corrupt.".to_string())?;
-        let anchor = TrustedGenesisAnchor::new(workspace_id.as_bytes().to_vec(),
-            establishment_id.as_bytes().to_vec(), owner_id, owner_key)
-            .map_err(|e| format!("Persisted membership anchor is invalid: {e:?}"))?;
+        let anchor = TrustedGenesisAnchor::new(
+            workspace_id.as_bytes().to_vec(),
+            establishment_id.as_bytes().to_vec(),
+            owner_id,
+            owner_key,
+        )
+        .map_err(|e| format!("Persisted membership anchor is invalid: {e:?}"))?;
 
-        let cursor: Option<i64> = tx.query_row(
-            "SELECT cursor FROM membership_peer_cursors
+        let cursor: Option<i64> = tx
+            .query_row(
+                "SELECT cursor FROM membership_peer_cursors
              WHERE workspace_id=?1 AND establishment_id=?2 AND peer_id=?3",
-            params![workspace_id, establishment_id, peer_id], |r| r.get(0),
-        ).optional().map_err(|e| e.to_string())?;
+                params![workspace_id, establishment_id, peer_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
         let cursor = cursor.unwrap_or(0);
         if cursor != expected_cursor {
-            return Err(format!("Peer cursor mismatch: expected {expected_cursor}, stored {cursor}."));
+            return Err(format!(
+                "Peer cursor mismatch: expected {expected_cursor}, stored {cursor}."
+            ));
         }
 
         let mut events = Vec::<MembershipEvent>::new();
         let mut envelopes = BTreeMap::<[u8; 32], Vec<u8>>::new();
         {
-            let mut q = tx.prepare(
-                "SELECT event_id,canonical_envelope FROM membership_events
+            let mut q = tx
+                .prepare(
+                    "SELECT event_id,canonical_envelope FROM membership_events
                  WHERE workspace_id=?1 AND establishment_id=?2",
-            ).map_err(|e| e.to_string())?;
-            let rows = q.query_map(params![workspace_id, establishment_id], |r|
-                Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
-            ).map_err(|e| e.to_string())?;
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = q
+                .query_map(params![workspace_id, establishment_id], |r| {
+                    Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?))
+                })
+                .map_err(|e| e.to_string())?;
             for row in rows {
                 let (raw_id, wire) = row.map_err(|e| e.to_string())?;
-                let id: [u8; 32] = raw_id.try_into()
+                let id: [u8; 32] = raw_id
+                    .try_into()
                     .map_err(|_| "Persisted membership event ID is corrupt.".to_string())?;
                 let event = MembershipEvent::decode(&wire)
                     .map_err(|e| format!("Persisted membership envelope is corrupt: {e:?}"))?;
-                if event.event_id() != &id || event.draft().workspace_id != anchor.workspace_id()
-                    || event.draft().establishment_id != anchor.establishment_id() {
+                if event.event_id() != &id
+                    || event.draft().workspace_id != anchor.workspace_id()
+                    || event.draft().establishment_id != anchor.establishment_id()
+                {
                     return Err("Persisted membership event scope or ID mismatch.".into());
                 }
                 envelopes.insert(id, wire);
@@ -524,11 +652,14 @@ impl PmsDatabase {
             }
             let draft = event.draft();
             if draft.workspace_id != anchor.workspace_id()
-                || draft.establishment_id != anchor.establishment_id() {
+                || draft.establishment_id != anchor.establishment_id()
+            {
                 return Err("Membership event scope mismatch.".into());
             }
             let id = *event.event_id();
-            let envelope = event.canonical_envelope_bytes().map_err(|e| format!("{e:?}"))?;
+            let envelope = event
+                .canonical_envelope_bytes()
+                .map_err(|e| format!("{e:?}"))?;
             if let Some(previous) = envelopes.get(&id) {
                 if previous != &envelope {
                     tx.execute(
@@ -548,22 +679,43 @@ impl PmsDatabase {
                    workspace_id,establishment_id,event_id,actor_device_id,actor_sequence,
                    event_kind,canonical_envelope,evaluation_status,received_from_peer
                  ) VALUES (?1,?2,?3,?4,?5,?6,?7,'pending',?8)",
-                params![workspace_id, establishment_id, id.as_slice(), draft.actor_device_id,
-                    sequence, draft.kind as u8, envelope, peer_id],
-            ).map_err(|e| e.to_string())?;
-            envelopes.insert(id, event.canonical_envelope_bytes().map_err(|e| format!("{e:?}"))?);
+                params![
+                    workspace_id,
+                    establishment_id,
+                    id.as_slice(),
+                    draft.actor_device_id,
+                    sequence,
+                    draft.kind as u8,
+                    envelope,
+                    peer_id
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            envelopes.insert(
+                id,
+                event
+                    .canonical_envelope_bytes()
+                    .map_err(|e| format!("{e:?}"))?,
+            );
             events.push(event);
             appended += 1;
         }
 
-        let mut q = tx.prepare(
-            "SELECT DISTINCT event_id FROM membership_event_equivocations
+        let mut q = tx
+            .prepare(
+                "SELECT DISTINCT event_id FROM membership_event_equivocations
              WHERE workspace_id=?1 AND establishment_id=?2",
-        ).map_err(|e| e.to_string())?;
-        let rows = q.query_map(params![workspace_id, establishment_id], |r| r.get::<_, Vec<u8>>(0))
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = q
+            .query_map(params![workspace_id, establishment_id], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
             .map_err(|e| e.to_string())?;
         for row in rows {
-            let id: [u8; 32] = row.map_err(|e| e.to_string())?.try_into()
+            let id: [u8; 32] = row
+                .map_err(|e| e.to_string())?
+                .try_into()
                 .map_err(|_| "Persisted equivocation ID is corrupt.".to_string())?;
             equivocations.insert(id);
         }
@@ -577,11 +729,15 @@ impl PmsDatabase {
                  ON CONFLICT(workspace_id,establishment_id,peer_id) DO UPDATE SET
                    cursor=excluded.cursor,updated_at=CURRENT_TIMESTAMP",
                 params![workspace_id, establishment_id, peer_id, next_cursor],
-            ).map_err(|e| e.to_string())?;
+            )
+            .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(MembershipApplyReport {
-                appended_events: appended, accepted_events: 0, pending_events: 0,
-                disputed_events: equivocations.len() as u64, rejected_events: 0,
+                appended_events: appended,
+                accepted_events: 0,
+                pending_events: 0,
+                disputed_events: equivocations.len() as u64,
+                rejected_events: 0,
             });
         }
 
@@ -597,11 +753,13 @@ impl PmsDatabase {
                 "UPDATE membership_events SET evaluation_status='pending'
                  WHERE workspace_id=?1 AND establishment_id=?2",
                 params![workspace_id, establishment_id],
-            ).map_err(|e| e.to_string())?;
+            )
+            .map_err(|e| e.to_string())?;
             tx.execute(
                 "DELETE FROM membership_registry WHERE workspace_id=?1 AND establishment_id=?2",
                 params![workspace_id, establishment_id],
-            ).map_err(|e| e.to_string())?;
+            )
+            .map_err(|e| e.to_string())?;
             tx.execute(
                 "INSERT INTO membership_evaluation_state(
                    workspace_id,establishment_id,frontier_digest,recovery_public_key
@@ -610,10 +768,14 @@ impl PmsDatabase {
                    frontier_digest=excluded.frontier_digest,recovery_public_key=NULL,
                    evaluated_at=CURRENT_TIMESTAMP",
                 params![workspace_id, establishment_id, ZERO_DIGEST.as_slice()],
-            ).map_err(|e| e.to_string())?;
+            )
+            .map_err(|e| e.to_string())?;
             MembershipApplyReport {
-                appended_events: 0, accepted_events: 0, pending_events: events.len() as u64,
-                disputed_events: 0, rejected_events: 0,
+                appended_events: 0,
+                accepted_events: 0,
+                pending_events: events.len() as u64,
+                disputed_events: 0,
+                rejected_events: 0,
             }
         };
         report.appended_events = appended;
@@ -623,64 +785,105 @@ impl PmsDatabase {
              ON CONFLICT(workspace_id,establishment_id,peer_id) DO UPDATE SET
                cursor=excluded.cursor,updated_at=CURRENT_TIMESTAMP",
             params![workspace_id, establishment_id, peer_id, next_cursor],
-        ).map_err(|e| e.to_string())?;
+        )
+        .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(report)
     }
 
     /// Read the trusted anchor and current evaluator frontier digest.
     pub fn get_membership_snapshot(
-        &self, workspace: &str, establishment: &str,
+        &self,
+        workspace: &str,
+        establishment: &str,
     ) -> Result<Option<MembershipStoredSnapshot>, String> {
-        let row: Option<(Vec<u8>, Vec<u8>, String)> = self.connection.query_row(
-            "SELECT owner_device_id,owner_public_key,anchor_source FROM membership_anchors
+        let row: Option<(Vec<u8>, Vec<u8>, String)> = self
+            .connection
+            .query_row(
+                "SELECT owner_device_id,owner_public_key,anchor_source FROM membership_anchors
              WHERE workspace_id=?1 AND establishment_id=?2",
-            params![workspace, establishment], |r|
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        ).optional().map_err(|e| e.to_string())?;
-        let Some((owner_device_id, key, source)) = row else { return Ok(None); };
-        let owner_public_key: [u8; 65] = key.try_into()
+                params![workspace, establishment],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((owner_device_id, key, source)) = row else {
+            return Ok(None);
+        };
+        let owner_public_key: [u8; 65] = key
+            .try_into()
             .map_err(|_| "Persisted owner key is corrupt.".to_string())?;
-        let digest: Vec<u8> = self.connection.query_row(
-            "SELECT frontier_digest FROM membership_evaluation_state
+        let digest: Vec<u8> = self
+            .connection
+            .query_row(
+                "SELECT frontier_digest FROM membership_evaluation_state
              WHERE workspace_id=?1 AND establishment_id=?2",
-            params![workspace, establishment], |r| r.get(0),
-        ).optional().map_err(|e| e.to_string())?.unwrap_or_else(|| ZERO_DIGEST.to_vec());
+                params![workspace, establishment],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| ZERO_DIGEST.to_vec());
         Ok(Some(MembershipStoredSnapshot {
-            workspace_id: workspace.to_string(), establishment_id: establishment.to_string(),
-            owner_device_id, owner_public_key, anchor_source: source_from_db(&source)?,
-            frontier_digest: digest.try_into().map_err(|_| "Persisted frontier digest is corrupt.".to_string())?,
+            workspace_id: workspace.to_string(),
+            establishment_id: establishment.to_string(),
+            owner_device_id,
+            owner_public_key,
+            anchor_source: source_from_db(&source)?,
+            frontier_digest: digest
+                .try_into()
+                .map_err(|_| "Persisted frontier digest is corrupt.".to_string())?,
         }))
     }
 
     /// Read the rebuildable device registry in deterministic device-ID order.
     pub fn list_membership_registry(
-        &self, workspace: &str, establishment: &str,
+        &self,
+        workspace: &str,
+        establishment: &str,
     ) -> Result<Vec<MembershipRegistryEntry>, String> {
         let mut q = self.connection.prepare(
             "SELECT device_id,public_key,role,capabilities,status,admission_event_id,revocation_event_id
              FROM membership_registry WHERE workspace_id=?1 AND establishment_id=?2 ORDER BY device_id",
         ).map_err(|e| e.to_string())?;
-        let rows = q.query_map(params![workspace, establishment], |r| Ok((
-            r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, u8>(2)?,
-            r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, Vec<u8>>(5)?,
-            r.get::<_, Option<Vec<u8>>>(6)?,
-        ))).map_err(|e| e.to_string())?;
+        let rows = q
+            .query_map(params![workspace, establishment], |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, Vec<u8>>(1)?,
+                    r.get::<_, u8>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Vec<u8>>(5)?,
+                    r.get::<_, Option<Vec<u8>>>(6)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for row in rows {
-            let (device_id, key, role, caps, status, admission, revocation) = row.map_err(|e| e.to_string())?;
+            let (device_id, key, role, caps, status, admission, revocation) =
+                row.map_err(|e| e.to_string())?;
             if role > 2 || !matches!(status.as_str(), "active" | "revoked") {
                 return Err("Persisted registry contains invalid role/status.".into());
             }
             out.push(MembershipRegistryEntry {
                 device_id,
-                public_key: key.try_into().map_err(|_| "Persisted device key is corrupt.".to_string())?,
+                public_key: key
+                    .try_into()
+                    .map_err(|_| "Persisted device key is corrupt.".to_string())?,
                 role,
-                capabilities: u64::try_from(caps).map_err(|_| "Persisted capabilities are negative.".to_string())?,
+                capabilities: u64::try_from(caps)
+                    .map_err(|_| "Persisted capabilities are negative.".to_string())?,
                 revoked: status == "revoked",
-                admission_event_id: admission.try_into().map_err(|_| "Persisted admission ID is corrupt.".to_string())?,
-                revocation_event_id: revocation.map(|x| x.try_into()
-                    .map_err(|_| "Persisted revocation ID is corrupt.".to_string())).transpose()?,
+                admission_event_id: admission
+                    .try_into()
+                    .map_err(|_| "Persisted admission ID is corrupt.".to_string())?,
+                revocation_event_id: revocation
+                    .map(|x| {
+                        x.try_into()
+                            .map_err(|_| "Persisted revocation ID is corrupt.".to_string())
+                    })
+                    .transpose()?,
             });
         }
         Ok(out)
@@ -688,18 +891,28 @@ impl PmsDatabase {
 
     /// Return a peer's durable page cursor, or zero before its first page.
     pub fn get_membership_peer_cursor(
-        &self, workspace: &str, establishment: &str, peer: &str,
+        &self,
+        workspace: &str,
+        establishment: &str,
+        peer: &str,
     ) -> Result<i64, String> {
-        self.connection.query_row(
-            "SELECT cursor FROM membership_peer_cursors
+        self.connection
+            .query_row(
+                "SELECT cursor FROM membership_peer_cursors
              WHERE workspace_id=?1 AND establishment_id=?2 AND peer_id=?3",
-            params![workspace, establishment, peer], |r| r.get(0),
-        ).optional().map_err(|e| e.to_string()).map(|v| v.unwrap_or(0))
+                params![workspace, establishment, peer],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+            .map(|v| v.unwrap_or(0))
     }
 
     /// Count canonical immutable membership events retained for this establishment.
     pub fn count_membership_events(
-        &self, workspace: &str, establishment: &str,
+        &self,
+        workspace: &str,
+        establishment: &str,
     ) -> Result<u64, String> {
         let n: i64 = self.connection.query_row(
             "SELECT COUNT(*) FROM membership_events WHERE workspace_id=?1 AND establishment_id=?2",
@@ -708,7 +921,6 @@ impl PmsDatabase {
         u64::try_from(n).map_err(|_| "Negative membership event count.".into())
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -828,17 +1040,14 @@ mod tests {
             .unwrap();
         assert_eq!(count, 2);
     }
-
 }
-
-
 
 #[cfg(test)]
 mod repository_tests {
     use super::*;
     use appointment_pake_core::{
-        membership_admin_set_digest, MembershipEventDraft, MembershipRole,
-        TrustedMembershipKey, MEMBERSHIP_SUPPORTED_CAPABILITIES,
+        membership_admin_set_digest, MembershipEventDraft, MembershipRole, TrustedMembershipKey,
+        MEMBERSHIP_SUPPORTED_CAPABILITIES,
     };
     use p256::ecdsa::{signature::Signer, SigningKey};
 
@@ -847,7 +1056,11 @@ mod repository_tests {
     }
 
     fn public_key(key: &SigningKey) -> [u8; 65] {
-        key.verifying_key().to_encoded_point(false).as_bytes().try_into().unwrap()
+        key.verifying_key()
+            .to_encoded_point(false)
+            .as_bytes()
+            .try_into()
+            .unwrap()
     }
 
     fn genesis() -> (TrustedGenesisAnchor, Vec<u8>, SigningKey) {
@@ -879,22 +1092,26 @@ mod repository_tests {
         };
         let event = MembershipEvent::from_draft(draft).unwrap();
         let signature: p256::ecdsa::Signature = owner.sign(&event.signing_bytes().unwrap());
-        let event = event.with_signature(
-            b"owner-device".to_vec(), signature.to_bytes().into(),
-        ).unwrap();
+        let event = event
+            .with_signature(b"owner-device".to_vec(), signature.to_bytes().into())
+            .unwrap();
         let proof: p256::ecdsa::Signature = recovery.sign(&event.recovery_proof_bytes());
         let event = event.with_recovery_proof(proof.to_bytes().into()).unwrap();
         let wire = event.encode().unwrap();
         let anchor = TrustedGenesisAnchor::new(
-            b"workspace-1".to_vec(), b"hotel-1".to_vec(),
-            b"owner-device".to_vec(), owner_public,
-        ).unwrap();
+            b"workspace-1".to_vec(),
+            b"hotel-1".to_vec(),
+            b"owner-device".to_vec(),
+            owner_public,
+        )
+        .unwrap();
         (anchor, wire, owner)
     }
 
     fn database() -> PmsDatabase {
         let db = PmsDatabase::in_memory().unwrap();
-        db.ensure_workspace("workspace-1", "owner-user", "Test Hotel").unwrap();
+        db.ensure_workspace("workspace-1", "owner-user", "Test Hotel")
+            .unwrap();
         db
     }
 
@@ -903,27 +1120,64 @@ mod repository_tests {
         let mut db = database();
         let (anchor, wire, _) = genesis();
         db.store_membership_anchor(
-            "workspace-1", "hotel-1", &anchor, MembershipAnchorSource::LocalCreation,
-        ).unwrap();
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
 
-        let first = db.apply_membership_inbound_batch(MembershipInboundBatch {
-            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-a",
-            expected_cursor: 0, next_cursor: 1, events: &[wire.clone()],
-        }).unwrap();
+        let first = db
+            .apply_membership_inbound_batch(MembershipInboundBatch {
+                workspace_id: "workspace-1",
+                establishment_id: "hotel-1",
+                peer_id: "peer-a",
+                expected_cursor: 0,
+                next_cursor: 1,
+                events: &[wire.clone()],
+            })
+            .unwrap();
         assert_eq!(first.appended_events, 1);
         assert_eq!(first.accepted_events, 1);
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
-        assert_eq!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().len(), 1);
-        assert_eq!(db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a").unwrap(), 1);
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.list_membership_registry("workspace-1", "hotel-1")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a")
+                .unwrap(),
+            1
+        );
 
-        let replay = db.apply_membership_inbound_batch(MembershipInboundBatch {
-            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-a",
-            expected_cursor: 1, next_cursor: 2, events: &[wire],
-        }).unwrap();
+        let replay = db
+            .apply_membership_inbound_batch(MembershipInboundBatch {
+                workspace_id: "workspace-1",
+                establishment_id: "hotel-1",
+                peer_id: "peer-a",
+                expected_cursor: 1,
+                next_cursor: 2,
+                events: &[wire],
+            })
+            .unwrap();
         assert_eq!(replay.appended_events, 0);
         assert_eq!(replay.accepted_events, 1);
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
-        assert_eq!(db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a").unwrap(), 2);
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a")
+                .unwrap(),
+            2
+        );
     }
 
     #[test]
@@ -931,15 +1185,31 @@ mod repository_tests {
         let mut db = database();
         let (anchor, wire, _) = genesis();
         db.store_membership_anchor(
-            "workspace-1", "hotel-1", &anchor, MembershipAnchorSource::LocalCreation,
-        ).unwrap();
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
         let result = db.apply_membership_inbound_batch(MembershipInboundBatch {
-            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-a",
-            expected_cursor: 9, next_cursor: 10, events: &[wire],
+            workspace_id: "workspace-1",
+            establishment_id: "hotel-1",
+            peer_id: "peer-a",
+            expected_cursor: 9,
+            next_cursor: 10,
+            events: &[wire],
         });
         assert!(result.is_err());
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 0);
-        assert_eq!(db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a").unwrap(), 0);
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-a")
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -947,31 +1217,66 @@ mod repository_tests {
         let mut db = database();
         let (anchor, wire, _) = genesis();
         db.store_membership_anchor(
-            "workspace-1", "hotel-1", &anchor, MembershipAnchorSource::LocalCreation,
-        ).unwrap();
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
         db.apply_membership_inbound_batch(MembershipInboundBatch {
-            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-a",
-            expected_cursor: 0, next_cursor: 1, events: &[wire.clone()],
-        }).unwrap();
-        assert_eq!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().len(), 1);
+            workspace_id: "workspace-1",
+            establishment_id: "hotel-1",
+            peer_id: "peer-a",
+            expected_cursor: 0,
+            next_cursor: 1,
+            events: &[wire.clone()],
+        })
+        .unwrap();
+        assert_eq!(
+            db.list_membership_registry("workspace-1", "hotel-1")
+                .unwrap()
+                .len(),
+            1
+        );
 
         let original = MembershipEvent::decode(&wire).unwrap();
         let intruder = key(33);
         let forged_signature: p256::ecdsa::Signature =
             intruder.sign(&original.signing_bytes().unwrap());
-        let equivocation = original.with_signature(
-            b"untrusted-device".to_vec(), forged_signature.to_bytes().into(),
-        ).unwrap().encode().unwrap();
+        let equivocation = original
+            .with_signature(
+                b"untrusted-device".to_vec(),
+                forged_signature.to_bytes().into(),
+            )
+            .unwrap()
+            .encode()
+            .unwrap();
 
-        let report = db.apply_membership_inbound_batch(MembershipInboundBatch {
-            workspace_id: "workspace-1", establishment_id: "hotel-1", peer_id: "peer-b",
-            expected_cursor: 0, next_cursor: 1, events: &[equivocation],
-        }).unwrap();
+        let report = db
+            .apply_membership_inbound_batch(MembershipInboundBatch {
+                workspace_id: "workspace-1",
+                establishment_id: "hotel-1",
+                peer_id: "peer-b",
+                expected_cursor: 0,
+                next_cursor: 1,
+                events: &[equivocation],
+            })
+            .unwrap();
         assert_eq!(report.disputed_events, 1);
-        assert!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().is_empty());
-        let snapshot = db.get_membership_snapshot("workspace-1", "hotel-1").unwrap().unwrap();
+        assert!(db
+            .list_membership_registry("workspace-1", "hotel-1")
+            .unwrap()
+            .is_empty());
+        let snapshot = db
+            .get_membership_snapshot("workspace-1", "hotel-1")
+            .unwrap()
+            .unwrap();
         assert_eq!(snapshot.frontier_digest, ZERO_DIGEST);
-        assert_eq!(db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-b").unwrap(), 1);
+        assert_eq!(
+            db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-b")
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
@@ -979,19 +1284,36 @@ mod repository_tests {
         let mut db = database();
         let (anchor, _, _) = genesis();
         db.store_membership_anchor(
-            "workspace-1", "hotel-1", &anchor, MembershipAnchorSource::LocalCreation,
-        ).unwrap();
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
         let other = key(44);
         let replacement = TrustedGenesisAnchor::new(
-            b"workspace-1".to_vec(), b"hotel-1".to_vec(),
-            b"other-owner".to_vec(), public_key(&other),
-        ).unwrap();
-        assert!(db.store_membership_anchor(
-            "workspace-1", "hotel-1", &replacement,
-            MembershipAnchorSource::AuthenticatedRecovery,
-        ).is_err());
-        let snapshot = db.get_membership_snapshot("workspace-1", "hotel-1").unwrap().unwrap();
+            b"workspace-1".to_vec(),
+            b"hotel-1".to_vec(),
+            b"other-owner".to_vec(),
+            public_key(&other),
+        )
+        .unwrap();
+        assert!(db
+            .store_membership_anchor(
+                "workspace-1",
+                "hotel-1",
+                &replacement,
+                MembershipAnchorSource::AuthenticatedRecovery,
+            )
+            .is_err());
+        let snapshot = db
+            .get_membership_snapshot("workspace-1", "hotel-1")
+            .unwrap()
+            .unwrap();
         assert_eq!(snapshot.owner_device_id, b"owner-device");
-        assert_eq!(snapshot.anchor_source, MembershipAnchorSource::LocalCreation);
+        assert_eq!(
+            snapshot.anchor_source,
+            MembershipAnchorSource::LocalCreation
+        );
     }
 }
