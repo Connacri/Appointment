@@ -793,7 +793,6 @@ impl PmsDatabase {
         Ok(report)
     }
 
-
     /// Append one locally signed membership event without advancing a peer cursor.
     ///
     /// The platform signer must keep private keys outside this repository and pass
@@ -817,7 +816,12 @@ impl PmsDatabase {
 
         let event = MembershipEvent::decode(wire)
             .map_err(|error| format!("Invalid local membership envelope: {error:?}"))?;
-        if event.encode().map_err(|error| format!("{error:?}"))? != wire {
+        if event
+            .encode()
+            .map_err(|error| format!("{error:?}"))?
+            .as_slice()
+            != wire
+        {
             return Err("Local membership envelope is not canonical.".into());
         }
         let draft = event.draft();
@@ -830,7 +834,10 @@ impl PmsDatabase {
             return Err("Local membership event scope mismatch.".into());
         }
 
-        let tx = self.connection.transaction().map_err(|error| error.to_string())?;
+        let tx = self
+            .connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
         check_scope(&tx, workspace, establishment)?;
         let anchor_row: Option<(Vec<u8>, Vec<u8>)> = tx
             .query_row(
@@ -873,8 +880,9 @@ impl PmsDatabase {
                 let id: [u8; 32] = raw_id
                     .try_into()
                     .map_err(|_| "Persisted membership event ID is corrupt.".to_string())?;
-                let existing = MembershipEvent::decode(&existing_wire)
-                    .map_err(|error| format!("Persisted membership envelope is corrupt: {error:?}"))?;
+                let existing = MembershipEvent::decode(&existing_wire).map_err(|error| {
+                    format!("Persisted membership envelope is corrupt: {error:?}")
+                })?;
                 if existing.event_id() != &id
                     || existing.draft().workspace_id != anchor.workspace_id()
                     || existing.draft().establishment_id != anchor.establishment_id()
@@ -933,7 +941,11 @@ impl PmsDatabase {
 
         let evaluated = evaluate_membership_history(&events, &anchor)
             .map_err(|error| format!("Local membership evaluation failed closed: {error:?}"))?;
-        if let Some(rejected) = evaluated.rejected_events.iter().find(|item| item.event_id == id) {
+        if let Some(rejected) = evaluated
+            .rejected_events
+            .iter()
+            .find(|item| item.event_id == id)
+        {
             return Err(format!(
                 "Local membership event rejected by historical authorization: {:?}.",
                 rejected.reason
@@ -1269,7 +1281,6 @@ mod repository_tests {
         db
     }
 
-
     #[test]
     fn local_membership_genesis_append_is_atomic_and_idempotent() {
         let mut db = database();
@@ -1283,28 +1294,31 @@ mod repository_tests {
         .unwrap();
 
         let first = db
-            .append_local_membership_event(
-                "workspace-1",
-                "hotel-1",
-                b"owner-device",
-                &wire,
-            )
+            .append_local_membership_event("workspace-1", "hotel-1", b"owner-device", &wire)
             .unwrap();
         assert_eq!(first.appended_events, 1);
         assert_eq!(first.accepted_events, 1);
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
-        assert_eq!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().len(), 1);
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.list_membership_registry("workspace-1", "hotel-1")
+                .unwrap()
+                .len(),
+            1
+        );
 
         let replay = db
-            .append_local_membership_event(
-                "workspace-1",
-                "hotel-1",
-                b"owner-device",
-                &wire,
-            )
+            .append_local_membership_event("workspace-1", "hotel-1", b"owner-device", &wire)
             .unwrap();
         assert_eq!(replay, MembershipApplyReport::default());
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
@@ -1320,15 +1334,17 @@ mod repository_tests {
         .unwrap();
 
         assert!(db
-            .append_local_membership_event(
-                "workspace-1",
-                "hotel-1",
-                b"unexpected-device",
-                &wire,
-            )
+            .append_local_membership_event("workspace-1", "hotel-1", b"unexpected-device", &wire,)
             .is_err());
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 0);
-        assert!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().is_empty());
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            0
+        );
+        assert!(db
+            .list_membership_registry("workspace-1", "hotel-1")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
