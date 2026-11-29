@@ -189,7 +189,10 @@ pub fn evaluate_membership_history(
     if genesis_ids.len() != 1 {
         return Err(MembershipEvaluationError::MultipleGenesis);
     }
-    let genesis_id = *genesis_ids.iter().next().expect("one genesis checked");
+    let genesis_id = match genesis_ids.iter().next() {
+        Some(id) => *id,
+        None => return Err(MembershipEvaluationError::MissingGenesis),
+    };
 
     let ready = analysis
         .structurally_ready_event_ids
@@ -727,7 +730,11 @@ fn apply_event(
             device.role = MembershipRole::Operator;
         }
         MembershipEventKind::RotateRecovery => {
-            state.recovery_public_key = draft.recovery_public_key;
+            let recovery_key = draft.recovery_public_key.ok_or(())?;
+            if state.devices.values().any(|device| device.public_key == recovery_key) {
+                return Err(());
+            }
+            state.recovery_public_key = Some(recovery_key);
         }
     }
     Ok(())
@@ -805,5 +812,517 @@ fn pending(
         event_id,
         reason,
         missing_dependencies: Vec::new(),
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        membership_admin_set_digest, MembershipEventDraft, MEMBERSHIP_SUPPORTED_CAPABILITIES,
+    };
+    use p256::ecdsa::{signature::Signer, Signature, SigningKey};
+
+    fn signing_key(seed: u8) -> SigningKey {
+        SigningKey::from_slice(&[seed; 32]).unwrap()
+    }
+
+    fn public_key(key: &SigningKey) -> [u8; 65] {
+        key.verifying_key()
+            .to_sec1_point(false)
+            .as_bytes()
+            .try_into()
+            .unwrap()
+    }
+
+    fn frontier(device: &[u8], sequence: u64) -> MembershipFrontierEntry {
+        MembershipFrontierEntry {
+            device_id: device.to_vec(),
+            sequence,
+        }
+    }
+
+    fn signed(
+        event: MembershipEvent,
+        signer_id: &[u8],
+        key: &SigningKey,
+    ) -> MembershipEvent {
+        let signature: Signature = key.sign(&event.signing_bytes().unwrap());
+        event
+            .with_signature(signer_id.to_vec(), signature.to_bytes().into())
+            .unwrap()
+    }
+
+    fn genesis() -> (
+        MembershipEvent,
+        TrustedGenesisAnchor,
+        SigningKey,
+        SigningKey,
+    ) {
+        let owner = signing_key(11);
+        let recovery = signing_key(12);
+        let owner_public = public_key(&owner);
+        let recovery_public = public_key(&recovery);
+        let admins = [TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: owner_public,
+        }];
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::Genesis,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: b"hotel".to_vec(),
+            actor_device_id: b"root".to_vec(),
+            actor_sequence: 1,
+            previous_actor_event_id: None,
+            causal_frontier: Vec::new(),
+            admin_set_digest: membership_admin_set_digest(&admins).unwrap(),
+            target_device_id: b"root".to_vec(),
+            target_public_key: Some(owner_public),
+            recovery_public_key: Some(recovery_public),
+            role: Some(MembershipRole::Administrator),
+            capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_000_000,
+            reason: Vec::new(),
+        };
+        let event = MembershipEvent::from_draft(draft).unwrap();
+        let event = signed(event, b"root", &owner);
+        let proof: Signature = recovery.sign(&event.recovery_proof_bytes());
+        let event = event.with_recovery_proof(proof.to_bytes().into()).unwrap();
+        let anchor = TrustedGenesisAnchor::new(
+            b"workspace".to_vec(),
+            b"hotel".to_vec(),
+            b"root".to_vec(),
+            owner_public,
+        )
+        .unwrap();
+        (event, anchor, owner, recovery)
+    }
+
+    fn admit(
+        actor_sequence: u64,
+        previous: Option<[u8; 32]>,
+        target_id: &[u8],
+        target_key: [u8; 65],
+        admins: &[TrustedMembershipKey],
+        actor_key: &SigningKey,
+    ) -> MembershipEvent {
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::AdmitDevice,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: b"hotel".to_vec(),
+            actor_device_id: b"root".to_vec(),
+            actor_sequence,
+            previous_actor_event_id: previous,
+            causal_frontier: alloc::vec![frontier(b"root", actor_sequence - 1)],
+            admin_set_digest: membership_admin_set_digest(admins).unwrap(),
+            target_device_id: target_id.to_vec(),
+            target_public_key: Some(target_key),
+            recovery_public_key: None,
+            role: Some(MembershipRole::Operator),
+            capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
+            pake_transcript_hash: Some([0xA1; 32]),
+            issued_at_ms: 1_795_000_000_100 + actor_sequence,
+            reason: Vec::new(),
+        };
+        signed(MembershipEvent::from_draft(draft).unwrap(), b"root", actor_key)
+    }
+
+    fn add_admin(
+        actor_id: &[u8],
+        actor_sequence: u64,
+        previous: Option<[u8; 32]>,
+        frontier_entries: Vec<MembershipFrontierEntry>,
+        target_id: &[u8],
+        target_key: [u8; 65],
+        admins: &[TrustedMembershipKey],
+        signers: &[(&[u8], &SigningKey)],
+    ) -> MembershipEvent {
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::AddAdmin,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: b"hotel".to_vec(),
+            actor_device_id: actor_id.to_vec(),
+            actor_sequence,
+            previous_actor_event_id: previous,
+            causal_frontier: frontier_entries,
+            admin_set_digest: membership_admin_set_digest(admins).unwrap(),
+            target_device_id: target_id.to_vec(),
+            target_public_key: Some(target_key),
+            recovery_public_key: None,
+            role: Some(MembershipRole::Administrator),
+            capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_001_000 + actor_sequence,
+            reason: Vec::new(),
+        };
+        let mut event = MembershipEvent::from_draft(draft).unwrap();
+        for (signer_id, key) in signers {
+            let signature: Signature = key.sign(&event.signing_bytes().unwrap());
+            event = event
+                .with_signature(signer_id.to_vec(), signature.to_bytes().into())
+                .unwrap();
+        }
+        event
+    }
+
+    fn role_change(
+        actor_id: &[u8],
+        actor_sequence: u64,
+        previous: Option<[u8; 32]>,
+        frontier_entries: Vec<MembershipFrontierEntry>,
+        target_id: &[u8],
+        role: MembershipRole,
+        admins: &[TrustedMembershipKey],
+        signer: &SigningKey,
+    ) -> MembershipEvent {
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::ChangeRole,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: b"hotel".to_vec(),
+            actor_device_id: actor_id.to_vec(),
+            actor_sequence,
+            previous_actor_event_id: previous,
+            causal_frontier: frontier_entries,
+            admin_set_digest: membership_admin_set_digest(admins).unwrap(),
+            target_device_id: target_id.to_vec(),
+            target_public_key: None,
+            recovery_public_key: None,
+            role: Some(role),
+            capabilities: 0,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_002_000 + actor_sequence,
+            reason: Vec::new(),
+        };
+        signed(MembershipEvent::from_draft(draft).unwrap(), actor_id, signer)
+    }
+
+    fn revoke(
+        actor_sequence: u64,
+        previous: [u8; 32],
+        target_id: &[u8],
+        admins: &[TrustedMembershipKey],
+        signer: &SigningKey,
+    ) -> MembershipEvent {
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::RevokeDevice,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: b"hotel".to_vec(),
+            actor_device_id: b"root".to_vec(),
+            actor_sequence,
+            previous_actor_event_id: Some(previous),
+            causal_frontier: alloc::vec![frontier(b"root", actor_sequence - 1)],
+            admin_set_digest: membership_admin_set_digest(admins).unwrap(),
+            target_device_id: target_id.to_vec(),
+            target_public_key: None,
+            recovery_public_key: None,
+            role: None,
+            capabilities: 0,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_003_000 + actor_sequence,
+            reason: b"device retired".to_vec(),
+        };
+        signed(MembershipEvent::from_draft(draft).unwrap(), b"root", signer)
+    }
+
+    #[test]
+    fn anchored_genesis_is_the_only_trust_root() {
+        let (genesis, anchor, _, _) = genesis();
+        let result = evaluate_membership_history(&[genesis.clone()], &anchor).unwrap();
+        assert_eq!(result.accepted_event_ids, alloc::vec![*genesis.event_id()]);
+        assert_eq!(result.registry.len(), 1);
+        assert_eq!(result.registry[0].device_id, b"root");
+        assert_eq!(result.registry[0].role, MembershipRole::Administrator);
+        assert!(result.rejected_events.is_empty());
+    }
+
+    #[test]
+    fn independent_admissions_to_distinct_devices_are_permutation_stable() {
+        let (genesis, anchor, owner, _) = genesis();
+        let device_b = signing_key(21);
+        let device_x = signing_key(22);
+        let device_y = signing_key(23);
+        let root_admin = TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: public_key(&owner),
+        };
+        let admit_b = admit(
+            2,
+            Some(*genesis.event_id()),
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let admit_x = admit(
+            3,
+            Some(*admit_b.event_id()),
+            b"device-x",
+            public_key(&device_x),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let admit_y = admit(
+            4,
+            Some(*admit_x.event_id()),
+            b"device-y",
+            public_key(&device_y),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let promote_b = add_admin(
+            b"root",
+            5,
+            Some(*admit_y.event_id()),
+            alloc::vec![frontier(b"root", 4)],
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &[(b"root", &owner)],
+        );
+        let admins = [
+            root_admin.clone(),
+            TrustedMembershipKey {
+                device_id: b"device-b".to_vec(),
+                public_key: public_key(&device_b),
+            },
+        ];
+        let owner_admission = admit(
+            6,
+            Some(*promote_b.event_id()),
+            b"device-p",
+            public_key(&signing_key(24)),
+            &admins,
+            &owner,
+        );
+        let second_admin_admission = {
+            let draft = MembershipEventDraft {
+                kind: MembershipEventKind::AdmitDevice,
+                workspace_id: b"workspace".to_vec(),
+                establishment_id: b"hotel".to_vec(),
+                actor_device_id: b"device-b".to_vec(),
+                actor_sequence: 1,
+                previous_actor_event_id: None,
+                causal_frontier: alloc::vec![frontier(b"root", 5)],
+                admin_set_digest: membership_admin_set_digest(&admins).unwrap(),
+                target_device_id: b"device-q".to_vec(),
+                target_public_key: Some(public_key(&signing_key(25))),
+                recovery_public_key: None,
+                role: Some(MembershipRole::Operator),
+                capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
+                pake_transcript_hash: Some([0xB2; 32]),
+                issued_at_ms: 1_795_000_004_001,
+                reason: Vec::new(),
+            };
+            signed(
+                MembershipEvent::from_draft(draft).unwrap(),
+                b"device-b",
+                &device_b,
+            )
+        };
+
+        let batch = [
+            second_admin_admission.clone(),
+            admit_y.clone(),
+            owner_admission.clone(),
+            promote_b.clone(),
+            genesis.clone(),
+            admit_b.clone(),
+            admit_x.clone(),
+        ];
+        let first = evaluate_membership_history(&batch, &anchor).unwrap();
+        let permuted = [
+            admit_x,
+            genesis,
+            owner_admission,
+            admit_b,
+            promote_b,
+            second_admin_admission,
+            admit_y,
+        ];
+        let second = evaluate_membership_history(&permuted, &anchor).unwrap();
+        assert_eq!(first.accepted_event_ids, second.accepted_event_ids);
+        assert_eq!(first.registry, second.registry);
+        assert_eq!(first.registry.len(), 6);
+        assert!(first.pending_events.is_empty());
+        assert!(first.rejected_events.is_empty());
+    }
+
+    #[test]
+    fn concurrent_admin_additions_freeze_at_common_ancestor() {
+        let (genesis, anchor, owner, _) = genesis();
+        let device_b = signing_key(31);
+        let target_x = signing_key(32);
+        let target_y = signing_key(33);
+        let root_admin = TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: public_key(&owner),
+        };
+        let admit_b = admit(
+            2,
+            Some(*genesis.event_id()),
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let admit_x = admit(
+            3,
+            Some(*admit_b.event_id()),
+            b"device-x",
+            public_key(&target_x),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let admit_y = admit(
+            4,
+            Some(*admit_x.event_id()),
+            b"device-y",
+            public_key(&target_y),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let promote_b = add_admin(
+            b"root",
+            5,
+            Some(*admit_y.event_id()),
+            alloc::vec![frontier(b"root", 4)],
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &[(b"root", &owner)],
+        );
+        let admins = [
+            root_admin.clone(),
+            TrustedMembershipKey {
+                device_id: b"device-b".to_vec(),
+                public_key: public_key(&device_b),
+            },
+        ];
+        let add_x = add_admin(
+            b"root",
+            6,
+            Some(*promote_b.event_id()),
+            alloc::vec![frontier(b"root", 5)],
+            b"device-x",
+            public_key(&target_x),
+            &admins,
+            &[(b"root", &owner), (b"device-b", &device_b)],
+        );
+        let add_y = add_admin(
+            b"device-b",
+            1,
+            None,
+            alloc::vec![frontier(b"root", 5)],
+            b"device-y",
+            public_key(&target_y),
+            &admins,
+            &[(b"root", &owner), (b"device-b", &device_b)],
+        );
+        let result = evaluate_membership_history(
+            &[add_y.clone(), admit_x, genesis, promote_b, add_x.clone(), admit_b, admit_y],
+            &anchor,
+        )
+        .unwrap();
+        assert_eq!(result.administrator_forks.len(), 1);
+        assert_eq!(
+            result.administrator_forks[0].common_ancestor_frontier,
+            alloc::vec![frontier(b"root", 5)]
+        );
+        assert!(!result.accepted_event_ids.contains(add_x.event_id()));
+        assert!(!result.accepted_event_ids.contains(add_y.event_id()));
+        assert_eq!(result.registry.len(), 4);
+        assert_eq!(
+            result
+                .registry
+                .iter()
+                .find(|device| device.device_id == b"device-b")
+                .unwrap()
+                .role,
+            MembershipRole::Administrator
+        );
+    }
+
+    #[test]
+    fn concurrent_revocation_wins_over_role_change_and_preserves_evidence() {
+        let (genesis, anchor, owner, _) = genesis();
+        let device_b = signing_key(41);
+        let device_x = signing_key(42);
+        let root_admin = TrustedMembershipKey {
+            device_id: b"root".to_vec(),
+            public_key: public_key(&owner),
+        };
+        let admit_x = admit(
+            2,
+            Some(*genesis.event_id()),
+            b"device-x",
+            public_key(&device_x),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let admit_b = admit(
+            3,
+            Some(*admit_x.event_id()),
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &owner,
+        );
+        let promote_b = add_admin(
+            b"root",
+            4,
+            Some(*admit_b.event_id()),
+            alloc::vec![frontier(b"root", 3)],
+            b"device-b",
+            public_key(&device_b),
+            core::slice::from_ref(&root_admin),
+            &[(b"root", &owner)],
+        );
+        let admins = [
+            root_admin.clone(),
+            TrustedMembershipKey {
+                device_id: b"device-b".to_vec(),
+                public_key: public_key(&device_b),
+            },
+        ];
+        let revoke_x = revoke(5, *promote_b.event_id(), b"device-x", &admins, &owner);
+        let concurrent_role_change = role_change(
+            b"device-b",
+            1,
+            None,
+            alloc::vec![frontier(b"root", 4)],
+            b"device-x",
+            MembershipRole::Viewer,
+            &admins,
+            &device_b,
+        );
+        let result = evaluate_membership_history(
+            &[
+                concurrent_role_change.clone(),
+                revoke_x.clone(),
+                genesis,
+                admit_x,
+                promote_b,
+                admit_b,
+            ],
+            &anchor,
+        )
+        .unwrap();
+        assert!(result.accepted_event_ids.contains(revoke_x.event_id()));
+        assert!(!result
+            .accepted_event_ids
+            .contains(concurrent_role_change.event_id()));
+        assert!(result.disputed_events.iter().any(|item| {
+            item.event_id == *concurrent_role_change.event_id()
+                && item.conflicting_event_ids.contains(revoke_x.event_id())
+        }));
+        let target = result
+            .registry
+            .iter()
+            .find(|device| device.device_id == b"device-x")
+            .unwrap();
+        assert_eq!(target.status, MembershipDeviceStatus::Revoked);
+        assert_eq!(target.revocation_event_id, Some(*revoke_x.event_id()));
     }
 }
