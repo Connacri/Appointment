@@ -9,9 +9,9 @@ use alloc::vec::Vec;
 use blake2::{Blake2s256, Digest};
 
 use crate::{
-    analyze_membership_history, membership_admin_set_digest, MembershipError, MembershipEvent,
-    MembershipEventKind, MembershipFrontierEntry, MembershipLedgerAnalysis,
-    MembershipLedgerError, MembershipRole, TrustedGenesisAnchor, TrustedMembershipKey,
+    analyze_membership_history, MembershipError, MembershipEvent, MembershipEventKind,
+    MembershipFrontierEntry, MembershipLedgerError, MembershipRole, TrustedGenesisAnchor,
+    TrustedMembershipKey,
 };
 
 /// Stable machine-readable reason why a membership event remains pending.
@@ -196,11 +196,6 @@ pub fn evaluate_membership_history(
         .iter()
         .copied()
         .collect::<BTreeSet<_>>();
-    let structural_pending = analysis
-        .pending_event_ids
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
     let structural_rejected = analysis
         .rejected_events
         .iter()
@@ -239,7 +234,7 @@ pub fn evaluate_membership_history(
     let mut rejected_events = Vec::new();
     let mut accepted_order = Vec::new();
 
-    for (id, reason) in &structural_rejected {
+    for (id, _reason) in &structural_rejected {
         status.insert(*id, EventState::Rejected);
         rejected_events.push(EvaluatedRejectedMembershipEvent {
             event_id: *id,
@@ -464,7 +459,9 @@ pub fn evaluate_membership_history(
                     conflicting_event_ids: sorted_pair(*left, *right),
                 });
             } else if is_device_mutation(left_kind) && is_device_mutation(right_kind) {
-                if left_event.draft().role != right_event.draft().role
+                if left_kind == MembershipEventKind::AdmitDevice
+                    || right_kind == MembershipEventKind::AdmitDevice
+                    || left_event.draft().role != right_event.draft().role
                     || left_kind != right_kind
                 {
                     disputed_roots.insert(*left);
@@ -508,7 +505,7 @@ pub fn evaluate_membership_history(
     for id in &disputed_roots {
         status.insert(*id, EventState::Disputed);
     }
-    for id in frozen_or_disputed.difference(&frozen_roots).filter(|id| !disputed_roots.contains(id)) {
+    for id in frozen_or_disputed.difference(&frozen_roots).filter(|id| !disputed_roots.contains(*id)) {
         status.insert(*id, EventState::Pending);
         pending_events.push(pending(*id, MembershipPendingReason::InvalidDependency));
     }
@@ -634,7 +631,9 @@ fn derive_state(
             {
                 skipped.insert(*left);
             } else if is_device_mutation(left_kind) && is_device_mutation(right_kind) {
-                if left_event.draft().role != right_event.draft().role
+                if left_kind == MembershipEventKind::AdmitDevice
+                    || right_kind == MembershipEventKind::AdmitDevice
+                    || left_event.draft().role != right_event.draft().role
                     || left_kind != right_kind
                 {
                     return Err(StateDerivationError::DeviceConflict);
@@ -670,6 +669,9 @@ fn apply_event(
                 return Err(());
             }
             let public_key = draft.target_public_key.ok_or(())?;
+            if state.devices.values().any(|device| device.public_key == public_key) {
+                return Err(());
+            }
             state.devices.insert(
                 draft.target_device_id.clone(),
                 MembershipDeviceRecord {
