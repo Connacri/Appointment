@@ -26,3 +26,6 @@ supabase/.temp/
 # Agent skills installed locally with `npx skills add` (third-party content, not project source)
 .agents/
 skills-lock.json
+
+# Generated Rust membership WASM bindings (recreated by npm run build)
+/public/wasm/membership/
