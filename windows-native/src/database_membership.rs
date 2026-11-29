@@ -992,7 +992,7 @@ mod tests {
             .query_row(
                 "SELECT COUNT(*) FROM membership_events
                  WHERE workspace_id='workspace' AND establishment_id='hotel'
-                   AND actor_device_id=X'6465766963652d61' AND actor_sequence=7",
+                   AND actor_device_id='device-a' AND actor_sequence=7",
                 [],
                 |row| row.get(0),
             )
