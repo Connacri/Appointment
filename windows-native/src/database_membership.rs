@@ -178,6 +178,38 @@ pub(super) fn migrate_v11(connection: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+
+/// Additive migration for retaining same-ID/different-envelope equivocation evidence.
+pub(super) fn migrate_v12(connection: &Connection) -> rusqlite::Result<()> {
+    let applied: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=12)",
+        [],
+        |row| row.get(0),
+    )?;
+    if applied {
+        return Ok(());
+    }
+
+    connection.execute_batch(
+        "BEGIN IMMEDIATE;
+         CREATE TABLE membership_event_equivocations (
+           workspace_id TEXT NOT NULL,
+           establishment_id TEXT NOT NULL,
+           event_id BLOB NOT NULL CHECK(length(event_id)=32),
+           observed_envelope BLOB NOT NULL CHECK(length(observed_envelope) BETWEEN 1 AND 32768),
+           received_from_peer TEXT,
+           received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+           PRIMARY KEY(workspace_id, establishment_id, event_id, observed_envelope)
+         );
+         CREATE INDEX idx_membership_equivocations_event
+           ON membership_event_equivocations(workspace_id, establishment_id, event_id);
+         INSERT OR IGNORE INTO schema_migrations(version) VALUES (12);
+         COMMIT;",
+    )?;
+    Ok(())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +286,47 @@ mod tests {
             )
             .unwrap();
         assert_eq!(fork_evidence, 2);
+    }
+
+    #[test]
+    fn equivocation_migration_retains_distinct_envelopes_idempotently() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY);
+                 INSERT INTO schema_migrations(version) VALUES (11);",
+            )
+            .unwrap();
+
+        migrate_v12(&connection).unwrap();
+        migrate_v12(&connection).unwrap();
+
+        connection
+            .execute(
+                "INSERT INTO membership_event_equivocations(
+                   workspace_id,establishment_id,event_id,observed_envelope
+                 ) VALUES ('workspace','hotel',?1,X'0102')",
+                rusqlite::params![[0x33u8; 32].as_slice()],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO membership_event_equivocations(
+                   workspace_id,establishment_id,event_id,observed_envelope
+                 ) VALUES ('workspace','hotel',?1,X'0304')",
+                rusqlite::params![[0x33u8; 32].as_slice()],
+            )
+            .unwrap();
+
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM membership_event_equivocations
+                 WHERE workspace_id='workspace' AND establishment_id='hotel'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 2);
     }
 
 }
