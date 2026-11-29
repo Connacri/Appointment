@@ -496,7 +496,7 @@ pub fn evaluate_membership_history(
     // device mutation also blocks descendants until an explicit future adjudication.
     let mut frozen_descendants = BTreeSet::new();
     let mut disputed_descendants = BTreeSet::new();
-    for id in &accepted_before_conflict {
+    for id in &analysis.structurally_ready_event_ids {
         if frozen_roots
             .iter()
             .any(|root| causal_graph.is_ancestor(*root, *id))
@@ -515,6 +515,9 @@ pub fn evaluate_membership_history(
     frozen_or_disputed.extend(frozen_descendants.iter().copied());
     frozen_or_disputed.extend(disputed_descendants.iter().copied());
     accepted_order.retain(|id| !frozen_or_disputed.contains(id));
+    // A branch-dependent event cannot be permanently rejected based on one
+    // arbitrary replay of an ambiguous historical administrator/device state.
+    rejected_events.retain(|event| !frozen_or_disputed.contains(&event.event_id));
 
     for id in &frozen_roots {
         status.insert(*id, EventState::Frozen);
