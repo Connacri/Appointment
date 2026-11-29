@@ -146,6 +146,8 @@ pub struct MembershipEvaluation {
 pub enum MembershipEvaluationError {
     /// Structural analysis could not safely index the supplied batch.
     Structural(MembershipLedgerError),
+    /// A structurally ready event had an absent or forward causal dependency.
+    InvalidCausalGraph,
     /// No Genesis event is present; the anchor cannot be bootstrapped from peers.
     MissingGenesis,
     /// More than one Genesis event is present for the anchored scope.
@@ -220,32 +222,13 @@ pub fn evaluate_membership_history(
         .map(|entry| (entry.event_id, entry.reason))
         .collect::<BTreeMap<_, _>>();
 
-    // Build each event's transitive causal past. Structural readiness guarantees
-    // every direct dependency is present and has a unique actor sequence.
-    let mut ancestors = BTreeMap::<[u8; 32], BTreeSet<[u8; 32]>>::new();
-    for id in &analysis.structurally_ready_event_ids {
-        let event = event_by_id[id];
-        let mut past = BTreeSet::new();
-        let mut direct = Vec::new();
-        for frontier in &event.draft().causal_frontier {
-            let key = (frontier.device_id.clone(), frontier.sequence);
-            if let Some(ids) = actor_sequences.get(&key) {
-                if ids.len() == 1 {
-                    direct.push(ids[0]);
-                }
-            }
-        }
-        if let Some(previous) = event.draft().previous_actor_event_id {
-            direct.push(previous);
-        }
-        for dependency in direct {
-            past.insert(dependency);
-            if let Some(parent_past) = ancestors.get(&dependency) {
-                past.extend(parent_past.iter().copied());
-            }
-        }
-        ancestors.insert(*id, past);
-    }
+    // Store transitive ancestry as a compact bitset matrix. A BTreeSet per event
+    // would grow quadratically in node allocations for a long linear history.
+    let causal_graph = CausalGraph::build(
+        &analysis.structurally_ready_event_ids,
+        &event_by_id,
+        &actor_sequences,
+    )?;
 
     let mut status = BTreeMap::<[u8; 32], EventState>::new();
     let mut pending_events = Vec::new();
@@ -327,12 +310,7 @@ pub fn evaluate_membership_history(
             continue;
         }
 
-        let Some(past) = ancestors.get(id) else {
-            status.insert(*id, EventState::Pending);
-            pending_events.push(pending(*id, MembershipPendingReason::InvalidDependency));
-            continue;
-        };
-        if !past.contains(&genesis_id) {
+        if !causal_graph.is_ancestor(genesis_id, *id) {
             status.insert(*id, EventState::Rejected);
             rejected_events.push(EvaluatedRejectedMembershipEvent {
                 event_id: *id,
@@ -340,7 +318,8 @@ pub fn evaluate_membership_history(
             });
             continue;
         }
-        if past
+        let past_ids = causal_graph.ancestor_ids(*id);
+        if past_ids
             .iter()
             .any(|dependency| !matches!(status.get(dependency), Some(EventState::Accepted)))
         {
@@ -351,24 +330,11 @@ pub fn evaluate_membership_history(
 
         let snapshot_ids = accepted_order
             .iter()
-            .filter(|dependency| past.contains(*dependency))
+            .filter(|dependency| causal_graph.is_ancestor(**dependency, *id))
             .copied()
             .collect::<Vec<_>>();
-        let snapshot = match derive_state(&snapshot_ids, &event_by_id, &ancestors, anchor) {
+        let snapshot = match derive_state(&snapshot_ids, &event_by_id) {
             Ok(snapshot) => snapshot,
-            Err(StateDerivationError::AdministratorFork) => {
-                status.insert(*id, EventState::Pending);
-                pending_events.push(pending(
-                    *id,
-                    MembershipPendingReason::AdministratorGovernanceFrozen,
-                ));
-                continue;
-            }
-            Err(StateDerivationError::DeviceConflict) => {
-                status.insert(*id, EventState::Pending);
-                pending_events.push(pending(*id, MembershipPendingReason::DeviceStateConflict));
-                continue;
-            }
             Err(StateDerivationError::InvalidTransition) => {
                 status.insert(*id, EventState::Pending);
                 pending_events.push(pending(*id, MembershipPendingReason::InvalidDependency));
@@ -429,10 +395,10 @@ pub fn evaluate_membership_history(
     let mut frozen_roots = BTreeSet::new();
     for (index, left) in governance_ids.iter().enumerate() {
         for right in governance_ids.iter().skip(index + 1) {
-            if is_concurrent(*left, *right, &ancestors) {
+            if causal_graph.is_concurrent(*left, *right) {
                 frozen_roots.insert(*left);
                 frozen_roots.insert(*right);
-                let common = common_ancestor_frontier(*left, *right, &ancestors, &event_by_id);
+                let common = common_ancestor_frontier(*left, *right, &causal_graph, &event_by_id);
                 let mut conflicting_event_ids = alloc::vec![*left, *right];
                 conflicting_event_ids.sort_unstable();
                 administrator_forks.push(AdministratorMembershipFork {
@@ -455,7 +421,7 @@ pub fn evaluate_membership_history(
         for right in accepted_before_conflict.iter().skip(index + 1) {
             let right_event = event_by_id[right];
             if left_event.draft().target_device_id != right_event.draft().target_device_id
-                || !is_concurrent(*left, *right, &ancestors)
+                || !causal_graph.is_concurrent(*left, *right)
             {
                 continue;
             }
@@ -502,24 +468,28 @@ pub fn evaluate_membership_history(
 
     // A governance fork freezes both branches and every descendant. A disputed
     // device mutation also blocks descendants until an explicit future adjudication.
-    let mut frozen_or_disputed = frozen_roots.clone();
-    frozen_or_disputed.extend(disputed_roots.iter().copied());
+    let mut frozen_descendants = BTreeSet::new();
+    let mut disputed_descendants = BTreeSet::new();
     for id in &accepted_before_conflict {
-        let past = ancestors.get(id);
         if frozen_roots
             .iter()
-            .any(|root| past.is_some_and(|set| set.contains(root)))
+            .any(|root| causal_graph.is_ancestor(*root, *id))
         {
-            frozen_or_disputed.insert(*id);
+            frozen_descendants.insert(*id);
         }
         if disputed_roots
             .iter()
-            .any(|root| past.is_some_and(|set| set.contains(root)))
+            .any(|root| causal_graph.is_ancestor(*root, *id))
         {
-            frozen_or_disputed.insert(*id);
+            disputed_descendants.insert(*id);
         }
     }
+    let mut frozen_or_disputed = frozen_roots.clone();
+    frozen_or_disputed.extend(disputed_roots.iter().copied());
+    frozen_or_disputed.extend(frozen_descendants.iter().copied());
+    frozen_or_disputed.extend(disputed_descendants.iter().copied());
     accepted_order.retain(|id| !frozen_or_disputed.contains(id));
+
     for id in &frozen_roots {
         status.insert(*id, EventState::Frozen);
         pending_events.push(pending(
@@ -530,16 +500,24 @@ pub fn evaluate_membership_history(
     for id in &disputed_roots {
         status.insert(*id, EventState::Disputed);
     }
-    for id in frozen_or_disputed
-        .difference(&frozen_roots)
-        .filter(|id| !disputed_roots.contains(*id))
-    {
-        status.insert(*id, EventState::Pending);
-        pending_events.push(pending(*id, MembershipPendingReason::InvalidDependency));
+    for id in frozen_descendants.difference(&frozen_roots) {
+        if !disputed_roots.contains(id) {
+            status.insert(*id, EventState::Pending);
+            pending_events.push(pending(
+                *id,
+                MembershipPendingReason::AdministratorGovernanceFrozen,
+            ));
+        }
+    }
+    for id in disputed_descendants.difference(&disputed_roots) {
+        if !frozen_roots.contains(id) && !frozen_descendants.contains(id) {
+            status.insert(*id, EventState::Pending);
+            pending_events.push(pending(*id, MembershipPendingReason::DeviceStateConflict));
+        }
     }
 
-    let final_state = derive_state(&accepted_order, &event_by_id, &ancestors, anchor)
-        .unwrap_or_else(|_| MembershipState::empty());
+    let final_state =
+        derive_state(&accepted_order, &event_by_id).unwrap_or_else(|_| MembershipState::empty());
     let mut frontier_by_device = BTreeMap::<Vec<u8>, u64>::new();
     for id in &accepted_order {
         let draft = event_by_id[id].draft();
@@ -602,8 +580,6 @@ enum EventState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StateDerivationError {
-    AdministratorFork,
-    DeviceConflict,
     InvalidTransition,
 }
 
@@ -639,75 +615,24 @@ impl MembershipState {
 fn derive_state(
     ids: &[[u8; 32]],
     event_by_id: &BTreeMap<[u8; 32], &MembershipEvent>,
-    ancestors: &BTreeMap<[u8; 32], BTreeSet<[u8; 32]>>,
-    anchor: &TrustedGenesisAnchor,
 ) -> Result<MembershipState, StateDerivationError> {
     if ids.is_empty() {
         return Err(StateDerivationError::InvalidTransition);
     }
     let mut state = MembershipState::empty();
-    let mut governance = Vec::new();
     for id in ids {
-        if is_governance_event(event_by_id[id].draft().kind) {
-            governance.push(*id);
-        }
-    }
-    for (index, left) in governance.iter().enumerate() {
-        for right in governance.iter().skip(index + 1) {
-            if is_concurrent(*left, *right, ancestors) {
-                return Err(StateDerivationError::AdministratorFork);
-            }
-        }
-    }
-
-    let mut skipped = BTreeSet::new();
-    for (index, left) in ids.iter().enumerate() {
-        let left_event = event_by_id[left];
-        for right in ids.iter().skip(index + 1) {
-            let right_event = event_by_id[right];
-            if left_event.draft().target_device_id != right_event.draft().target_device_id
-                || !is_concurrent(*left, *right, ancestors)
-            {
-                continue;
-            }
-            let left_kind = left_event.draft().kind;
-            let right_kind = right_event.draft().kind;
-            if left_kind == MembershipEventKind::RevokeDevice
-                && right_kind == MembershipEventKind::RevokeDevice
-            {
-                // Concurrent revocations are idempotent: retain both signed events,
-                // but project the terminal revoked state only once.
-                skipped.insert(*right);
-            } else if left_kind == MembershipEventKind::RevokeDevice
-                && is_device_mutation(right_kind)
-            {
-                skipped.insert(*right);
-            } else if right_kind == MembershipEventKind::RevokeDevice
-                && is_device_mutation(left_kind)
-            {
-                skipped.insert(*left);
-            } else if is_device_mutation(left_kind) && is_device_mutation(right_kind) {
-                if left_kind == MembershipEventKind::AdmitDevice
-                    || right_kind == MembershipEventKind::AdmitDevice
-                    || left_event.draft().role != right_event.draft().role
-                    || left_kind != right_kind
-                {
-                    return Err(StateDerivationError::DeviceConflict);
-                }
-                skipped.insert(*right);
-            }
-        }
-    }
-
-    for id in ids {
-        if skipped.contains(id) {
-            continue;
-        }
         let event = event_by_id[id];
-        if event.draft().kind == MembershipEventKind::Genesis
-            && event.verify_trusted_genesis(anchor).is_err()
+        // Concurrent revocations of the same target are idempotent. A sequential
+        // duplicate revocation is rejected when that event is evaluated against
+        // its own frontier, so only independently accepted concurrent copies reach
+        // this replay path.
+        if event.draft().kind == MembershipEventKind::RevokeDevice
+            && state
+                .devices
+                .get(&event.draft().target_device_id)
+                .is_some_and(|device| device.status == MembershipDeviceStatus::Revoked)
         {
-            return Err(StateDerivationError::InvalidTransition);
+            continue;
         }
         apply_event(&mut state, event).map_err(|_| StateDerivationError::InvalidTransition)?;
     }
@@ -816,30 +741,157 @@ fn is_device_mutation(kind: MembershipEventKind) -> bool {
     )
 }
 
-fn is_concurrent(
-    left: [u8; 32],
-    right: [u8; 32],
-    ancestors: &BTreeMap<[u8; 32], BTreeSet<[u8; 32]>>,
-) -> bool {
-    !ancestors.get(&left).is_some_and(|set| set.contains(&right))
-        && !ancestors.get(&right).is_some_and(|set| set.contains(&left))
+#[derive(Clone, Debug)]
+struct CausalGraph {
+    ids: Vec<[u8; 32]>,
+    index_by_id: BTreeMap<[u8; 32], usize>,
+    ancestors: Vec<Vec<u64>>,
+}
+
+impl CausalGraph {
+    fn build(
+        ready_ids: &[[u8; 32]],
+        events: &BTreeMap<[u8; 32], &MembershipEvent>,
+        actor_sequences: &BTreeMap<(Vec<u8>, u64), Vec<[u8; 32]>>,
+    ) -> Result<Self, MembershipEvaluationError> {
+        let ids = ready_ids.to_vec();
+        let index_by_id = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| (*id, index))
+            .collect::<BTreeMap<_, _>>();
+        let word_count = (ids.len() + 63) / 64;
+        let mut ancestors = alloc::vec![alloc::vec![0u64; word_count]; ids.len()];
+
+        for (index, id) in ids.iter().enumerate() {
+            let event = events
+                .get(id)
+                .ok_or(MembershipEvaluationError::InvalidCausalGraph)?;
+            let mut direct_indices = Vec::new();
+            for frontier in &event.draft().causal_frontier {
+                let key = (frontier.device_id.clone(), frontier.sequence);
+                let dependency_ids = actor_sequences
+                    .get(&key)
+                    .ok_or(MembershipEvaluationError::InvalidCausalGraph)?;
+                if dependency_ids.len() != 1 {
+                    return Err(MembershipEvaluationError::InvalidCausalGraph);
+                }
+                let dependency_index = *index_by_id
+                    .get(&dependency_ids[0])
+                    .ok_or(MembershipEvaluationError::InvalidCausalGraph)?;
+                if dependency_index >= index {
+                    return Err(MembershipEvaluationError::InvalidCausalGraph);
+                }
+                direct_indices.push(dependency_index);
+            }
+            if let Some(previous) = event.draft().previous_actor_event_id {
+                let dependency_index = *index_by_id
+                    .get(&previous)
+                    .ok_or(MembershipEvaluationError::InvalidCausalGraph)?;
+                if dependency_index >= index {
+                    return Err(MembershipEvaluationError::InvalidCausalGraph);
+                }
+                direct_indices.push(dependency_index);
+            }
+            direct_indices.sort_unstable();
+            direct_indices.dedup();
+            for dependency_index in direct_indices {
+                ancestors[index][dependency_index / 64] |= 1u64 << (dependency_index % 64);
+                for word in 0..word_count {
+                    ancestors[index][word] |= ancestors[dependency_index][word];
+                }
+            }
+        }
+
+        Ok(Self {
+            ids,
+            index_by_id,
+            ancestors,
+        })
+    }
+
+    fn is_ancestor(&self, ancestor: [u8; 32], descendant: [u8; 32]) -> bool {
+        let (Some(ancestor_index), Some(descendant_index)) = (
+            self.index_by_id.get(&ancestor),
+            self.index_by_id.get(&descendant),
+        ) else {
+            return false;
+        };
+        self.ancestors[*descendant_index][*ancestor_index / 64]
+            & (1u64 << (*ancestor_index % 64))
+            != 0
+    }
+
+    fn is_concurrent(&self, left: [u8; 32], right: [u8; 32]) -> bool {
+        !self.is_ancestor(left, right) && !self.is_ancestor(right, left)
+    }
+
+    fn ancestor_ids(&self, id: [u8; 32]) -> Vec<[u8; 32]> {
+        let Some(index) = self.index_by_id.get(&id).copied() else {
+            return Vec::new();
+        };
+        self.ancestor_indices_at(index)
+            .into_iter()
+            .map(|ancestor_index| self.ids[ancestor_index])
+            .collect()
+    }
+
+    fn ancestor_indices_at(&self, index: usize) -> Vec<usize> {
+        let mut result = Vec::new();
+        for (word_index, word) in self.ancestors[index].iter().copied().enumerate() {
+            let mut bits = word;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let ancestor_index = word_index * 64 + bit;
+                if ancestor_index < self.ids.len() {
+                    result.push(ancestor_index);
+                }
+                bits &= bits - 1;
+            }
+        }
+        result
+    }
+
+    fn common_ancestor_indices(
+        &self,
+        left: [u8; 32],
+        right: [u8; 32],
+    ) -> Vec<usize> {
+        let (Some(left_index), Some(right_index)) = (
+            self.index_by_id.get(&left),
+            self.index_by_id.get(&right),
+        ) else {
+            return Vec::new();
+        };
+        let mut result = Vec::new();
+        for (word_index, (left_word, right_word)) in self.ancestors[*left_index]
+            .iter()
+            .zip(self.ancestors[*right_index].iter())
+            .enumerate()
+        {
+            let mut bits = *left_word & *right_word;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let ancestor_index = word_index * 64 + bit;
+                if ancestor_index < self.ids.len() {
+                    result.push(ancestor_index);
+                }
+                bits &= bits - 1;
+            }
+        }
+        result
+    }
 }
 
 fn common_ancestor_frontier(
     left: [u8; 32],
     right: [u8; 32],
-    ancestors: &BTreeMap<[u8; 32], BTreeSet<[u8; 32]>>,
+    graph: &CausalGraph,
     events: &BTreeMap<[u8; 32], &MembershipEvent>,
 ) -> Vec<MembershipFrontierEntry> {
-    let Some(left_past) = ancestors.get(&left) else {
-        return Vec::new();
-    };
-    let Some(right_past) = ancestors.get(&right) else {
-        return Vec::new();
-    };
     let mut frontier = BTreeMap::<Vec<u8>, u64>::new();
-    for id in left_past.intersection(right_past) {
-        if let Some(event) = events.get(id) {
+    for index in graph.common_ancestor_indices(left, right) {
+        if let Some(event) = events.get(&graph.ids[index]) {
             let draft = event.draft();
             frontier
                 .entry(draft.actor_device_id.clone())
