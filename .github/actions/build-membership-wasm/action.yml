@@ -1,5 +1,5 @@
-name: Build Membership WASM
-description: Build the versioned Rust membership evaluator and generate browser bindings.
+name: Setup Membership WASM toolchain
+description: Provision the pinned Rust and wasm-bindgen toolchain used by the web build.
 runs:
   using: composite
   steps:
@@ -26,7 +26,3 @@ runs:
         if ! command -v wasm-bindgen >/dev/null 2>&1 || ! wasm-bindgen --version | grep -q '0.2.130'; then
           cargo install wasm-bindgen-cli --locked --version 0.2.130 --force
         fi
-
-    - name: Build browser WASM package
-      shell: bash
-      run: npm run p2p:wasm:build
