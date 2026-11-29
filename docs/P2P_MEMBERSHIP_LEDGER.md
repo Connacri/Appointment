@@ -161,3 +161,31 @@ Do not enable multi-device business writes until all of these pass:
    reconnect, anti-entropy and business replication be enabled.
 
 Until these gates pass, keep production P2P and multi-device business mutations fail-closed.
+
+## 7. Implementation status — 2026-11-29
+
+The pure Rust evaluator is now implemented in `pake-core/src/membership_state.rs`. This section records implementation state; the normative rules above remain the protocol contract.
+
+Implemented:
+
+- `TrustedGenesisAnchor` is provisioned independently of the replicated log. `MembershipEvent::verify_trusted_genesis` binds Genesis to the exact workspace, establishment, owner device, owner public key, singleton initial admin digest, owner signature and recovery-key proof.
+- The structural analyzer in `membership_ledger.rs` checks bounded event batches, canonical IDs, complete signed-envelope consistency, actor sequence forks and exact causal dependencies. Same event ID with a different signed envelope is an equivocation, not an alternate delivery.
+- The evaluator filters scope before DAG analysis, reconstructs each event's own causal snapshot, and verifies the actor and signatures against the administrators active at that snapshot.
+- Independent admissions to distinct device IDs are accepted deterministically.
+- Concurrent administrator-set changes are frozen at their common ancestor; descendants are kept pending. A concurrent non-governance event authored by an administrator being removed is disputed rather than accepted from its stale frontier.
+- Concurrent revocation takes precedence over a conflicting role mutation; both signed records remain in the log. Concurrent duplicate revocations are idempotent.
+- Conflicting same-device mutations are retained as disputed evidence. The final registry is derived only from accepted events and the output includes the maximal accepted actor frontier and its digest.
+- Transitive ancestry uses a compact bitset matrix rather than a per-event tree of ancestor IDs. At the current 4096-event batch bound, the ancestry matrix is approximately 2 MiB; it does not allocate millions of B-tree nodes for a linear history.
+
+Verification on the membership evaluator code commit `5d9ba130b6168bfcffe7630402bfaf60af44176f`: PAKE Core workflow `46260927589` passed formatting, 37 Rust tests, Clippy and cargo-audit. The later application quality run `46262560005` passed production build, TypeScript, 359 regression tests, Android JNI, P2P mutation-boundary and data-contract checks; Windows Native also completed successfully.
+
+Still open:
+
+- No durable SQLite or IndexedDB membership event log, registry projection, conflict table or peer cursor. The required atomic inbound-page transaction is not implemented.
+- No Windows CNG/DPAPI or Android Keystore signing-key provider, no user-facing inviter/joiner workflow, and no authenticated Noise transport.
+- No durable ACK/retry, reconnect/anti-entropy, event-range repair, or portable membership recovery/checkpoint format.
+- No business-event replication or domain-specific conflict resolution for reservations, room inventory or finance. Those domains must not use LWW.
+- The versioned administrator-fork resolution event is intentionally absent; adding it requires a protocol version bump.
+- Cross-platform persisted conformance and physical LAN pairing/revocation tests remain mandatory.
+
+**Safety gate unchanged:** keep `SINGLE_DEVICE`. Do not enable production multi-device business writes until persistence, platform keys, authenticated transport and business invariants pass their acceptance gates.
