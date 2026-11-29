@@ -212,11 +212,6 @@ pub fn evaluate_membership_history(
         None => return Err(MembershipEvaluationError::MissingGenesis),
     };
 
-    let ready = analysis
-        .structurally_ready_event_ids
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
     let structural_rejected = analysis
         .rejected_events
         .iter()
@@ -265,7 +260,7 @@ pub fn evaluate_membership_history(
         .collect::<Vec<_>>();
     let mut accepted_order = Vec::new();
 
-    for (id, _reason) in &structural_rejected {
+    for id in structural_rejected.keys() {
         status.insert(*id, EventState::Rejected);
         rejected_events.push(EvaluatedRejectedMembershipEvent {
             event_id: *id,
@@ -480,25 +475,25 @@ pub fn evaluate_membership_history(
                     target_device_id: left_event.draft().target_device_id.clone(),
                     conflicting_event_ids: sorted_pair(*left, *right),
                 });
-            } else if is_device_mutation(left_kind) && is_device_mutation(right_kind) {
-                if left_kind == MembershipEventKind::AdmitDevice
+            } else if is_device_mutation(left_kind)
+                && is_device_mutation(right_kind)
+                && (left_kind == MembershipEventKind::AdmitDevice
                     || right_kind == MembershipEventKind::AdmitDevice
                     || left_event.draft().role != right_event.draft().role
-                    || left_kind != right_kind
-                {
-                    disputed_roots.insert(*left);
-                    disputed_roots.insert(*right);
-                    disputed_events.push(DisputedMembershipEvent {
-                        event_id: *left,
-                        target_device_id: left_event.draft().target_device_id.clone(),
-                        conflicting_event_ids: sorted_pair(*left, *right),
-                    });
-                    disputed_events.push(DisputedMembershipEvent {
-                        event_id: *right,
-                        target_device_id: right_event.draft().target_device_id.clone(),
-                        conflicting_event_ids: sorted_pair(*left, *right),
-                    });
-                }
+                    || left_kind != right_kind)
+            {
+                disputed_roots.insert(*left);
+                disputed_roots.insert(*right);
+                disputed_events.push(DisputedMembershipEvent {
+                    event_id: *left,
+                    target_device_id: left_event.draft().target_device_id.clone(),
+                    conflicting_event_ids: sorted_pair(*left, *right),
+                });
+                disputed_events.push(DisputedMembershipEvent {
+                    event_id: *right,
+                    target_device_id: right_event.draft().target_device_id.clone(),
+                    conflicting_event_ids: sorted_pair(*left, *right),
+                });
             }
         }
     }
@@ -681,10 +676,10 @@ fn derive_state(
             continue;
         }
         let event = event_by_id[id];
-        if event.draft().kind == MembershipEventKind::Genesis {
-            if event.verify_trusted_genesis(anchor).is_err() {
-                return Err(StateDerivationError::InvalidTransition);
-            }
+        if event.draft().kind == MembershipEventKind::Genesis
+            && event.verify_trusted_genesis(anchor).is_err()
+        {
+            return Err(StateDerivationError::InvalidTransition);
         }
         apply_event(&mut state, event).map_err(|_| StateDerivationError::InvalidTransition)?;
     }
@@ -960,36 +955,38 @@ mod tests {
         )
     }
 
-    fn add_admin(
-        actor_id: &[u8],
+    struct AddAdminArgs<'a> {
+        actor_id: &'a [u8],
         actor_sequence: u64,
         previous: Option<[u8; 32]>,
         frontier_entries: Vec<MembershipFrontierEntry>,
-        target_id: &[u8],
+        target_id: &'a [u8],
         target_key: [u8; 65],
-        admins: &[TrustedMembershipKey],
-        signers: &[(&[u8], &SigningKey)],
-    ) -> MembershipEvent {
+        admins: &'a [TrustedMembershipKey],
+        signers: &'a [(&'a [u8], &'a SigningKey)],
+    }
+
+    fn add_admin(args: AddAdminArgs<'_>) -> MembershipEvent {
         let draft = MembershipEventDraft {
             kind: MembershipEventKind::AddAdmin,
             workspace_id: b"workspace".to_vec(),
             establishment_id: b"hotel".to_vec(),
-            actor_device_id: actor_id.to_vec(),
-            actor_sequence,
-            previous_actor_event_id: previous,
-            causal_frontier: frontier_entries,
-            admin_set_digest: membership_admin_set_digest(admins).unwrap(),
-            target_device_id: target_id.to_vec(),
-            target_public_key: Some(target_key),
+            actor_device_id: args.actor_id.to_vec(),
+            actor_sequence: args.actor_sequence,
+            previous_actor_event_id: args.previous,
+            causal_frontier: args.frontier_entries,
+            admin_set_digest: membership_admin_set_digest(args.admins).unwrap(),
+            target_device_id: args.target_id.to_vec(),
+            target_public_key: Some(args.target_key),
             recovery_public_key: None,
             role: Some(MembershipRole::Administrator),
             capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
             pake_transcript_hash: None,
-            issued_at_ms: 1_795_000_001_000 + actor_sequence,
+            issued_at_ms: 1_795_000_001_000 + args.actor_sequence,
             reason: Vec::new(),
         };
         let mut event = MembershipEvent::from_draft(draft).unwrap();
-        for (signer_id, key) in signers {
+        for (signer_id, key) in args.signers {
             let signature: Signature = key.sign(&event.signing_bytes().unwrap());
             event = event
                 .with_signature(signer_id.to_vec(), signature.to_bytes().into())
@@ -998,38 +995,40 @@ mod tests {
         event
     }
 
-    fn role_change(
-        actor_id: &[u8],
+    struct RoleChangeArgs<'a> {
+        actor_id: &'a [u8],
         actor_sequence: u64,
         previous: Option<[u8; 32]>,
         frontier_entries: Vec<MembershipFrontierEntry>,
-        target_id: &[u8],
+        target_id: &'a [u8],
         role: MembershipRole,
-        admins: &[TrustedMembershipKey],
-        signer: &SigningKey,
-    ) -> MembershipEvent {
+        admins: &'a [TrustedMembershipKey],
+        signer: &'a SigningKey,
+    }
+
+    fn role_change(args: RoleChangeArgs<'_>) -> MembershipEvent {
         let draft = MembershipEventDraft {
             kind: MembershipEventKind::ChangeRole,
             workspace_id: b"workspace".to_vec(),
             establishment_id: b"hotel".to_vec(),
-            actor_device_id: actor_id.to_vec(),
-            actor_sequence,
-            previous_actor_event_id: previous,
-            causal_frontier: frontier_entries,
-            admin_set_digest: membership_admin_set_digest(admins).unwrap(),
-            target_device_id: target_id.to_vec(),
+            actor_device_id: args.actor_id.to_vec(),
+            actor_sequence: args.actor_sequence,
+            previous_actor_event_id: args.previous,
+            causal_frontier: args.frontier_entries,
+            admin_set_digest: membership_admin_set_digest(args.admins).unwrap(),
+            target_device_id: args.target_id.to_vec(),
             target_public_key: None,
             recovery_public_key: None,
-            role: Some(role),
+            role: Some(args.role),
             capabilities: 0,
             pake_transcript_hash: None,
-            issued_at_ms: 1_795_000_002_000 + actor_sequence,
+            issued_at_ms: 1_795_000_002_000 + args.actor_sequence,
             reason: Vec::new(),
         };
         signed(
             MembershipEvent::from_draft(draft).unwrap(),
-            actor_id,
-            signer,
+            args.actor_id,
+            args.signer,
         )
     }
 
@@ -1064,7 +1063,7 @@ mod tests {
     #[test]
     fn anchored_genesis_is_the_only_trust_root() {
         let (genesis, anchor, _, _) = genesis();
-        let result = evaluate_membership_history(&[genesis.clone()], &anchor).unwrap();
+        let result = evaluate_membership_history(core::slice::from_ref(&genesis), &anchor).unwrap();
         assert_eq!(result.accepted_event_ids, alloc::vec![*genesis.event_id()]);
         assert_eq!(result.registry.len(), 1);
         assert_eq!(result.registry[0].device_id, b"root");
