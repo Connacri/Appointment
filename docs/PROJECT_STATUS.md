@@ -408,3 +408,5 @@ At the start of every new conversation or agent session:
 - Implementation commit: `e477f37e79e74b88d5b91b187c96df30faf7254d`.
 - GitHub Actions run `46257266166` was still in progress at handoff. Do not claim Rust test/Clippy success until the Rust PAKE core and full quality checks finish.
 - Scope boundary: this is a trust-anchor verification primitive, **not** the membership state evaluator. Historical admin-frontier reconstruction, DAG/concurrency semantics, event transitions, durable membership stores and authenticated transport remain unimplemented. No P2P business writes are enabled; retain `SINGLE_DEVICE`.
+
+- CI correction: run `46257266166` found a Rust formatting-only failure in the new regression test; the test and Clippy stages were skipped, so no compilation/test result was obtained from that run. Applied the exact `cargo fmt` correction in commit `60f0fc6182ee14fffed500af8b0986889a881e50`; fresh CI must validate this corrected head before the primitive is considered verified.
