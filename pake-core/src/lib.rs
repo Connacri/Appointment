@@ -27,6 +27,9 @@ pub use membership::*;
 mod membership_ledger;
 pub use membership_ledger::*;
 
+mod membership_state;
+pub use membership_state::*;
+
 /// Number of ASCII decimal digits in an enrollment PIN.
 pub const PIN_LENGTH: usize = 10;
 /// Encoded uncompressed P-256 point length in bytes.
