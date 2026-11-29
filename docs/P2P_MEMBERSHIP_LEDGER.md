@@ -169,7 +169,7 @@ The pure Rust evaluator is now implemented in `pake-core/src/membership_state.rs
 Implemented:
 
 - `TrustedGenesisAnchor` is provisioned independently of the replicated log. `MembershipEvent::verify_trusted_genesis` binds Genesis to the exact workspace, establishment, owner device, owner public key, singleton initial admin digest, owner signature and recovery-key proof.
-- The structural analyzer in `membership_ledger.rs` checks bounded event batches, canonical IDs, complete signed-envelope consistency, actor sequence forks and exact causal dependencies. Same event ID with a different signed envelope is an equivocation, not an alternate delivery.
+- The structural analyzer in `membership_ledger.rs` checks bounded event batches, canonical IDs, complete signed-envelope consistency, actor sequence forks and exact causal dependencies. Same event ID with a different signed envelope is an equivocation, not an alternate delivery. Collect the required signatures before replicating the immutable envelope; partial signature-set merging is not implemented.
 - The evaluator filters scope before DAG analysis, reconstructs each event's own causal snapshot, and verifies the actor and signatures against the administrators active at that snapshot.
 - Independent admissions to distinct device IDs are accepted deterministically.
 - Concurrent administrator-set changes are frozen at their common ancestor; descendants are kept pending. A concurrent non-governance event authored by an administrator being removed is disputed rather than accepted from its stale frontier.
