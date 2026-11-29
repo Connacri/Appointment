@@ -1,0 +1,18 @@
+[package]
+name = "appointment-membership-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Versioned WebAssembly ABI for Appointment membership evaluation"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+appointment-membership-core = { path = "../membership-core" }
+wasm-bindgen = "0.2"
+
+[dev-dependencies]
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
