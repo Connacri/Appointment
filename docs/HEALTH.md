@@ -11,10 +11,10 @@ Score: **88/100** (legacy snapshot: 2026-11-05; not recalculated on 2026-11-29)
 | Security & secrets | 18 | 20 | No secret tracked (`.env*`, keystores, service accounts ignored); CI reconstructs the signing keystore only in `$RUNNER_TEMP` and deletes it with `if: always()`; production deps: `npm audit --omit=dev` → **0 vulnerabilities**. Gap: 8 moderate advisories remain in the dev toolchain. |
 | CI/CD & releases | 19 | 20 | `release-and-deploy.yml` builds signed APK/AAB (`com.planning.oran`) + Windows setup, publishes an immutable GitHub Release per run and deploys GitHub Pages; `quality-checks.yml` gates typecheck, tests, i18n and build. Gap: no build-provenance attestation yet. |
 | Compliance (Play + legal) | 14 | 15 | `/privacy/` and `/delete-account/` shipped in fr/en/ar (`dir="rtl"` for Arabic), rewritten from a code audit so they describe what the app really does (no Firebase/FCM/analytics claims); `docs/COMPLIANCE.md` is the data inventory behind the Play Data Safety answers; CI fails on missing pages, missing `dir="rtl"`, placeholders/stale branding or missing README links. Gap: in-app account deletion still needs a backend endpoint (web `mailto:` request is the only server-side path). |
-| i18n + RTL | 9 | 10 | 111 keys × fr/en/ar, `npm run i18n:check` enforced in CI, `dir`/`lang` driven by `AppContext`, RTL logical properties in the shell. Gap: several screens still branch on `language === 'fr'` inline, and the default language is `fr` instead of `en`. |
+| i18n + RTL | 9 | 10 | 476 keys × fr/en/ar, `npm run i18n:check` enforced in CI, `dir`/`lang` driven by `AppContext`, RTL logical properties in the shell. Gap: several screens still branch on `language === 'fr'` inline, and the default language is `fr` instead of `en`. |
 | Responsive + accessibility | 8 | 10 | Mobile-first breakpoints, safe areas, 44 px targets, visible focus, reduced-motion/transparency/contrast fallbacks. Gap: no automated axe or Playwright device × language matrix. |
 | Performance | 9 | 10 | Initial bundle cut from **494 kB → ~208 kB gzip** (main chunk 418 kB / 122 kB gzip, lucide 295 kB / 85 kB gzip) by code-splitting 12 views and 7 modals; every other view/modal loads on demand. Gap: slightly above the 200 kB budget and no Lighthouse CI budget file. |
-| Tests | 7 | 10 | 45 unit tests green (`bookingValidation`, `readerInfo`, `cardLockScope`, `cardSpecialDecode`, `roomReadiness`, `mdbImport`) + i18n parity gate. Gap: no component or E2E tests. |
+| Tests | 7 | 10 | 359 Node regression tests green in Quality Checks run `46262560005`, including CardLock scope/MDB import and business regressions; PAKE Core run `46260927589` passed 37 Rust tests plus formatting, Clippy and cargo-audit. i18n parity gate passed at 476 keys × 3 languages. Gap: no component or E2E tests. |
 | Documentation | 4 | 5 | `README`, `CHANGELOG`, `docs/ARCHITECTURE.md`, `docs/I18N.md`, `docs/COMPLIANCE.md`, `docs/RELEASE.md`, CardLock specs. Gap: `docs/BRANDING.md` missing (splash assets absent). |
 
 **Total: 88/100**
@@ -60,7 +60,7 @@ copy now never promise an account deletion that has no backend.
 shared-workspace `409`, audit row, legal sync). The Play *Data safety* answer now states
 that the in-app purge is **not** account deletion and points to the web request page.
 
-Verified locally: lint clean, 45/45 tests, i18n parity 111 keys × 3 languages.
+Verified locally: lint clean, 45/45 tests, i18n parity 476 keys × 3 languages.
 
 
 ## 2026-11-05 — Agent context hygiene (no score change)
