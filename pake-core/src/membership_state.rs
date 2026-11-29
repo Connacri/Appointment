@@ -1105,16 +1105,16 @@ mod tests {
             core::slice::from_ref(&root_admin),
             &owner,
         );
-        let promote_b = add_admin(
-            b"root",
-            5,
-            Some(*admit_y.event_id()),
-            alloc::vec![frontier(b"root", 4)],
-            b"device-b",
-            public_key(&device_b),
-            core::slice::from_ref(&root_admin),
-            &[(b"root", &owner)],
-        );
+        let promote_b = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 5,
+            previous: Some(*admit_y.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 4)],
+            target_id: b"device-b",
+            target_key: public_key(&device_b),
+            admins: core::slice::from_ref(&root_admin),
+            signers: &[(b"root", &owner)],
+        });
         let admins = [
             root_admin.clone(),
             TrustedMembershipKey {
@@ -1234,26 +1234,26 @@ mod tests {
                 public_key: public_key(&device_b),
             },
         ];
-        let add_x = add_admin(
-            b"root",
-            6,
-            Some(*promote_b.event_id()),
-            alloc::vec![frontier(b"root", 5)],
-            b"device-x",
-            public_key(&target_x),
-            &admins,
-            &[(b"root", &owner), (b"device-b", &device_b)],
-        );
-        let add_y = add_admin(
-            b"device-b",
-            1,
-            None,
-            alloc::vec![frontier(b"root", 5)],
-            b"device-y",
-            public_key(&target_y),
-            &admins,
-            &[(b"root", &owner), (b"device-b", &device_b)],
-        );
+        let add_x = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 6,
+            previous: Some(*promote_b.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 5)],
+            target_id: b"device-x",
+            target_key: public_key(&target_x),
+            admins: &admins,
+            signers: &[(b"root", &owner), (b"device-b", &device_b)],
+        });
+        let add_y = add_admin(AddAdminArgs {
+            actor_id: b"device-b",
+            actor_sequence: 1,
+            previous: None,
+            frontier_entries: alloc::vec![frontier(b"root", 5)],
+            target_id: b"device-y",
+            target_key: public_key(&target_y),
+            admins: &admins,
+            signers: &[(b"root", &owner), (b"device-b", &device_b)],
+        });
         let result = evaluate_membership_history(
             &[
                 add_y.clone(),
@@ -1311,16 +1311,16 @@ mod tests {
             core::slice::from_ref(&root_admin),
             &owner,
         );
-        let promote_b = add_admin(
-            b"root",
-            4,
-            Some(*admit_b.event_id()),
-            alloc::vec![frontier(b"root", 3)],
-            b"device-b",
-            public_key(&device_b),
-            core::slice::from_ref(&root_admin),
-            &[(b"root", &owner)],
-        );
+        let promote_b = add_admin(AddAdminArgs {
+            actor_id: b"root",
+            actor_sequence: 4,
+            previous: Some(*admit_b.event_id()),
+            frontier_entries: alloc::vec![frontier(b"root", 3)],
+            target_id: b"device-b",
+            target_key: public_key(&device_b),
+            admins: core::slice::from_ref(&root_admin),
+            signers: &[(b"root", &owner)],
+        });
         let admins = [
             root_admin.clone(),
             TrustedMembershipKey {
@@ -1329,16 +1329,16 @@ mod tests {
             },
         ];
         let revoke_x = revoke(5, *promote_b.event_id(), b"device-x", &admins, &owner);
-        let concurrent_role_change = role_change(
-            b"device-b",
-            1,
-            None,
-            alloc::vec![frontier(b"root", 4)],
-            b"device-x",
-            MembershipRole::Viewer,
-            &admins,
-            &device_b,
-        );
+        let concurrent_role_change = role_change(RoleChangeArgs {
+            actor_id: b"device-b",
+            actor_sequence: 1,
+            previous: None,
+            frontier_entries: alloc::vec![frontier(b"root", 4)],
+            target_id: b"device-x",
+            role: MembershipRole::Viewer,
+            admins: &admins,
+            signer: &device_b,
+        });
         let result = evaluate_membership_history(
             &[
                 concurrent_role_change.clone(),
