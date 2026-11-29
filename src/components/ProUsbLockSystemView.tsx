@@ -788,11 +788,11 @@ export const ProUsbLockSystemView: React.FC = () => {
         });
 
         updateProgress(90, "Vérification de la trame et permissions...");
-        showToast('success', `Carte de fonction ${selectedStaffType.toUpperCase()} émise et vérifiée !`);
+        showToast('success', `Carte ${selectedStaffType.toUpperCase()} écrite et relue par l’encodeur. Test sur serrure physique requis.`);
         setCardResult({
           success: true,
           title: `Carte ${selectedStaffType.toUpperCase()} encodée avec succès`,
-          message: `La carte de fonction pour ${newCard.holderName} est valide jusqu'au ${newCard.validUntil}.`,
+          message: `La carte de fonction pour ${newCard.holderName} est encodée jusqu'au ${newCard.validUntil}. La relecture encodeur ne valide pas son comportement sur serrure physique.`,
           details: [
             { label: 'Type', value: selectedStaffType.toUpperCase() },
             { label: 'Titulaire', value: newCard.holderName },
@@ -858,7 +858,7 @@ export const ProUsbLockSystemView: React.FC = () => {
     try {
       await runWithCardProgress(cardTitle, async (updateProgress) => {
         updateProgress(25, "Préparation du marqueur PIN de la carte spéciale...");
-        updateProgress(60, "Écriture radiofréquence (famille 0x90 isolée)...");
+        updateProgress(60, "Écriture du marqueur applicatif expérimental 0x90...");
         const record = await lockManager.issueSpecialCard({
           roomNumber: specialRoomNumber,
           buildingNo: availableRoomsList.find((room) => room.roomNumber === specialRoomNumber)?.buildingNo,
@@ -870,10 +870,10 @@ export const ProUsbLockSystemView: React.FC = () => {
           validityDays: specialValidityDays,
         });
         updateProgress(90, "Vérification de l'isolation d'accès...");
-        showToast('success', `Carte Spéciale pour chambre ${specialRoomNumber} encodée avec mot de passe !`);
+        showToast('success', 'Carte 0x90 expérimentale écrite et relue. Le marqueur PIN reste applicatif et non sécurisé par la serrure.');
         setCardResult({
           success: true,
-          title: 'Carte Spéciale 0x90 émise (format expérimental)',
+          title: 'Carte 0x90 expérimentale émise — ne pas utiliser comme protection d’accès',
           message: `Carte 0x90 écrite et relue pour la chambre ${specialRoomNumber} (${specialPurpose}). Le PIN est vérifié par Appointment à la lecture ; la serrure doit être testée pour confirmer le support firmware. L’expiration est suivie localement et n’est pas garantie par la trame spéciale.`,
           details: [
             { label: 'Chambre Spéciale', value: specialRoomNumber },
