@@ -1,0 +1,145 @@
+# P2P Membership Ledger — Normative Contract
+
+Status: design contract for implementation; **not implemented or production-ready**.
+Scope: coordinator-free Windows/Android membership admission, revocation and role governance.
+The Rust `pake-core/src/membership.rs` event envelope is the cryptographic primitive. This
+document specifies the missing deterministic state machine and persistence boundary.
+
+## 1. Security and topology invariants
+
+1. A discovered LAN peer is untrusted presence metadata. Discovery never changes topology,
+   authorization or mutation capability.
+2. The inviter displays a one-time ten-digit ASCII PIN. The joining installation enters it.
+   Mutual SPAKE2+ confirmation, explicit inviter approval and a valid signed admission event
+   are all required before the joining device is an active member.
+3. Membership is scoped to both `workspace_id` and `establishment_id`. A valid event in one
+   scope is invalid in every other scope.
+4. Device identity is a random, non-reusable device ID bound to a P-256 public key. Reinstalling
+   or rotating a device key creates a new device identity; a revoked ID is never reactivated.
+5. Private signing and recovery keys are non-exportable platform secrets where supported.
+   Private keys, PINs, PAKE scalars, session keys and Noise PSKs are never replicated or logged.
+6. Membership state is derived from immutable signed events. Registry rows are rebuildable
+   projections, not trust anchors. Supabase is not a LAN authority or coordinator.
+7. No wall-clock last-write-wins rule is permitted. Missing causal dependencies remain pending;
+   equivocation and incompatible concurrent governance changes remain explicit conflicts.
+8. A local device action is not global membership confirmation. During partitions, a device
+   cannot know about an unseen revocation. Business operations from a device whose membership
+   frontier is stale must remain provisional or be withheld according to the business command
+   capability contract.
+
+## 2. Canonical event and causal rules
+
+The existing bounded membership envelope carries protocol version, workspace and establishment,
+actor device and sequence, previous actor event ID, sorted causal frontier, administrator-set
+digest, target identity/key, role, capabilities, PAKE transcript hash, issue time, reason,
+recovery proof and sorted administrator signatures.
+
+The ledger evaluator must enforce:
+
+- Event ID equals the hash of the canonical unsigned event bytes. Same ID with different bytes
+  is equivocation and must never overwrite the first event.
+- Each actor has one immutable sequence chain. Sequence N must reference the exact accepted
+  event at N-1. Two different event IDs at the same actor sequence create an actor-chain fork;
+  neither branch advances the accepted actor frontier.
+- Every causal-frontier entry must resolve to the exact event at that device sequence. Unknown
+  dependencies are persisted as pending; they are not guessed from a sequence number alone.
+- The event's administrator-set digest is computed from the derived active administrator keys
+  at exactly its causal frontier. The verifier must never use the receiver's current registry
+  as a substitute for that historical set.
+- The actor must be an active administrator at the event's causal frontier. The actor must also
+  be one of the event's valid signers.
+- Genesis requires owner authorization and recovery-key proof of possession. Device admission
+  requires a PAKE transcript hash and explicit approval. Admission/role changes cannot grant
+  administrator rights. Adding/removing administrators and rotating recovery authority require
+  a strict majority of the active administrator set at the event's causal frontier.
+- Removing an administrator excludes the target from the signing quorum. The target's own
+  signature never authorizes its removal.
+- P-256 signatures on the wire must be canonical low-S signatures. Inputs produced by a platform
+  signer may be normalized before encoding; received non-canonical signatures are rejected.
+
+## 3. Deterministic concurrent-event policy
+
+- Independent admissions of different device IDs may both apply when each event verifies against
+  the same unchanged administrator set and their causal dependencies are complete.
+- Concurrent changes to the same device are security-sensitive. Revocation wins over a
+  concurrent role change or admission for that same device ID. The device ID remains revoked;
+  re-admission requires a fresh device ID and key.
+- Concurrent administrator-set changes (add, remove, or recovery rotation) are never ordered by
+  arrival time, timestamp, node ID or lexicographic event ID. Preserve all signed branches and
+  freeze further administrator-set mutations at their last common causal frontier.
+- Resolution of an administrator fork requires a dedicated versioned resolution event that
+  references every conflicting event, includes all of them in its causal frontier, and is signed
+  by a strict majority of the administrators trusted at the common ancestor. Its selected
+  resulting administrator set is canonical and fully validated. If that quorum is unavailable,
+  the fork remains frozen; no peer may invent a winner.
+- A device revocation is effective for events causally after the revocation. Events concurrent
+  with a revocation are retained but classified as disputed/provisional until deterministic
+  policy or an explicit authorized adjudication resolves them. This avoids silently discarding
+  offline work while preventing a revoked device from being treated as globally current.
+- A stale or incomplete membership frontier cannot authorize a new admission, administrator
+  change, key rotation, or production replication session.
+
+The dedicated administrator-fork resolution event requires a membership protocol version bump;
+do not add a new event kind silently to version 1 peers that correctly reject unknown kinds.
+
+## 4. Persistence model — SQLite and IndexedDB parity
+
+Both stores must persist the same logical records and enforce the same unique keys and limits.
+
+| Logical store | Required fields / constraints |
+|---|---|
+| Membership event log | Scope, 32-byte event ID, actor ID/sequence, previous event ID, canonical encoded bytes, kind, receive metadata and evaluator status. Unique by scoped event ID; retain forks. |
+| Actor chain frontier | Scope, actor ID, accepted sequence and exact event ID. Updated only after causal and signature validation. |
+| Derived device registry | Scope, device ID, public key, role, capabilities, active/revoked status, admission/revocation event IDs and derived membership frontier digest. Rebuildable from event log. |
+| Membership peer cursor | Scope, peer ID, last durably applied membership page cursor. Monotonic and transactionally advanced. |
+| Membership conflicts | Scope, conflict ID, conflicting event IDs, common ancestor frontier, status and resolution event ID. Never delete unresolved evidence. |
+| Recovery metadata | Public recovery-key identity and rotation event reference only. Private recovery material remains outside both databases. |
+
+Inbound membership pages must be one transaction over event append, event-ID equivocation checks,
+causal dependency evaluation, derived registry/frontier updates, conflict snapshots and peer cursor.
+A failure rolls back all of them. A retry is idempotent. A page cannot advance a cursor while any
+event it claims to have durably applied is missing or malformed.
+
+Local membership mutation must atomically persist the signed immutable event and its derived
+projection. Registry state must be reproducible by replaying the event log from a trusted genesis
+or recovery checkpoint. Checkpoints may accelerate replay but never replace the signed history.
+
+SQLite and IndexedDB schema changes must be additive and migration-safe. No destructive reset,
+silent key regeneration or automatic re-bootstrap is allowed when membership data is missing or
+corrupt. Corruption or missing genesis must fail closed and surface a recoverable diagnostic.
+
+## 5. Required evaluator API and state transitions
+
+The pure Rust evaluator should accept a trusted genesis/checkpoint plus an unordered bounded set
+of canonical events and return:
+
+- accepted events in deterministic causal order;
+- pending events with exact missing dependencies;
+- rejected events with stable machine-readable reason codes;
+- actor-chain equivocation records;
+- administrator-set forks and their common ancestor;
+- derived active/revoked device registry and canonical frontier digest.
+
+The evaluator must be pure and deterministic. Persistence adapters own transactions; platform
+key providers own signing. The same conformance fixtures must run against Rust, TypeScript and
+the persisted SQLite/IndexedDB adapters.
+
+## 6. Acceptance gates
+
+Do not enable multi-device business writes until all of these pass:
+
+1. Canonical event vectors, malformed encoding, signature, quorum, scope and replay tests.
+2. Out-of-order dependency arrival, missing parent, actor sequence fork and same-ID/different-bytes
+   equivocation tests.
+3. Concurrent admin add/remove/recovery rotation permutations produce the same frozen conflict
+   state on every permutation and every platform.
+4. Revocation-versus-role-change and revocation-versus-offline-business-event tests preserve
+   evidence and never silently authorize stale membership.
+5. SQLite and IndexedDB transaction rollback, restart, replay, rebuild-from-log and cursor tests.
+6. Windows and Android use the same event bytes, key identities and evaluator vectors.
+7. Physical LAN pairing proves that discovery alone does not grant access; PIN expiry, five-attempt
+   lockout, cancellation, restart and revocation are exercised on actual devices.
+8. Only after membership is durable and authenticated may the Noise transport, durable ACK,
+   reconnect, anti-entropy and business replication be enabled.
+
+Until these gates pass, keep production P2P and multi-device business mutations fail-closed.
