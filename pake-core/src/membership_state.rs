@@ -11,7 +11,7 @@ use blake2::{Blake2s256, Digest};
 use crate::{
     analyze_membership_history, MembershipError, MembershipEvent, MembershipEventKind,
     MembershipFrontierEntry, MembershipLedgerError, MembershipRole, TrustedGenesisAnchor,
-    TrustedMembershipKey,
+    TrustedMembershipKey, MAX_MEMBERSHIP_LEDGER_EVENTS,
 };
 
 /// Stable machine-readable reason why a membership event remains pending.
@@ -161,11 +161,26 @@ pub fn evaluate_membership_history(
     events: &[MembershipEvent],
     anchor: &TrustedGenesisAnchor,
 ) -> Result<MembershipEvaluation, MembershipEvaluationError> {
-    let analysis =
-        analyze_membership_history(events).map_err(MembershipEvaluationError::Structural)?;
+    if events.len() > MAX_MEMBERSHIP_LEDGER_EVENTS {
+        return Err(MembershipEvaluationError::Structural(
+            MembershipLedgerError::TooManyEvents,
+        ));
+    }
+    // Isolate the establishment before structural analysis. An out-of-scope event
+    // must not be able to fork an in-scope actor sequence and deny membership progress.
+    let scoped_events = events
+        .iter()
+        .filter(|event| {
+            event.draft().workspace_id == anchor.workspace_id()
+                && event.draft().establishment_id == anchor.establishment_id()
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    let analysis = analyze_membership_history(&scoped_events)
+        .map_err(MembershipEvaluationError::Structural)?;
     let mut event_by_id = BTreeMap::<[u8; 32], &MembershipEvent>::new();
     let mut actor_sequences = BTreeMap::<(Vec<u8>, u64), Vec<[u8; 32]>>::new();
-    for event in events {
+    for event in &scoped_events {
         let id = *event.event_id();
         event_by_id.entry(id).or_insert(event);
         actor_sequences
@@ -181,7 +196,7 @@ pub fn evaluate_membership_history(
         ids.dedup();
     }
 
-    let genesis_ids = events
+    let genesis_ids = scoped_events
         .iter()
         .filter(|event| event.draft().kind == MembershipEventKind::Genesis)
         .map(|event| *event.event_id())
@@ -237,7 +252,17 @@ pub fn evaluate_membership_history(
 
     let mut status = BTreeMap::<[u8; 32], EventState>::new();
     let mut pending_events = Vec::new();
-    let mut rejected_events = Vec::new();
+    let mut rejected_events = events
+        .iter()
+        .filter(|event| {
+            event.draft().workspace_id != anchor.workspace_id()
+                || event.draft().establishment_id != anchor.establishment_id()
+        })
+        .map(|event| EvaluatedRejectedMembershipEvent {
+            event_id: *event.event_id(),
+            reason: MembershipRejectionReason::ScopeMismatch,
+        })
+        .collect::<Vec<_>>();
     let mut accepted_order = Vec::new();
 
     for (id, _reason) in &structural_rejected {
