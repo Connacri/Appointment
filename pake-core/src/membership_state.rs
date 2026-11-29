@@ -400,7 +400,7 @@ pub fn evaluate_membership_history(
     // cannot both become the globally selected administrator set.
     let governance_ids = accepted_order
         .iter()
-        .filter(|id| is_governance_event(event_by_id[id].draft().kind))
+        .filter(|id| is_governance_event(event_by_id[*id].draft().kind))
         .copied()
         .collect::<Vec<_>>();
     let mut administrator_forks = Vec::new();
