@@ -6,7 +6,7 @@
 
 ## 1. Current verified repository snapshot
 
-**Verified 2026-11-30 against `main` commit `b13b6d2efeb868735b759829e4c1767ba04424a2`; package version `1.2.76`.** Source baseline for the Android architecture audit: `814a49e5e0248b11d6ffd0d176aa5dd865f6c56d`. The intervening commits are documentation-only.
+**Source/code baseline revalidated at `b13b6d2efeb868735b759829e4c1767ba04424a2`; status and migration documentation subsequently updated in commits `056af1572b69b17a11597d54a75ce04dc6569366` and `4f42cec424497bd27c46587a014384d55a6352e5`; package version `1.2.76`.** The React Native migration commits are documentation/issues only; no application runtime or data schema was changed.
 
 - Current Android runtime is still **Capacitor 8 / WebView**. `MainActivity` extends `BridgeActivity`; Gradle includes `:capacitor-android`; PAKE and LAN integrations are Capacitor plugins. No React Native application, dependency or CI target has been implemented.
 - Owner decision: migrate Android UI to **React Native + Hermes + native Android Views**. Keep the Web/PWA as React DOM + Vite. Share only platform-neutral domain/application contracts and Rust cores, not DOM components or CSS.
@@ -18,7 +18,7 @@
 - Existing Rust PAKE JNI is reusable but its Java entry point is currently a Capacitor plugin. React Native module adapters, Android Keystore signing identity, JNI membership evaluator bridge, LAN discovery, USB Host and camera integrations remain open.
 - Production P2P remains gated to `SINGLE_DEVICE`. PAKE/discovery do not establish signed membership or authenticated transport.
 - Published release: [Appointment PMS v1.2.76 — Build #1134](https://github.com/Connacri/Appointment/releases/tag/v1.2.76).
-- Latest Quality Checks: [run 46373622054](https://github.com/Connacri/Appointment/actions/runs/46373622054), all 9 jobs passed on `b13b6d2`. Latest Web Deploy: [run 46373622084](https://github.com/Connacri/Appointment/actions/runs/46373622084), queued at last inspection; deployment is not yet verified.
+- Quality Checks on the code baseline `b13b6d2`: [run 46373622054](https://github.com/Connacri/Appointment/actions/runs/46373622054), all 9 jobs passed. Web Deploy on the same baseline: [run 46373622084](https://github.com/Connacri/Appointment/actions/runs/46373622084), subsequently completed successfully. The documentation-only migration update run [Quality Checks 46374107087](https://github.com/Connacri/Appointment/actions/runs/46374107087) was pending at last inspection; run [46374102037](https://github.com/Connacri/Appointment/actions/runs/46374102037) for the preceding migration-plan commit had production build, TypeScript, regression, data-contract, P2P and Android JNI jobs green while Rust PAKE and Windows native jobs were still running. Do not claim the latest documentation commit CI is green until its own run completes.
 - Previous documentation CI for `f973889`: [Quality Checks 46373521329](https://github.com/Connacri/Appointment/actions/runs/46373521329) and [Web Deploy 46373521358](https://github.com/Connacri/Appointment/actions/runs/46373521358) both passed.
 
 ### 1.1 Current next work queue
