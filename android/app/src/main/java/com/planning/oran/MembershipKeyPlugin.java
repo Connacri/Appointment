@@ -56,44 +56,69 @@ public final class MembershipKeyPlugin extends Plugin {
         return publicKey;
     }
 
+    private static JSObject publicKeyResult(KeyStore keyStore, String alias) throws Exception {
+        ECPublicKey publicKey = publicKey(keyStore, alias);
+        byte[] point = MembershipKeyCodec.toUncompressedPoint(
+            publicKey.getW(), publicKey.getParams().getCurve().getField().getFieldSize()
+        );
+        JSObject result = new JSObject();
+        result.put("algorithm", "P-256 ECDSA SHA-256");
+        result.put("publicKeyBase64", Base64.encodeToString(point, Base64.NO_WRAP));
+        result.put("keyVersion", 1);
+        Arrays.fill(point, (byte) 0);
+        return result;
+    }
+
+    /** Explicit first-time key creation. Existing keys are never silently replaced. */
     @PluginMethod
-    public void getOrCreateSigningPublicKey(PluginCall call) {
+    public void createSigningKey(PluginCall call) {
         synchronized (KEYSTORE_LOCK) {
             try {
                 String workspaceId = requiredScope(call, "workspaceId");
                 String establishmentId = requiredScope(call, "establishmentId");
-                String deviceId = requiredScope(call, "deviceId");
-                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId, deviceId);
+                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId);
                 KeyStore keyStore = loadKeyStore();
-
-                if (!keyStore.containsAlias(alias)) {
-                    KeyPairGenerator generator = KeyPairGenerator.getInstance(
-                        KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore"
+                if (keyStore.containsAlias(alias)) {
+                    throw new IllegalStateException(
+                        "Membership signing key already exists; refusing replacement"
                     );
-                    KeyGenParameterSpec specification = new KeyGenParameterSpec.Builder(
-                        alias, KeyProperties.PURPOSE_SIGN
-                    )
-                        .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
-                        .setDigests(KeyProperties.DIGEST_SHA256)
-                        .setUserAuthenticationRequired(false)
-                        .build();
-                    generator.initialize(specification);
-                    generator.generateKeyPair();
-                    keyStore = loadKeyStore();
                 }
 
-                ECPublicKey publicKey = publicKey(keyStore, alias);
-                byte[] point = MembershipKeyCodec.toUncompressedPoint(
-                    publicKey.getW(), publicKey.getParams().getCurve().getField().getFieldSize()
+                KeyPairGenerator generator = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore"
                 );
-                JSObject result = new JSObject();
-                result.put("algorithm", "P-256 ECDSA SHA-256");
-                result.put("publicKeyBase64", Base64.encodeToString(point, Base64.NO_WRAP));
-                result.put("keyVersion", 1);
-                call.resolve(result);
-                Arrays.fill(point, (byte) 0);
+                KeyGenParameterSpec specification = new KeyGenParameterSpec.Builder(
+                    alias, KeyProperties.PURPOSE_SIGN
+                )
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setUserAuthenticationRequired(false)
+                    .build();
+                generator.initialize(specification);
+                generator.generateKeyPair();
+                keyStore = loadKeyStore();
+                call.resolve(publicKeyResult(keyStore, alias));
             } catch (Exception error) {
-                call.reject("Membership signing-key provisioning failed: " + safeMessage(error));
+                call.reject("Membership signing-key creation failed: " + safeMessage(error));
+            }
+        }
+    }
+
+    /** Read an existing key only; this method never creates a replacement identity. */
+    @PluginMethod
+    public void getSigningPublicKey(PluginCall call) {
+        synchronized (KEYSTORE_LOCK) {
+            try {
+                String workspaceId = requiredScope(call, "workspaceId");
+                String establishmentId = requiredScope(call, "establishmentId");
+                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId);
+                KeyStore keyStore = loadKeyStore();
+                if (!keyStore.containsAlias(alias)) {
+                    throw new IllegalStateException("Membership signing key is not provisioned");
+                }
+                call.resolve(publicKeyResult(keyStore, alias));
+            } catch (Exception error) {
+                call.reject("Membership public-key lookup failed: " + safeMessage(error));
             }
         }
     }
