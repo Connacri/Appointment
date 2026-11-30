@@ -106,6 +106,28 @@ The migration must be automatic or explicitly guided during the first upgrade; i
 
 Do not reset the database, silently create a new hotel/workspace, or remove the legacy WebView data after a partial import. Read and update `docs/DATA_CONTRACT.md` as part of the eventual storage implementation; schema parity and migration tests are mandatory.
 
+### Recommended rollout: two-stage, backward-compatible upgrade
+
+A single direct update from the current Capacitor APK to a React Native APK is not yet proven safe. Prefer a two-stage rollout unless a physical-device experiment proves an equally safe alternative:
+
+**Stage A — migration-capable Capacitor release**
+- Add a narrowly scoped native export bridge to a preparatory Capacitor release.
+- Export a transactionally consistent IndexedDB snapshot in bounded chunks to an app-private archive. The archive has a versioned manifest, per-store record counts and checksums.
+- Keep the existing application UI, IndexedDB database and production write path unchanged. Export must be read-only with respect to business records.
+- On next launch, verify the archive and retain it until the React Native import is confirmed and a restore drill passes.
+
+**Stage B — React Native release**
+- Keep the same Android application ID and production signing identity.
+- Import the verified archive into the selected native SQLite schema, using idempotent checkpoints and bounded transactions.
+- Verify every store, key, scope, relationship, count and checksum before enabling business commands.
+- Keep the archive and old data recoverable throughout the rollback window.
+
+**Skipped-stage compatibility**
+- Some users may update directly from an older Capacitor release and never run Stage A. The React Native APK therefore needs a separately tested migration-only fallback that can read the old WebView origin/data. A hidden temporary WebView harness is one candidate, not an approved design. It must be tested on physical devices against the actual Capacitor origin and Android WebView storage behavior. It must not be used as the production UI or long-term data store.
+- If skipped-stage migration cannot be proven, block the cutover for those installations and provide a recoverable migration path; never silently start with an empty database.
+
+This is a proposed rollout strategy, not an implemented migration or an approved final storage design.
+
 ## 5. Native capability ports
 
 Replace Capacitor-specific TypeScript imports with platform-neutral contracts and platform-specific implementations.
@@ -138,6 +160,18 @@ Port screens incrementally; do not translate the entire DOM tree in one pass.
 
 The canonical UI skill path required by `AGENTS.md` (`.agents/skills/ui-ux-design-master/SKILL.md`) was not present at the audited path. An alternate full copy exists at `.claude/skills/ui-ux-design-master/SKILL.md`, but `AGENTS.md` explicitly names the `.agents/` path; resolve that repository-contract mismatch before UI implementation.
 
+## 6.1 GitHub execution backlog
+
+The remaining work is tracked as separate acceptance-driven issues:
+
+- **P0 / blocking data migration:** [#35 — prove lossless IndexedDB export and in-place upgrade](https://github.com/Connacri/Appointment/issues/35).
+- **P0 / blocking persistence decision:** [#36 — select and implement native SQLite persistence contract](https://github.com/Connacri/Appointment/issues/36).
+- **P1 / isolated runtime:** [#37 — bootstrap React Native app and CI target](https://github.com/Connacri/Appointment/issues/37).
+- **P1 / platform capabilities:** [#38 — port PAKE, LAN, Keystore, USB and camera adapters](https://github.com/Connacri/Appointment/issues/38).
+- **P2 / feature parity:** [#39 — port PMS screens and validate functional/data parity](https://github.com/Connacri/Appointment/issues/39).
+
+Issue dependencies: #35 and #36 must be completed before production data cutover. #37 can progress independently as an isolated debug target, but must not become the production entry point. #38 depends on stable native module contracts; USB hardware implementation also depends on physical encoder protocol verification. #39 is gated by the mandatory UI skill path and shared domain/storage contracts.
+
 ## 7. Delivery phases and gates
 
 ### Phase 0 — architecture and compatibility audit
@@ -145,11 +179,11 @@ The canonical UI skill path required by `AGENTS.md` (`.agents/skills/ui-ux-desig
 - [x] Select React Native as the Android target.
 - [x] Record the data-migration blocker and preserve the current production target.
 - [ ] Complete the exhaustive browser/Capacitor API inventory; initial source-search findings are recorded in section 2.
-- [ ] Inspect the actual Android WebView IndexedDB origin/storage on a physical device.
-- [ ] Decide the native persistence adapter and prove a lossless migration plan.
+- [ ] Inspect the actual Android WebView IndexedDB origin/storage on a physical device (issue #35).
+- [ ] Decide the native persistence adapter and prove a lossless migration plan (issue #36).
 
 ### Phase 1 — isolated React Native application
-- [ ] Create `apps/android-native/` using a pinned, currently supported React Native toolchain.
+- [ ] Create `apps/android-native/` using a pinned, currently supported React Native toolchain (issue #37).
 - [ ] Preserve `com.planning.oran`, package signing identity, versioning and Android permission semantics.
 - [ ] Add a CI debug build independent from the existing Capacitor build.
 - [ ] Add a minimal native startup/health screen; do not wire production data mutations yet.
@@ -162,16 +196,16 @@ The canonical UI skill path required by `AGENTS.md` (`.agents/skills/ui-ux-desig
 - [ ] Prove the same business invariants on Web, Android and Windows.
 
 ### Phase 3 — native capabilities
-- [ ] Port LAN discovery to a React Native native module.
-- [ ] Port the existing PAKE JNI API to a React Native native module.
+- [ ] Port LAN discovery to a React Native native module (issue #38).
+- [ ] Port the existing PAKE JNI API to a React Native native module (issue #38).
 - [ ] Add Android Keystore signing identity and the Rust membership evaluator JNI boundary.
-- [ ] Implement USB Host I/O after hardware descriptor/protocol verification.
+- [ ] Implement USB Host I/O after hardware descriptor/protocol verification (issue #38).
 - [ ] Test permission denial, detach/reattach, backgrounding and process death.
 
 ### Phase 4 — UI parity
-- [ ] Port shell, authentication/workspace selection and offline startup.
+- [ ] Port shell, authentication/workspace selection and offline startup (issue #39).
 - [ ] Port planning, bookings and room/resource workflows.
-- [ ] Port remaining modules screen by screen with virtualized lists and lazy loading.
+- [ ] Port remaining modules screen by screen with virtualized lists and lazy loading (issue #39).
 - [ ] Validate accessibility, touch targets, keyboard behavior, FR/EN/AR and RTL.
 - [ ] Verify every critical command still awaits durable local commit before reporting success.
 
@@ -200,4 +234,4 @@ The migration is complete only when all of the following are evidenced:
 
 ## 9. Immediate next action
 
-Complete the browser/Capacitor API inventory and physical-device storage-origin audit. Then produce a concrete Android persistence decision and migration proof before creating the React Native production app shell. This ordering avoids building a new UI on top of an unproven data path.
+Start with issue #35: obtain a representative physical Android installation and prove the actual WebView origin plus a read-only, bounded export of all 20 IndexedDB stores. In parallel, issue #36 must produce a reviewed native SQLite schema/repository mapping against `docs/DATA_CONTRACT.md`. Do not begin production cutover until both proofs pass. Issue #37 may create an isolated debug-only React Native target in parallel, but it must not replace Capacitor or touch production data.
