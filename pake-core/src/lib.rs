@@ -716,6 +716,48 @@ fn context_hash(context: &[u8]) -> Result<[u8; 32], PakeCoreError> {
     digest.try_into().map_err(|_| PakeCoreError::KdfFailure)
 }
 
+/// Compute the canonical, non-secret hash of a successfully confirmed PAKE exchange.
+///
+/// Both peers call this only after their local PAKE state machine has accepted the
+/// remote key confirmation. The hash binds the exact public invite context and all
+/// four public SPAKE2+ messages; it is suitable for inclusion in a signed membership
+/// admission event, but is not itself proof of successful PAKE or inviter approval.
+///
+/// Transcript layout is a sequence of u64 little-endian length-prefixed fields:
+/// domain separator, canonical context wire, Prover share, Verifier share,
+/// Verifier confirmation, Prover confirmation.
+pub fn compute_pake_transcript_hash(
+    context_wire: &[u8],
+    share_p: &[u8],
+    share_v: &[u8],
+    confirm_v: &[u8],
+    confirm_p: &[u8],
+) -> Result<[u8; 32], PakeCoreError> {
+    if share_p.len() != P256_POINT_LENGTH
+        || share_v.len() != P256_POINT_LENGTH
+        || confirm_v.len() != CONFIRMATION_LENGTH
+        || confirm_p.len() != CONFIRMATION_LENGTH
+    {
+        return Err(PakeCoreError::InvalidMessage);
+    }
+    let context = PakeContext::decode(context_wire)?;
+    if context.encode()?.as_slice() != context_wire {
+        return Err(PakeCoreError::InvalidContext);
+    }
+
+    let mut transcript = Vec::with_capacity(
+        64 + context_wire.len() + share_p.len() + share_v.len()
+            + confirm_v.len() + confirm_p.len(),
+    );
+    append_field(&mut transcript, b"appointment:p2p:spake2plus:transcript:v1")?;
+    append_field(&mut transcript, context_wire)?;
+    append_field(&mut transcript, share_p)?;
+    append_field(&mut transcript, share_v)?;
+    append_field(&mut transcript, confirm_v)?;
+    append_field(&mut transcript, confirm_p)?;
+    context_hash(&transcript)
+}
+
 fn derive_pin_scalars(
     pin: &[u8],
     context: &PakeContext,
@@ -918,6 +960,25 @@ mod tests {
             invite.start_with_rng(&share_p, &mut inviter_rng).unwrap();
         let (confirm_p, joiner_key) = joiner.finish(&share_v, &confirm_v).unwrap();
         let inviter_key = verifier.finish(&confirm_p).unwrap();
+        let context_wire = ctx.encode().unwrap();
+        let joiner_transcript = compute_pake_transcript_hash(
+            &context_wire, &share_p, &share_v, &confirm_v, &confirm_p,
+        )
+        .unwrap();
+        let inviter_transcript = compute_pake_transcript_hash(
+            &context_wire, &share_p, &share_v, &confirm_v, &confirm_p,
+        )
+        .unwrap();
+        assert_eq!(joiner_transcript, inviter_transcript);
+        let mut altered_confirm = confirm_p.clone();
+        altered_confirm[0] ^= 1;
+        assert_ne!(
+            joiner_transcript,
+            compute_pake_transcript_hash(
+                &context_wire, &share_p, &share_v, &confirm_v, &altered_confirm,
+            )
+            .unwrap()
+        );
 
         let joiner_psk = joiner_key.derive_noise_psk().unwrap();
         let inviter_psk = inviter_key.derive_noise_psk().unwrap();
@@ -927,6 +988,25 @@ mod tests {
         assert_eq!(
             invite.start(&share_p).err(),
             Some(PakeCoreError::InviteConsumed)
+        );
+    }
+
+    #[test]
+    fn pake_transcript_hash_rejects_invalid_public_message_lengths() {
+        let context_wire = context().encode().unwrap();
+        assert_eq!(
+            compute_pake_transcript_hash(
+                &context_wire, &[1; 64], &[2; 65], &[3; 32], &[4; 32],
+            )
+            .err(),
+            Some(PakeCoreError::InvalidMessage)
+        );
+        assert_eq!(
+            compute_pake_transcript_hash(
+                b"not-a-context", &[1; 65], &[2; 65], &[3; 32], &[4; 32],
+            )
+            .err(),
+            Some(PakeCoreError::InvalidContext)
         );
     }
 
