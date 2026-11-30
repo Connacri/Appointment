@@ -11,6 +11,8 @@ export interface MembershipWasmExports {
   membership_abi_version(): number;
   evaluate_membership(input: Uint8Array): Uint8Array;
   inspect_membership_event(input: Uint8Array): Uint8Array;
+  prepare_membership_event(input: Uint8Array): Uint8Array;
+  finalize_membership_event(input: Uint8Array): Uint8Array;
 }
 
 interface GeneratedMembershipWasmModule extends MembershipWasmExports {
