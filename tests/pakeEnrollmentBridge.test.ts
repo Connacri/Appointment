@@ -76,6 +76,8 @@ function fakeRuntime() {
       sessionKeyHandle: 'inviter-key',
       transcriptHash: base64(transcriptHash),
     }),
+    cancelInvite: async () => {},
+    releaseHandle: async () => {},
   };
   return { runtime, transcriptHash, getStartJoinCalls: () => startJoinCalls };
 }
