@@ -622,6 +622,32 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unsigned_structurally_canonical_event_metadata() {
+        let request = genesis_request();
+        let mut cursor = 10usize;
+        for _ in 0..3 {
+            let length = u16::from_be_bytes([request[cursor], request[cursor + 1]]) as usize;
+            cursor += 2 + length;
+        }
+        cursor += PUBLIC_KEY_LENGTH + 2;
+        let event_length = u32::from_be_bytes(
+            request[cursor..cursor + 4].try_into().unwrap(),
+        ) as usize;
+        let event_bytes = &request[cursor + 4..cursor + 4 + event_length];
+        let signed = MembershipEvent::decode(event_bytes).unwrap();
+        let unsigned = MembershipEvent::from_draft(signed.draft().clone()).unwrap();
+        let unsigned_wire = unsigned.canonical_envelope_bytes().unwrap();
+
+        let response = inspect_membership_event(&unsigned_wire);
+        assert_eq!(response[10], 1);
+        assert_eq!(u16::from_be_bytes([response[11], response[12]]), 5);
+        assert_eq!(
+            u16::from_be_bytes([response[13], response[14]]),
+            membership_error_code(MembershipError::InvalidSignatureSet) as u16,
+        );
+    }
+
+    #[test]
     fn rejects_non_event_bytes_during_metadata_inspection() {
         let response = inspect_membership_event(&[0, 1, 2]);
         assert_eq!(&response[..8], RESPONSE_MAGIC);
