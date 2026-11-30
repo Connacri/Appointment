@@ -304,7 +304,7 @@ fn public_point(key: &Key) -> Result<[u8; 65], String> {
 
 /// Provision a device-scoped CNG key and return its public SEC1 point.
 /// Calling this repeatedly for the same workspace, establishment and device returns the same key.
-pub fn get_or_create_membership_public_key(
+pub fn provision_membership_key(
     workspace_id: &str,
     establishment_id: &str,
     device_id: &str,
@@ -312,6 +312,18 @@ pub fn get_or_create_membership_public_key(
     let key_name = scope_key_name(workspace_id, establishment_id, device_id)?;
     let provider = open_provider()?;
     let key = open_or_create_key(&provider, &key_name)?;
+    public_point(&key)
+}
+
+/// Read the public point for an already-provisioned device key. Never creates a key.
+pub fn get_membership_public_key(
+    workspace_id: &str,
+    establishment_id: &str,
+    device_id: &str,
+) -> Result<[u8; 65], String> {
+    let key_name = scope_key_name(workspace_id, establishment_id, device_id)?;
+    let provider = open_provider()?;
+    let key = open_existing_key(&provider, &key_name)?;
     public_point(&key)
 }
 
@@ -377,9 +389,9 @@ mod tests {
     fn cng_key_is_stable_scoped_and_signatures_verify_as_membership_p256() {
         let scope = format!("membership-provider-test-{}", uuid::Uuid::new_v4());
         let public_key =
-            get_or_create_membership_public_key("workspace", &scope, "device-A").unwrap();
+            provision_membership_key("workspace", &scope, "device-A").unwrap();
         let reopened =
-            get_or_create_membership_public_key("workspace", &scope, "device-A").unwrap();
+            get_membership_public_key("workspace", &scope, "device-A").unwrap();
         assert_eq!(public_key, reopened);
 
         let signature = sign_membership_bytes(
@@ -398,17 +410,18 @@ mod tests {
 
         let other_scope = format!("{scope}-other");
         let other_public_key =
-            get_or_create_membership_public_key("workspace", &other_scope, "device-A").unwrap();
+            provision_membership_key("workspace", &other_scope, "device-A").unwrap();
         assert_ne!(public_key, other_public_key);
         let other_device_key =
-            get_or_create_membership_public_key("workspace", &scope, "device-B").unwrap();
+            provision_membership_key("workspace", &scope, "device-B").unwrap();
         assert_ne!(public_key, other_device_key);
     }
 
     #[test]
     fn invalid_scope_and_oversized_signing_payload_fail_closed() {
-        assert!(get_or_create_membership_public_key("", "hotel", "device").is_err());
-        assert!(get_or_create_membership_public_key("workspace", "hotel", "").is_err());
+        assert!(provision_membership_key("", "hotel", "device").is_err());
+        assert!(get_membership_public_key("workspace", "unprovisioned-scope", "device").is_err());
+        assert!(provision_membership_key("workspace", "hotel", "").is_err());
         assert!(sign_membership_bytes("workspace", "hotel", "device", &[]).is_err());
         assert!(sign_membership_bytes(
             "workspace",
