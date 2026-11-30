@@ -17,11 +17,14 @@ public final class MembershipKeyCodecTest {
     );
 
     @Test
-    public void scopeAliasIsStableAndEstablishmentScoped() throws Exception {
-        String first = MembershipKeyCodec.aliasForScope("workspace-A", "hotel-A");
-        assertEquals(first, MembershipKeyCodec.aliasForScope("workspace-A", "hotel-A"));
-        assertNotEquals(first, MembershipKeyCodec.aliasForScope("workspace-A", "hotel-B"));
-        assertNotEquals(first, MembershipKeyCodec.aliasForScope("workspace-B", "hotel-A"));
+    public void scopeAliasIsStableAndBoundToWorkspaceEstablishmentAndDevice() throws Exception {
+        String first = MembershipKeyCodec.aliasForScope("workspace-A", "hotel-A", "device-A");
+        assertEquals(first, MembershipKeyCodec.aliasForScope("workspace-A", "hotel-A", "device-A"));
+        assertNotEquals(first, MembershipKeyCodec.aliasForScope("workspace-A", "hotel-B", "device-A"));
+        assertNotEquals(first, MembershipKeyCodec.aliasForScope("workspace-B", "hotel-A", "device-A"));
+        assertNotEquals(first, MembershipKeyCodec.aliasForScope("workspace-A", "hotel-A", "device-B"));
+        assertNotEquals(MembershipKeyCodec.aliasForScope("ab", "c", "d"),
+            MembershipKeyCodec.aliasForScope("a", "bc", "d"));
         assertEquals(26 + 64, first.length());
         assertEquals(false, first.contains("workspace-A"));
     }

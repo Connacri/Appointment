@@ -14,12 +14,14 @@ final class MembershipKeyCodec {
 
     private MembershipKeyCodec() {}
 
-    static String aliasForScope(String workspaceId, String establishmentId)
+    static String aliasForScope(String workspaceId, String establishmentId, String deviceId)
         throws Exception {
         byte[] workspace = workspaceId.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] establishment = establishmentId.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] device = deviceId.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (workspace.length == 0 || workspace.length > 256
-            || establishment.length == 0 || establishment.length > 256) {
+            || establishment.length == 0 || establishment.length > 256
+            || device.length == 0 || device.length > 256) {
             throw new IllegalArgumentException("Membership scope identifiers must contain 1..256 UTF-8 bytes");
         }
 
@@ -30,6 +32,9 @@ final class MembershipKeyCodec {
         digest.update((byte) (establishment.length >>> 8));
         digest.update((byte) establishment.length);
         digest.update(establishment);
+        digest.update((byte) (device.length >>> 8));
+        digest.update((byte) device.length);
+        digest.update(device);
         byte[] scopeDigest = digest.digest();
         StringBuilder alias = new StringBuilder("appointment.membership.v1.");
         for (byte value : scopeDigest) {
@@ -37,6 +42,7 @@ final class MembershipKeyCodec {
         }
         Arrays.fill(workspace, (byte) 0);
         Arrays.fill(establishment, (byte) 0);
+        Arrays.fill(device, (byte) 0);
         Arrays.fill(scopeDigest, (byte) 0);
         return alias.toString();
     }

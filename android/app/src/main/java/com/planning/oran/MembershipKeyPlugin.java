@@ -62,7 +62,8 @@ public final class MembershipKeyPlugin extends Plugin {
             try {
                 String workspaceId = requiredScope(call, "workspaceId");
                 String establishmentId = requiredScope(call, "establishmentId");
-                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId);
+                String deviceId = requiredScope(call, "deviceId");
+                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId, deviceId);
                 KeyStore keyStore = loadKeyStore();
 
                 if (!keyStore.containsAlias(alias)) {
@@ -116,7 +117,8 @@ public final class MembershipKeyPlugin extends Plugin {
                     throw new IllegalArgumentException("Signing payload must contain 1..32768 bytes");
                 }
 
-                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId);
+                String deviceId = requiredScope(call, "deviceId");
+                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId, deviceId);
                 KeyStore keyStore = loadKeyStore();
                 if (!keyStore.containsAlias(alias)) {
                     throw new IllegalStateException("Membership signing key has not been provisioned");
