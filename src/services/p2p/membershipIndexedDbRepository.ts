@@ -640,7 +640,7 @@ export class MembershipIndexedDbRepository {
     const cursorRequest = cursorUpdate ? tx.objectStore('membershipPeerCursors').get([
       snapshot.anchor.workspaceId, snapshot.anchor.establishmentId, cursorUpdate.peerId,
     ]) : undefined;
-    let ready = cursorRequest ? 0 : 1;
+    let ready = 0;
     let currentState: MembershipEvaluationStateRecord | undefined;
     let currentCursor = 0;
     let validationError: Error | undefined;
