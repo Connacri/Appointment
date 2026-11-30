@@ -511,7 +511,7 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 
 ### 2026-11-30 — Android Keystore membership signer
 
-- Added native Capacitor `MembershipKeyPlugin` with an establishment-scoped Android Keystore P-256 signing key. Explicit creation and read-only public-key lookup are separate operations; signing never creates a replacement key. It returns a 65-byte uncompressed SEC1 public key and 64-byte low-S IEEE-P1363 signatures only; private key bytes never cross the native boundary.
+- Added native Capacitor `MembershipKeyPlugin` with a workspace/establishment/device-scoped Android Keystore P-256 signing key. Explicit creation and read-only public-key lookup are separate operations; signing never creates a replacement key. It returns a 65-byte uncompressed SEC1 public key and 64-byte low-S IEEE-P1363 signatures only; private key bytes never cross the native boundary.
 - Added strict DER-to-P1363 conversion, curve/scope validation, bounded signing input, deterministic alias derivation and unit tests. Android Native CI now runs `testDebugUnitTest` before APK compilation.
 - The plugin is a provider primitive, not an admission workflow. It is not yet connected to the membership repository or PAKE admission sequence. Android hardware backing is not guaranteed by the API and is not claimed.
 - Still missing: Windows CNG/DPAPI and WebCrypto providers, shared cross-platform signature vectors, Android Keystore device instrumentation, recovery/lost-key flow, signed admission orchestration and independent cryptographic review. Keep `SINGLE_DEVICE`.
