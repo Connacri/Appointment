@@ -12,7 +12,8 @@
 - The owner selected **React Native + Hermes + native Android Views** as the Android target. The Web/PWA remains React DOM + Vite. The migration is documented in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md); it is an architecture decision, not an implemented migration.
 - **Blocking migration risk:** Android business data currently resides in WebView IndexedDB (`OmniBook_ObjectBox_Store`, schema v17). A React Native runtime cannot use `window.indexedDB`. Native storage choice and lossless in-place migration must be proven before replacing the current Android app. Preserve `com.planning.oran` and the production signing identity.
 - The existing Rust PAKE JNI library is reusable, but its current Java wrapper is a Capacitor plugin. It still needs a React Native native-module adapter. LAN discovery also needs a native-module adapter. Neither PAKE nor discovery proves signed membership or authenticated transport.
-- The canonical UI skill at `.agents/skills/ui-ux-design-master/SKILL.md`, required by `AGENTS.md` before UI work, was not found at the audited path. Make it available before porting or redesigning screens.
+- Initial browser API inventory found direct IndexedDB/network globals in `src/db/indexedDb.ts`, DOM/localStorage/lifecycle use in `AppContext`, WebHID in the proUSB path, browser camera APIs in `QrScannerModal`, DOM print/download/file/canvas/clipboard/haptic behavior, and a document-based WASM loader. See section 2 of the migration plan; exhaustive dependency tracing remains open.
+- The canonical UI skill path `.agents/skills/ui-ux-design-master/SKILL.md`, required by `AGENTS.md`, was not found. An alternate full copy exists at `.claude/skills/ui-ux-design-master/SKILL.md`; resolve the path mismatch before UI implementation.
 - No production P2P activation is part of this migration. Keep `SINGLE_DEVICE` and preserve the existing offline/critical-operation safeguards.
 
 - Latest verified source implementation: `86cedf8793acea5fb65ba91f93c64f04c70edc98` — added the bounded, versioned `appointment-membership-wasm` ABI on top of the extracted `no_std` evaluator. The generated dependency lockfile was committed at `ae89b0f59c50b34f77c2eb5dfe5c710d6e7b5a62`. The latest published release remains Appointment PMS v1.2.70; this P2P work is source-only, not a new release.
@@ -496,3 +497,11 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - Existing Android application ID `com.planning.oran` and production signing identity remain unchanged. No app code, data schema, native runtime, package dependencies or release workflow has been changed in this documentation-only step.
 - Immediate next action: inventory browser/Capacitor dependencies and verify WebView IndexedDB origin/storage on a physical Android installation; then decide native storage and prove migration. The UI port is gated until the repository's required UI skill is available.
 - Verification: source inspection only; no build or test was run for this documentation update.
+
+### 2026-11-30 — React Native browser API inventory
+
+- Completed an initial repository search for React DOM, Capacitor, IndexedDB, WebHID, camera, DOM print/download, file reading, clipboard, haptics, viewport and lifecycle APIs.
+- Confirmed that the Android port is not just a screen rewrite: persistence, camera, USB, PAKE, LAN discovery, file export, printing and lifecycle integrations all have platform boundaries to replace.
+- The first inventory is recorded in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md). It is intentionally marked non-exhaustive; imported helpers and the full screen dependency graph still need tracing.
+- Found an alternate full UI skill copy at `.claude/skills/ui-ux-design-master/SKILL.md`; the exact canonical path required by `AGENTS.md` remains absent. Do not bypass the repository's mandatory skill-path requirement.
+- No application source or runtime dependencies were changed. This was documentation/source-search only; CI verification is pending for the latest documentation commit.
