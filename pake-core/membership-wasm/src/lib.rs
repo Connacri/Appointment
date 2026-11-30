@@ -433,7 +433,7 @@ pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
             return response.bytes;
         }
     };
-    let canonical = match event.encode() {
+    match event.encode() {
         Ok(bytes) if bytes.as_slice() == input => bytes,
         Ok(_) => {
             let mut response = Writer::new(1).expect("fixed response header is bounded");
@@ -449,8 +449,7 @@ pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
                 .expect("fixed error detail is bounded");
             return response.bytes;
         }
-    };
-    let _ = canonical;
+    }
     let draft = event.draft();
     let mut writer = Writer::new(0).expect("fixed response header is bounded");
     writer
