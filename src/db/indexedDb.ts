@@ -1376,13 +1376,16 @@ class IndexedDbStore {
     const metaStore = tx.objectStore('p2pMeta');
     const registryRequest = metaStore.get(registryKey);
     const markerRequest = metaStore.get(markerKey);
+    const localNodeRequest = metaStore.get('nodeId');
     let registryReady = false;
     let markerReady = false;
+    let localNodeReady = false;
     let storedRegistry: DeviceRegistry | null = null;
     let marker: { value?: { workspaceId?: string; establishmentId?: string } } | undefined;
+    let localNodeId = '';
 
     const validateMembershipAndCursor = (): void => {
-      if (!registryReady || !markerReady) return;
+      if (!registryReady || !markerReady || !localNodeReady) return;
       try {
         if (!storedRegistry || !marker?.value
           || marker.value.workspaceId !== batch.workspaceId
@@ -1392,10 +1395,12 @@ class IndexedDbStore {
         }
         validateDeviceRegistry(storedRegistry);
         const peer = storedRegistry.devices.find((device) => device.deviceId === batch.peerId);
+        const localDevice = storedRegistry.devices.find((device) => device.deviceId === localNodeId);
         if (storedRegistry.workspaceId !== batch.workspaceId
           || storedRegistry.establishmentId !== batch.establishmentId
           || storedRegistry.deploymentMode !== 'MULTI_DEVICE'
           || storedRegistry.epoch !== batch.membershipEpoch
+          || !localDevice || localDevice.authorization !== 'active'
           || !peer || peer.authorization !== 'active'
           || peer.publicKeyFingerprint !== batch.peerPublicKeyFingerprint) {
           abort();
@@ -1964,8 +1969,14 @@ class IndexedDbStore {
       markerReady = true;
       validateMembershipAndCursor();
     };
+    localNodeRequest.onsuccess = () => {
+      localNodeId = (localNodeRequest.result as { value?: string } | undefined)?.value ?? '';
+      localNodeReady = true;
+      validateMembershipAndCursor();
+    };
     registryRequest.onerror = abort;
     markerRequest.onerror = abort;
+    localNodeRequest.onerror = abort;
 
     await waitForTransactionCompletion(tx, 'applyReceivedP2pBatch');
     return report;
