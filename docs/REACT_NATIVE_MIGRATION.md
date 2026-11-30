@@ -37,6 +37,21 @@ At repository commit [814a49e5e0248b11d6ffd0d176aa5dd865f6c56d](https://github.c
 
 These facts describe the current build, not the target architecture.
 
+### Initial browser / Capacitor API inventory
+
+This is a source-search inventory, not yet a file-by-file exhaustive audit:
+
+- React DOM entry point: `src/main.tsx` uses `react-dom/client` and `createRoot`.
+- IndexedDB and network lifecycle: `src/db/indexedDb.ts` directly uses `window.indexedDB`, `window.addEventListener` and `navigator.onLine`; `src/context/AppContext.tsx` also uses `localStorage`, `document.documentElement`, window events and document visibility.
+- Capacitor coupling is concentrated in `src/services/p2p/PakeCoreBridge.ts` and `src/services/p2p/LanDiscoveryBridge.ts` in the initial search. Both must be replaced by platform ports; no Capacitor API should leak into shared domain/application packages.
+- proUSB currently calls WebHID (`navigator.hid`) through `src/locks/lockManager.ts` and `src/components/ProUsbLockSystemView.tsx`. A React Native Android implementation needs USB Host I/O; the real encoder descriptors must decide the correct interface and transfer API.
+- QR scanning uses `navigator.mediaDevices.getUserMedia` and `requestAnimationFrame` in `src/components/QrScannerModal.tsx`; this requires a native camera adapter and lifecycle handling.
+- DOM-only behavior also appears in print flows (`window.print`), downloads (`Blob` / `URL.createObjectURL` / anchor clicks), file selection/reading (`FileReader`), canvas-based branding, clipboard access, vibration, keyboard handlers, viewport measurement and scroll restoration.
+- The browser membership WASM loader references `document.baseURI`; React Native must call the same Rust membership core through JNI and must not load the browser WASM artifact.
+- The IndexedDB implementation is a substantial persistence adapter (4,260 source lines at the audited baseline), not a thin key/value wrapper. Its transaction boundaries and query semantics must be represented explicitly in the native storage contract.
+
+Before implementation, extend this inventory by tracing every imported helper from the Android screen graph, native permissions, background/resume behavior, file exports/imports, notifications and all data-store methods. Search results alone do not establish that an API is unused.
+
 ## 3. Target platform architecture
 
 ```text
@@ -110,7 +125,7 @@ Port screens incrementally; do not translate the entire DOM tree in one pass.
 - Translate existing semantic design tokens into a small shared token contract; do not create a second unrelated design system.
 - Do not port WebHID, DOM print, `window`, `document`, CSS or browser storage calls into shared modules.
 
-The canonical UI skill referenced by `AGENTS.md` at `.agents/skills/ui-ux-design-master/SKILL.md` was not present at the audited repository path. It must be made available before UI implementation, as required by the repository contract.
+The canonical UI skill path required by `AGENTS.md` (`.agents/skills/ui-ux-design-master/SKILL.md`) was not present at the audited path. An alternate full copy exists at `.claude/skills/ui-ux-design-master/SKILL.md`, but `AGENTS.md` explicitly names the `.agents/` path; resolve that repository-contract mismatch before UI implementation.
 
 ## 7. Delivery phases and gates
 
@@ -118,7 +133,7 @@ The canonical UI skill referenced by `AGENTS.md` at `.agents/skills/ui-ux-design
 - [x] Confirm React DOM + Capacitor baseline and native plugin boundaries.
 - [x] Select React Native as the Android target.
 - [x] Record the data-migration blocker and preserve the current production target.
-- [ ] Inventory all browser globals, Capacitor imports, WebHID usage, camera/QR, file access, printing, notifications and lifecycle dependencies.
+- [ ] Complete the exhaustive browser/Capacitor API inventory; initial source-search findings are recorded in section 2.
 - [ ] Inspect the actual Android WebView IndexedDB origin/storage on a physical device.
 - [ ] Decide the native persistence adapter and prove a lossless migration plan.
 
