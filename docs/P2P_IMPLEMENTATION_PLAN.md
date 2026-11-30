@@ -754,6 +754,21 @@ PAKE Core passed 37 tests, formatting, Clippy and cargo-audit on `5d9ba130b6168b
 The release gate remains unchanged: keep `SINGLE_DEVICE`; do not enable production multi-device business writes until every persistence, identity, transport and domain-invariant gate passes. The versioned administrator-fork resolution event remains deferred until a protocol version bump.
 
 
+## 2026-11-30 — IndexedDB v18 schema and Rust/WASM event metadata extraction
+
+Implemented on `feature/p2p-indexeddb-membership-v18`:
+- Additive v18 schema for trusted anchors, immutable membership events, registry, conflicts, peer cursors, evaluation state and deterministic equivocation evidence.
+- Rust/WASM `inspect_membership_event` export. It decodes one bounded event envelope, requires `MembershipEvent::encode()` to succeed (therefore requiring signed-envelope shape and recovery proof where required), and checks byte-for-byte canonical encoding before returning event ID, kind, workspace/establishment scope, actor, sequence and previous actor event ID.
+- Strict TypeScript response decoder and lazy WASM adapter. The metadata API is explicitly not an authorization API; full historical authorization remains in `evaluate_membership`.
+- Rust and TypeScript unit tests cover canonical signed metadata, unsigned-envelope rejection, malformed responses, invalid event kinds and presence flags.
+
+Not yet verified:
+- CI has not returned runs for the latest commits; local Rust/TypeScript test execution was not available in this workflow.
+- IndexedDB repository operations are still missing: trusted-anchor provisioning, local signed append, inbound page transaction, durable equivocation evidence, deterministic projection rebuild, optimistic revision checks and browser transaction tests.
+
+Next step: implement those repository operations. Because WASM evaluation is asynchronous, evaluate outside IndexedDB transactions and commit only after a strict readwrite transaction confirms the captured membership revision and peer cursor have not changed. Keep `SINGLE_DEVICE`.
+
+
 ## 2026-11-29 — verified membership persistence delta and next engineering sequence
 
 This entry supersedes older implementation-status statements only where current source now contains the described code.
