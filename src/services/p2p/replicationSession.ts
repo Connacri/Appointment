@@ -300,6 +300,9 @@ export async function replicateP2pSession(
 
     const offered: P2pRemotePage = { ...page };
     const ack = await transport.sendEvents(session, offered);
+    // Re-check the live channel and signed membership after the remote I/O.
+    // If revocation occurred in flight, leave the outbound page unacknowledged locally.
+    await assertCurrentAuthorization();
     assertAckMatchesPage(ack, offered, session);
     await repository.acknowledgeP2pOutboundPage(
       session.workspaceId,
@@ -317,6 +320,9 @@ export async function replicateP2pSession(
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
     await assertCurrentAuthorization();
     const page = await transport.receiveEvents(session, inboundCursor, pageSize);
+    // The channel may have closed or membership may have advanced while the
+    // remote page was in flight. Revalidate before any local mutation or ACK.
+    await assertCurrentAuthorization();
     assertPageScope(page, session);
 
     if (page.expectedCursor === inboundCursor) {
@@ -339,7 +345,9 @@ export async function replicateP2pSession(
         nextCursor: page.nextCursor,
         events: [...page.events],
       });
-      // Durable commit has completed. Only now may the remote discard this page.
+      // Durable commit has completed. Revalidate once more before ACK so a
+      // revoked/closed session cannot continue the exchange.
+      await assertCurrentAuthorization();
       await transport.acknowledgeEvents(session, {
         workspaceId: session.workspaceId,
         peerId: session.peerId,
@@ -369,6 +377,7 @@ export async function replicateP2pSession(
       if (!alreadyApplied) {
         throw new Error('P2P replay does not match the exact inbound page already committed locally.');
       }
+      await assertCurrentAuthorization();
       await transport.acknowledgeEvents(session, {
         workspaceId: session.workspaceId,
         peerId: session.peerId,
