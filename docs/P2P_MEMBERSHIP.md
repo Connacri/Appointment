@@ -47,9 +47,9 @@ Use P-256 ECDSA/SHA-256 for the interoperable v1 device-signing profile:
 
 Platform private-key providers:
 
-- Windows: CNG/DPAPI-backed non-exportable or user-protected key material.
-- Android: Android Keystore P-256 signing key.
-- Web: non-extractable WebCrypto P-256 key persisted as a structured-clone CryptoKey in IndexedDB, subject to browser capability checks.
+- Windows: the native Rust application now uses the Microsoft Software Key Storage Provider (CNG) to persist a non-exportable P-256 signing key per workspace/establishment scope. It explicitly disables private-key export and exposes only the 65-byte uncompressed SEC1 public point or a 64-byte low-S IEEE-P1363 signature. This is user-profile software KSP storage, not a claim of TPM hardware backing.
+- Android: Android Keystore P-256 signing key. The Capacitor `MembershipKey` plugin now creates one non-exportable P-256 signing identity per workspace/establishment scope and returns only the uncompressed SEC1 public key or a fixed-width low-S IEEE-P1363 signature. Keystore hardware backing is device-dependent and is not asserted by this implementation.
+- Web: non-extractable WebCrypto P-256 key persisted as a structured-clone CryptoKey in IndexedDB, subject to browser capability checks (not implemented yet).
 
 The establishment genesis event also pins a separate recovery public key. The recovery private key is generated once and exported only as an explicit owner-controlled offline backup. It is not stored in IndexedDB, SQLite, Supabase or the replicated event log. Recovery can rotate the admin set if all admin devices are lost. If both all admin keys and the recovery credential are lost, new admission is intentionally impossible; local business data remains intact.
 
@@ -134,3 +134,26 @@ A stale peer must not be allowed to re-enroll using an old PIN, old grant, old a
 - Independent cryptographic review and a documented recovery drill.
 
 Until all required gates pass, `MULTI_DEVICE` business mutations and production P2P replication remain fail-closed.
+
+
+### Android provider implementation boundary
+
+The current Windows and Android implementations are native platform providers, not TypeScript key stores. Android is a native Capacitor plugin; Windows is a direct Rust CNG module:
+
+- Windows CNG key container names are derived from SHA-256 over length-prefixed workspace, establishment and device IDs. Android aliases are derived from SHA-256 over length-prefixed workspace, establishment and device IDs. Raw identifiers are not embedded in names.
+- Keys use `secp256r1` / P-256 and SHA-256. Android uses `PURPOSE_SIGN`; Windows CNG uses `ECDSA_P256` with private-key export explicitly disabled. Private keys remain in their platform provider and are never returned to JavaScript or the Windows UI.
+- Public keys are exported as the 65-byte uncompressed SEC1 point required by membership v1.
+- Android's DER ECDSA result and Windows CNG's fixed-width result are normalized to low-S 64-byte IEEE-P1363 before leaving the native provider.
+- Key creation is an explicit provisioning operation; public-key lookup and signing never create replacement keys. If a key is missing after restore/profile loss, signing fails closed and the authenticated recovery procedure is required.
+- The bridge accepts bounded canonical signing bytes (maximum 32 KiB). It does not accept or expose private-key bytes, PAKE PINs or session keys.
+- Android Keystore material is installation/device-bound; app uninstall, device reset or Keystore invalidation can make the key unavailable. Windows CNG material is scoped to the Windows user profile and may be unavailable after profile loss/reset. Restoration must use the separate authenticated recovery procedure, never silent key regeneration under an existing membership identity.
+
+This is a provider primitive only. The admission UI/orchestration, recovery-key lifecycle, WebCrypto provider, shared platform signature vectors, Android on-device instrumentation, physical mixed-platform tests and independent security review remain release gates.
+
+
+Windows CNG provider specifics:
+
+- The Windows native Rust module uses the Microsoft Software Key Storage Provider and deterministic scope-derived key container names.
+- It creates P-256 ECDSA keys, sets the export policy to no private-key export before finalization, exports only `BCRYPT_ECCPUBLIC_BLOB`, and converts that to the protocol's 65-byte SEC1 point.
+- It hashes bounded canonical signing bytes with SHA-256, signs through `NCryptSignHash`, validates the 64-byte signature length and canonicalizes low-S using the shared P-256 signature implementation.
+- Windows tests create/reopen scoped CNG keys and verify signatures with the Rust P-256 verifier. These tests require the Windows CI runner and do not replace TPM/hardware attestation or independent review.

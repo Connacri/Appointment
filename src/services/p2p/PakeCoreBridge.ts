@@ -5,13 +5,17 @@ export interface PakeCorePlugin {
     pin: string;
     proverDeviceId: string;
     verifierDeviceId: string;
-    /** Base64-encoded canonical workspace/establishment binding digest. */
+    /** Base64-encoded APPBIND1 scope + current membership-frontier digest. */
     bindingContext: string;
   }): Promise<{ inviteHandle: string; contextWire: string }>;
 
   startJoin(options: {
     pin: string;
     contextWire: string;
+    joiningDeviceId: string;
+    inviterDeviceId: string;
+    /** Base64-encoded APPBIND1 scope + current membership-frontier digest. */
+    bindingContext: string;
   }): Promise<{ joinerHandle: string; shareP: string }>;
 
   startVerifier(options: {
@@ -23,12 +27,12 @@ export interface PakeCorePlugin {
     joinerHandle: string;
     shareV: string;
     confirmV: string;
-  }): Promise<{ sessionKeyHandle: string; confirmP: string }>;
+  }): Promise<{ sessionKeyHandle: string; confirmP: string; transcriptHash: string }>;
 
   finishVerifier(options: {
     verifierHandle: string;
     confirmP: string;
-  }): Promise<{ sessionKeyHandle: string }>;
+  }): Promise<{ sessionKeyHandle: string; transcriptHash: string }>;
 
   getInviteStatus(options: {
     inviteHandle: string;

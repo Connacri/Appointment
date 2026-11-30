@@ -44,8 +44,9 @@ jobs:
         with:
           packages: platform-tools
 
-      - name: Install Android API 36
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Install Android API 36 and pinned NDK
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -54,6 +55,27 @@ jobs:
 
       - name: Install Node dependencies
         uses: ./.github/actions/npm-install
+
+      - name: Setup Membership WASM toolchain
+        uses: ./.github/actions/build-membership-wasm
+
+      - name: Cache pinned cargo-ndk
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/cargo-ndk
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-ndk-${{ runner.os }}-4.1.2
+
+      - name: Install Android Rust targets and cargo-ndk
+        shell: bash
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi
+          if ! command -v cargo-ndk >/dev/null 2>&1; then
+            cargo install cargo-ndk --locked --version 4.1.2
+          fi
+          cargo ndk --version
 
       - name: TypeScript and production web build
         run: |
@@ -64,6 +86,13 @@ jobs:
 
       - name: Sync Capacitor Android project
         run: npx cap sync android
+
+      - name: Run Android unit tests
+        shell: bash
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew testDebugUnitTest --no-daemon --max-workers=2
 
       - name: Compile native Android APK
         shell: bash

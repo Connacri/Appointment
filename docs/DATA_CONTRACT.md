@@ -21,6 +21,48 @@ Migration failure must abort atomically without deleting or resetting existing d
 Regression coverage: `tests/indexedDbUpgradeGuards.test.ts` checks that archive and
 P2P queue index lookups are guarded and that newly created stores receive those indexes.
 
+The v18 signed-membership migration follows the same additive rule. Its seven stores
+are scoped by workspace and establishment; event actor/sequence indexes remain
+non-unique to preserve fork evidence, while equivocation evidence is keyed by the
+observed-envelope digest so retries are idempotent. The migration guard test also checks all seven store-creation guards, composite key
+paths, and the non-auto-increment equivocation identity.
+
+The v18 stores are consumed by `MembershipIndexedDbRepository` in
+`src/services/p2p/membershipIndexedDbRepository.ts`. The repository is a persistence
+boundary, not a TypeScript authorization engine:
+
+- The trusted Genesis anchor is stored independently of the event log. It is provisioned
+  only by local creation or authenticated recovery, validated through Rust, and cannot
+  be silently replaced. Provisioning refuses to adopt pre-existing unanchored events or
+  equivocation evidence.
+- Canonical event envelopes are immutable. The event ID is the Rust-derived canonical
+  event identifier. IndexedDB stores the actor device ID as lowercase hex and the actor
+  sequence as a zero-padded 20-digit decimal string so the non-unique compound index is
+  valid and numerically sortable. The previous actor event ID is retained as lowercase
+  hex or null; these fields are indexes/projections, not a replacement for the envelope.
+- Alternate canonical envelopes with the same event ID are retained in
+  `membershipEventEquivocations`, keyed by the event ID and SHA-256 of the observed
+  envelope. Exact envelope bytes are compared when a digest key already exists.
+- Rust/WASM performs canonical event inspection and the complete historical membership
+  evaluation. The inspection result is metadata only; authorization remains exclusively
+  in the Rust evaluator. Local append checks local actor identity and actor-chain
+  continuation; exact retries are idempotent, and locally rejected events are rolled
+  back rather than persisted.
+- Inbound transport callers must authenticate the peer before invoking the repository.
+  Pages are limited to 500 events / 4 MiB, with a 32 KiB per-envelope bound. A stale peer
+  cursor is rejected; an empty page cannot advance it.
+- WASM inspection/evaluation runs outside IndexedDB transactions. The strict-durability
+  readwrite transaction rechecks the membership revision, trusted anchor and peer cursor,
+  then commits event rows, equivocation evidence, derived projections, evaluation state
+  and cursor atomically.
+- If Genesis is not yet present, inbound events remain pending. If equivocation evidence
+  exists, the active registry is cleared fail-closed, disputed event IDs remain identified,
+  and the frontier is reset. Registry/conflict/evaluation state is rebuildable from the
+  immutable log and is never an independent authorization source.
+- The repository history is bounded to 4,096 events. Checkpoint/recovery and bounded
+  compaction are separate future work; production topology remains `SINGLE_DEVICE`
+  until transport, key custody, convergence and domain invariants pass.
+
 ## Accepted consistency policy
 
 **Offline with protection of critical operations and strict business rules.**
@@ -261,3 +303,13 @@ the local/inbound resolution paths and split-page marker handling. The latest
 source changes still require a clean quality run and native Windows build/test
 after this invariant update. Do not enable production P2P replication based on
 this contract alone.
+
+## Signed P2P membership IndexedDB schema v18 (2026-11-30)
+
+The browser database upgrade from v17 to v18 adds seven establishment-scoped stores for the signed membership ledger: trusted anchors, immutable canonical event envelopes, rebuildable device registry, conflicts, per-peer membership cursors, evaluator state and equivocation evidence. Creation is additive and preserves the existing database name and prior stores. Trusted anchors remain separate from replicated events; registry and evaluator state are projections, not trust anchors.
+
+Membership event identity is scoped by workspace, establishment and event ID. The actor/sequence index is intentionally non-unique so competing actor-chain branches remain retainable evidence. Equivocation evidence uses a deterministic key containing the workspace, establishment, event ID and SHA-256 digest of the observed alternate envelope; the repository must compare exact envelope bytes when a digest key already exists. Repeated delivery must not create duplicate evidence rows.
+
+This change is a schema foundation only. Transactional repository methods, trusted-anchor loading, Rust/WASM-backed evaluation and projection rebuild, atomic inbound event/equivocation/cursor application, local signed append, restart/replay tests and browser runtime tests are not implemented by schema creation. No membership or business authorization may be inferred from these stores until those paths are implemented and verified. Private signing/recovery keys, PINs, PAKE scalars and session secrets must never be persisted in IndexedDB.
+
+Production topology remains SINGLE_DEVICE. Do not enable multi-device business writes until the membership acceptance gates in [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md) pass on every supported platform.

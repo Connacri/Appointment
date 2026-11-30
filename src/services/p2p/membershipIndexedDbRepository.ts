@@ -1,0 +1,782 @@
+import { waitForTransactionCompletion } from '../../db/indexedDbTransaction';
+import { indexedDb } from '../../db/indexedDb';
+import {
+  evaluateMembershipHistoryWithWasm,
+  inspectCanonicalMembershipEventWithWasm,
+} from './membershipWasmAdapter';
+import { MembershipWasmProtocolError } from './membershipWasmCodec';
+import { buildMembershipProjection } from './membershipProjection';
+import type {
+  MembershipEvaluationRequestWire,
+  MembershipEvaluationWire,
+  MembershipEventMetadataWire,
+} from './membershipWasmCodec';
+
+const MAX_EVENTS = 4096;
+const MAX_PAGE_EVENTS = 500;
+const MAX_PAGE_BYTES = 4 * 1024 * 1024;
+const MAX_EVENT_BYTES = 32 * 1024;
+const ZERO_DIGEST = new Uint8Array(32);
+const STORES = [
+  'membershipAnchors', 'membershipEvents', 'membershipRegistry',
+  'membershipConflicts', 'membershipPeerCursors', 'membershipEvaluationState',
+  'membershipEventEquivocations',
+] as const;
+
+export type MembershipAnchorSource = 'local_creation' | 'authenticated_recovery';
+export type MembershipEventStatus = 'accepted' | 'pending' | 'disputed' | 'rejected';
+export type MembershipConflictKind = 'disputed_event' | 'actor_chain_fork' | 'administrator_fork';
+
+export interface MembershipAnchorRecord {
+  workspaceId: string;
+  establishmentId: string;
+  workspaceIdBytes: Uint8Array;
+  establishmentIdBytes: Uint8Array;
+  ownerDeviceId: Uint8Array;
+  ownerPublicKey: Uint8Array;
+  anchorSource: MembershipAnchorSource;
+  createdAt: string;
+}
+export interface MembershipEventRecord {
+  workspaceId: string;
+  establishmentId: string;
+  eventId: string;
+  actorDeviceId: string;
+  actorSequence: string;
+  previousActorEventId: string | null;
+  eventKind: number;
+  canonicalEnvelope: Uint8Array;
+  evaluationStatus: MembershipEventStatus;
+  receivedFromPeer: string | null;
+  receivedAt: string;
+}
+export interface MembershipRegistryRecord {
+  workspaceId: string;
+  establishmentId: string;
+  deviceId: string;
+  publicKey: Uint8Array;
+  role: number;
+  capabilities: string;
+  status: 'active' | 'revoked';
+  admissionEventId: string;
+  revocationEventId: string | null;
+}
+export interface MembershipConflictRecord {
+  workspaceId: string;
+  establishmentId: string;
+  conflictId: string;
+  conflictKind: MembershipConflictKind;
+  conflictingEventIds: string[];
+  commonAncestorFrontier: Array<{ deviceId: Uint8Array; sequence: string }>;
+  status: 'open';
+  resolutionEventId: null;
+}
+export interface MembershipEvaluationStateRecord {
+  workspaceId: string;
+  establishmentId: string;
+  revision: number;
+  frontierDigest: Uint8Array;
+  recoveryPublicKey: Uint8Array | null;
+  causalFrontier: Array<{ deviceId: Uint8Array; sequence: string }>;
+  evaluatedAt: string;
+}
+export interface MembershipEventEquivocationRecord {
+  workspaceId: string;
+  establishmentId: string;
+  eventId: string;
+  observedEnvelopeHash: string;
+  observedEnvelope: Uint8Array;
+  receivedFromPeer: string | null;
+  receivedAt: string;
+}
+export interface MembershipApplyReport {
+  appendedEvents: number;
+  acceptedEvents: number;
+  pendingEvents: number;
+  disputedEvents: number;
+  rejectedEvents: number;
+}
+export interface MembershipInboundBatch {
+  workspaceId: string;
+  establishmentId: string;
+  peerId: string;
+  expectedCursor: number;
+  nextCursor: number;
+  canonicalEnvelopes: readonly Uint8Array[];
+}
+export interface MembershipStoredSnapshot {
+  anchor: MembershipAnchorRecord;
+  evaluationState: MembershipEvaluationStateRecord;
+}
+
+type TransactionFactory = (names: string[], mode: 'readonly' | 'readwrite') => Promise<IDBTransaction>;
+type Evaluator = (request: MembershipEvaluationRequestWire) => Promise<MembershipEvaluationWire>;
+type Inspector = (envelope: Uint8Array) => Promise<MembershipEventMetadataWire>;
+
+interface Snapshot {
+  anchor: MembershipAnchorRecord;
+  state: MembershipEvaluationStateRecord;
+  events: MembershipEventRecord[];
+  equivocations: MembershipEventEquivocationRecord[];
+  peerCursor: number;
+}
+interface Plan {
+  eventRows: MembershipEventRecord[];
+  newEquivocations: MembershipEventEquivocationRecord[];
+  registry: MembershipRegistryRecord[];
+  conflicts: MembershipConflictRecord[];
+  state: MembershipEvaluationStateRecord;
+  clearConflicts: boolean;
+  missingGenesis: boolean;
+  report: MembershipApplyReport;
+}
+class ConcurrentWriteError extends Error {}
+class CursorMismatchError extends Error {}
+class AnchorChangedError extends Error {}
+
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('IndexedDB membership request failed.'));
+  });
+}
+async function awaitTransaction<T>(completion: Promise<void>, work: Promise<T>): Promise<T> {
+  try {
+    const value = await work;
+    await completion;
+    return value;
+  } catch (error) {
+    await completion.catch(() => undefined);
+    throw error;
+  }
+}
+function utf8(value: string): Uint8Array { return new TextEncoder().encode(value); }
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+function fromHex(value: string): Uint8Array {
+  if (value.length % 2 || !/^[0-9a-f]*$/.test(value)) throw new Error('Invalid stored membership event ID.');
+  return Uint8Array.from(value.match(/.{2}/g) ?? [], (part) => Number.parseInt(part, 16));
+}
+function sequenceIndexKey(sequence: bigint): string {
+  const value = sequence.toString();
+  if (value.length > 20) throw new Error('Membership actor sequence exceeds the u64 bound.');
+  return value.padStart(20, '0');
+}
+function sameAnchorRecord(a: MembershipAnchorRecord, b: MembershipAnchorRecord): boolean {
+  return equalBytes(a.workspaceIdBytes, b.workspaceIdBytes)
+    && equalBytes(a.establishmentIdBytes, b.establishmentIdBytes)
+    && equalBytes(a.ownerDeviceId, b.ownerDeviceId)
+    && equalBytes(a.ownerPublicKey, b.ownerPublicKey);
+}
+function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+function range(workspaceId: string, establishmentId: string): IDBKeyRange {
+  return IDBKeyRange.bound([workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\uffff']);
+}
+function validateScope(workspaceId: string, establishmentId: string): void {
+  const w = utf8(workspaceId), e = utf8(establishmentId);
+  if (!w.length || w.length > 256 || !e.length || e.length > 256) {
+    throw new Error('Membership workspace and establishment IDs must contain 1–256 UTF-8 bytes.');
+  }
+}
+function missingGenesis(error: unknown): boolean {
+  return error instanceof MembershipWasmProtocolError && error.code === 7 && error.detail === 6;
+}
+function reportZero(): MembershipApplyReport {
+  return { appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0 };
+}
+async function sha256(bytes: Uint8Array): Promise<string> {
+  if (!globalThis.crypto?.subtle) throw new Error('WebCrypto SHA-256 unavailable; refusing equivocation write.');
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  return toHex(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', copy.buffer)));
+}
+
+/**
+ * Durable IndexedDB membership ledger. Rust owns canonical decoding and all
+ * historical authorization decisions; this class owns persistence/projections.
+ */
+export class MembershipIndexedDbRepository {
+  constructor(
+    private readonly createTransaction: TransactionFactory,
+    private readonly evaluate: Evaluator = evaluateMembershipHistoryWithWasm,
+    private readonly inspect: Inspector = inspectCanonicalMembershipEventWithWasm,
+  ) {}
+
+  /** Provision the external trust root. Existing anchors cannot be silently replaced. */
+  public async storeTrustedAnchor(
+    workspaceId: string,
+    establishmentId: string,
+    ownerDeviceId: Uint8Array,
+    ownerPublicKey: Uint8Array,
+    source: MembershipAnchorSource,
+  ): Promise<void> {
+    validateScope(workspaceId, establishmentId);
+    if (!ownerDeviceId.length || ownerDeviceId.length > 256 || ownerPublicKey.length !== 65) {
+      throw new Error('Invalid trusted membership owner identity or P-256 public key.');
+    }
+    if (source !== 'local_creation' && source !== 'authenticated_recovery') {
+      throw new Error('Unknown trusted membership anchor provenance.');
+    }
+    const anchorWire = {
+      workspaceId: utf8(workspaceId), establishmentId: utf8(establishmentId),
+      ownerDeviceId: new Uint8Array(ownerDeviceId), ownerPublicKey: new Uint8Array(ownerPublicKey),
+    };
+    try {
+      await this.evaluate({ anchor: anchorWire, canonicalEvents: [] });
+      throw new Error('Empty membership history unexpectedly evaluated without Genesis.');
+    } catch (error) {
+      if (!missingGenesis(error)) throw error;
+    }
+
+    const tx = await this.createTransaction([
+      'membershipAnchors', 'membershipEvaluationState', 'membershipEvents',
+      'membershipEventEquivocations',
+    ], 'readwrite');
+    const completion = waitForTransactionCompletion(tx, 'storeTrustedMembershipAnchor');
+    const anchorStore = tx.objectStore('membershipAnchors');
+    const stateStore = tx.objectStore('membershipEvaluationState');
+    const key: IDBValidKey = [workspaceId, establishmentId];
+    const anchorRequest = anchorStore.get(key);
+    const stateRequest = stateStore.get(key);
+    const eventsCountRequest = tx.objectStore('membershipEvents').count(range(workspaceId, establishmentId));
+    const equivocationsCountRequest = tx.objectStore('membershipEventEquivocations').index('workspaceEvent')
+      .count(IDBKeyRange.bound([workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\uffff']));
+    let ready = 0;
+    let existingAnchor: MembershipAnchorRecord | undefined;
+    let existingState: MembershipEvaluationStateRecord | undefined;
+    let existingEventCount = 0;
+    let existingEquivocationCount = 0;
+    let validationError: Error | undefined;
+    const abortWith = (error: Error) => { validationError = error; try { tx.abort(); } catch {} };
+    const apply = () => {
+      if (ready !== 4 || validationError) return;
+      if (existingAnchor) {
+        if (!equalBytes(existingAnchor.workspaceIdBytes, utf8(workspaceId))
+          || !equalBytes(existingAnchor.establishmentIdBytes, utf8(establishmentId))
+          || !equalBytes(existingAnchor.ownerDeviceId, ownerDeviceId)
+          || !equalBytes(existingAnchor.ownerPublicKey, ownerPublicKey)) {
+          abortWith(new Error('Trusted Genesis anchor already exists; authenticated recovery is required.'));
+          return;
+        }
+        if (!existingState) abortWith(new Error('Trusted anchor exists without evaluation state; refusing implicit repair.'));
+        return;
+      }
+      if (existingState) {
+        abortWith(new Error('Orphan membership evaluation state exists without a trusted anchor.'));
+        return;
+      }
+      if ((existingEventCount ?? 0) > 0 || (existingEquivocationCount ?? 0) > 0) {
+        abortWith(new Error('Unanchored membership event/equivocation data exists; refusing to adopt it.'));
+        return;
+      }
+      const now = new Date().toISOString();
+      anchorStore.add({
+        workspaceId, establishmentId, workspaceIdBytes: utf8(workspaceId),
+        establishmentIdBytes: utf8(establishmentId), ownerDeviceId: new Uint8Array(ownerDeviceId),
+        ownerPublicKey: new Uint8Array(ownerPublicKey), anchorSource: source, createdAt: now,
+      } satisfies MembershipAnchorRecord);
+      stateStore.add({
+        workspaceId, establishmentId, revision: 0, frontierDigest: ZERO_DIGEST.slice(),
+        recoveryPublicKey: null, causalFrontier: [], evaluatedAt: now,
+      } satisfies MembershipEvaluationStateRecord);
+    };
+    anchorRequest.onsuccess = () => { existingAnchor = anchorRequest.result as MembershipAnchorRecord | undefined; ready += 1; apply(); };
+    stateRequest.onsuccess = () => { existingState = stateRequest.result as MembershipEvaluationStateRecord | undefined; ready += 1; apply(); };
+    eventsCountRequest.onsuccess = () => { existingEventCount = eventsCountRequest.result; ready += 1; apply(); };
+    equivocationsCountRequest.onsuccess = () => { existingEquivocationCount = equivocationsCountRequest.result; ready += 1; apply(); };
+    eventsCountRequest.onerror = () => abortWith(eventsCountRequest.error ?? new Error('Membership event count failed.'));
+    equivocationsCountRequest.onerror = () => abortWith(equivocationsCountRequest.error ?? new Error('Membership equivocation count failed.'));
+    anchorRequest.onerror = () => abortWith(anchorRequest.error ?? new Error('Anchor read failed.'));
+    stateRequest.onerror = () => abortWith(stateRequest.error ?? new Error('Evaluation-state read failed.'));
+    try { await completion; } catch (error) { if (validationError) throw validationError; throw error; }
+  }
+
+  /** Append a local signed event. A rejected local event is rolled back, never retained. */
+  public async appendLocalEvent(
+    workspaceId: string,
+    establishmentId: string,
+    localDeviceId: Uint8Array,
+    canonicalEnvelope: Uint8Array,
+  ): Promise<MembershipApplyReport> {
+    validateScope(workspaceId, establishmentId);
+    if (!localDeviceId.length || localDeviceId.length > 256) throw new Error('Invalid local device identity.');
+    const metadata = await this.inspectEnvelope(workspaceId, establishmentId, canonicalEnvelope);
+    if (!equalBytes(metadata.actorDeviceId, localDeviceId)) {
+      throw new Error('Local membership event actor does not match this device.');
+    }
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const snapshot = await this.readSnapshot(workspaceId, establishmentId);
+      await this.validateStoredRows(snapshot);
+      const id = toHex(metadata.eventId);
+      const existing = snapshot.events.find((row) => row.eventId === id);
+      if (existing && equalBytes(existing.canonicalEnvelope, canonicalEnvelope)) {
+        if (existing.evaluationStatus !== 'accepted') {
+          throw new Error(
+            'Existing local membership event is not accepted by Rust historical authorization; '
+            + `stored status is ${existing.evaluationStatus}.`,
+          );
+        }
+        return reportZero();
+      }
+      if (!existing) this.assertNextLocalActorEvent(snapshot.events, localDeviceId, metadata);
+
+      const newEvents: MembershipEventRecord[] = [];
+      const newEquivocations: MembershipEventEquivocationRecord[] = [];
+      if (existing) {
+        const evidence = await this.createEquivocation(
+          workspaceId, establishmentId, id, canonicalEnvelope, null,
+          snapshot.equivocations,
+        );
+        if (evidence) newEquivocations.push(evidence);
+      } else {
+        newEvents.push(this.eventRecord(workspaceId, establishmentId, metadata, canonicalEnvelope, null));
+      }
+      const allEvents = [...snapshot.events, ...newEvents];
+      if (allEvents.length > MAX_EVENTS) throw new Error('Membership history exceeds the 4096-event evaluator bound.');
+      const plan = await this.makePlan(snapshot, allEvents, newEquivocations);
+      if (plan.missingGenesis) throw new Error('Local membership append requires a complete trusted Genesis history.');
+      if (existing) plan.report = { ...reportZero(), disputedEvents: 1 };
+      else {
+        const localStatus = plan.eventRows.find((row) => row.eventId === id)?.evaluationStatus;
+        if (localStatus !== 'accepted') {
+          throw new Error(
+            'Local membership event must be accepted by Rust historical authorization; '
+            + `received ${localStatus ?? 'missing'}.`,
+          );
+        }
+        plan.report.appendedEvents = 1;
+      }
+      try { await this.commitPlan(snapshot, plan); return plan.report; }
+      catch (error) { if (error instanceof ConcurrentWriteError && attempt < 2) continue; throw error; }
+    }
+    throw new Error('Membership local append could not commit after concurrent updates.');
+  }
+
+  /** Apply an authenticated transport page and advance its peer cursor in the same transaction. */
+  public async applyInboundBatch(batch: MembershipInboundBatch): Promise<MembershipApplyReport> {
+    const { workspaceId, establishmentId, peerId, expectedCursor, nextCursor, canonicalEnvelopes } = batch;
+    validateScope(workspaceId, establishmentId);
+    if (!peerId.trim() || utf8(peerId).length > 256
+      || !Number.isSafeInteger(expectedCursor) || !Number.isSafeInteger(nextCursor)
+      || expectedCursor < 0 || nextCursor < expectedCursor
+      || (canonicalEnvelopes.length === 0 ? nextCursor !== expectedCursor : nextCursor === expectedCursor)
+      || canonicalEnvelopes.length > MAX_PAGE_EVENTS) {
+      throw new Error('Invalid membership inbound-page metadata.');
+    }
+    let pageBytes = 0;
+    const inspected: Array<{ metadata: MembershipEventMetadataWire; envelope: Uint8Array }> = [];
+    for (const envelope of canonicalEnvelopes) {
+      if (!envelope.length || envelope.length > MAX_EVENT_BYTES) throw new Error('Invalid membership envelope size.');
+      pageBytes += envelope.length;
+      if (pageBytes > MAX_PAGE_BYTES) throw new Error('Membership page exceeds 4 MiB.');
+      inspected.push({
+        metadata: await this.inspectEnvelope(workspaceId, establishmentId, envelope),
+        envelope: new Uint8Array(envelope),
+      });
+    }
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const snapshot = await this.readSnapshot(workspaceId, establishmentId, peerId);
+      if (snapshot.peerCursor !== expectedCursor) {
+        throw new CursorMismatchError('Membership peer cursor mismatch: expected '
+          + expectedCursor + ', stored ' + snapshot.peerCursor + '.');
+      }
+      if (!inspected.length) return reportZero();
+      await this.validateStoredRows(snapshot);
+      const eventMap = new Map(snapshot.events.map((row) => [row.eventId, row]));
+      const newEvents = new Map<string, MembershipEventRecord>();
+      const newEquivocations: MembershipEventEquivocationRecord[] = [];
+      for (const item of inspected) {
+        const id = toHex(item.metadata.eventId);
+        const existing = eventMap.get(id) ?? newEvents.get(id);
+        if (existing) {
+          if (!equalBytes(existing.canonicalEnvelope, item.envelope)) {
+            const evidence = await this.createEquivocation(
+              workspaceId, establishmentId, id, item.envelope, peerId,
+              [...snapshot.equivocations, ...newEquivocations],
+            );
+            if (evidence) newEquivocations.push(evidence);
+          }
+          continue;
+        }
+        newEvents.set(id, this.eventRecord(workspaceId, establishmentId, item.metadata, item.envelope, peerId));
+      }
+      const allEvents = [...snapshot.events, ...newEvents.values()];
+      if (allEvents.length > MAX_EVENTS) throw new Error('Membership history exceeds the 4096-event evaluator bound.');
+      const plan = await this.makePlan(snapshot, allEvents, newEquivocations);
+      plan.report.appendedEvents = newEvents.size;
+      try {
+        await this.commitPlan(snapshot, plan, { peerId, expectedCursor, nextCursor });
+        return plan.report;
+      } catch (error) { if (error instanceof ConcurrentWriteError && attempt < 2) continue; throw error; }
+    }
+    throw new Error('Membership inbound page could not commit after concurrent updates.');
+  }
+
+  /** Rebuild projections from the append-only log; never trusts a cached registry as authority. */
+  public async rebuildProjection(workspaceId: string, establishmentId: string): Promise<MembershipApplyReport> {
+    validateScope(workspaceId, establishmentId);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const snapshot = await this.readSnapshot(workspaceId, establishmentId);
+      await this.validateStoredRows(snapshot);
+      const plan = await this.makePlan(snapshot, snapshot.events, []);
+      try { await this.commitPlan(snapshot, plan); return plan.report; }
+      catch (error) { if (error instanceof ConcurrentWriteError && attempt < 2) continue; throw error; }
+    }
+    throw new Error('Membership projection rebuild could not commit after concurrent updates.');
+  }
+
+  public async getSnapshot(workspaceId: string, establishmentId: string): Promise<MembershipStoredSnapshot> {
+    validateScope(workspaceId, establishmentId);
+    const tx = await this.createTransaction(['membershipAnchors', 'membershipEvaluationState'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'getMembershipSnapshot');
+    const anchorRequest = tx.objectStore('membershipAnchors').get([workspaceId, establishmentId]);
+    const stateRequest = tx.objectStore('membershipEvaluationState').get([workspaceId, establishmentId]);
+    const [anchor, state] = await awaitTransaction(completion,
+      Promise.all([requestResult(anchorRequest), requestResult(stateRequest)]),
+    );
+    if (!anchor || !state) throw new Error('Trusted membership snapshot is incomplete.');
+    return { anchor: anchor as MembershipAnchorRecord, evaluationState: state as MembershipEvaluationStateRecord };
+  }
+
+  public async listRegistry(workspaceId: string, establishmentId: string, limit = 256): Promise<MembershipRegistryRecord[]> {
+    validateScope(workspaceId, establishmentId);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EVENTS) throw new Error('Invalid registry page limit.');
+    const tx = await this.createTransaction(['membershipRegistry'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'listMembershipRegistry');
+    const rows = await awaitTransaction(completion, requestResult(
+      tx.objectStore('membershipRegistry').getAll(range(workspaceId, establishmentId), limit),
+    )) as MembershipRegistryRecord[];
+    return rows;
+  }
+
+  public async getPeerCursor(workspaceId: string, establishmentId: string, peerId: string): Promise<number> {
+    validateScope(workspaceId, establishmentId);
+    if (!peerId.trim() || utf8(peerId).length > 256) throw new Error('Invalid membership peer ID.');
+    const tx = await this.createTransaction(['membershipPeerCursors'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'getMembershipPeerCursor');
+    const row = await awaitTransaction(completion, requestResult(
+      tx.objectStore('membershipPeerCursors').get([workspaceId, establishmentId, peerId]),
+    )) as { cursor?: number } | undefined;
+    return row?.cursor ?? 0;
+  }
+
+  public async countEvents(workspaceId: string, establishmentId: string): Promise<number> {
+    validateScope(workspaceId, establishmentId);
+    const tx = await this.createTransaction(['membershipEvents'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'countMembershipEvents');
+    const count = await awaitTransaction(completion,
+      requestResult(tx.objectStore('membershipEvents').count(range(workspaceId, establishmentId))),
+    );
+    return count;
+  }
+
+  private async readSnapshot(workspaceId: string, establishmentId: string, peerId?: string): Promise<Snapshot> {
+    const tx = await this.createTransaction([
+      'membershipAnchors', 'membershipEvents', 'membershipEvaluationState',
+      'membershipEventEquivocations', 'membershipPeerCursors',
+    ], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'readMembershipSnapshot');
+    const anchorRequest = tx.objectStore('membershipAnchors').get([workspaceId, establishmentId]);
+    const stateRequest = tx.objectStore('membershipEvaluationState').get([workspaceId, establishmentId]);
+    const eventsRequest = tx.objectStore('membershipEvents').getAll(range(workspaceId, establishmentId));
+    const equivocationsRequest = tx.objectStore('membershipEventEquivocations')
+      .index('workspaceEvent').getAll(IDBKeyRange.bound(
+        [workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\uffff'],
+      ));
+    const cursorRequest = peerId
+      ? tx.objectStore('membershipPeerCursors').get([workspaceId, establishmentId, peerId])
+      : undefined;
+    const [anchor, state, events, equivocations, cursor] = await awaitTransaction(completion,
+      Promise.all([
+        requestResult(anchorRequest), requestResult(stateRequest), requestResult(eventsRequest),
+        requestResult(equivocationsRequest), cursorRequest ? requestResult(cursorRequest) : Promise.resolve(undefined),
+      ]),
+    );
+    if (!anchor || !state) throw new Error('Trusted membership anchor or evaluation state is missing.');
+    if (!equalBytes((anchor as MembershipAnchorRecord).workspaceIdBytes, utf8(workspaceId))
+      || !equalBytes((anchor as MembershipAnchorRecord).establishmentIdBytes, utf8(establishmentId))
+      || (anchor as MembershipAnchorRecord).ownerPublicKey.length !== 65) {
+      throw new Error('Persisted trusted membership anchor scope or key is corrupt.');
+    }
+    if (!Number.isSafeInteger((state as MembershipEvaluationStateRecord).revision)
+      || (state as MembershipEvaluationStateRecord).revision < 0) {
+      throw new Error('Persisted membership revision is corrupt.');
+    }
+    const peerCursor = (cursor as { cursor?: number } | undefined)?.cursor ?? 0;
+    if (!Number.isSafeInteger(peerCursor) || peerCursor < 0) throw new Error('Persisted membership cursor is corrupt.');
+    if ((events as MembershipEventRecord[]).length > MAX_EVENTS
+      || (equivocations as MembershipEventEquivocationRecord[]).length > MAX_EVENTS) {
+      throw new Error('Persisted membership ledger exceeds its bounded storage limits.');
+    }
+    return {
+      anchor: anchor as MembershipAnchorRecord,
+      state: state as MembershipEvaluationStateRecord,
+      events: events as MembershipEventRecord[],
+      equivocations: equivocations as MembershipEventEquivocationRecord[],
+      peerCursor,
+    };
+  }
+
+  private assertNextLocalActorEvent(
+    rows: readonly MembershipEventRecord[],
+    localDeviceId: Uint8Array,
+    metadata: MembershipEventMetadataWire,
+  ): void {
+    const actorId = toHex(localDeviceId);
+    const actorRows = rows.filter((row) => row.actorDeviceId === actorId)
+      .sort((a, b) => a.actorSequence.localeCompare(b.actorSequence));
+    for (let index = 1; index < actorRows.length; index += 1) {
+      if (actorRows[index - 1].actorSequence === actorRows[index].actorSequence) {
+        throw new Error('Local actor history already contains an actor-sequence fork.');
+      }
+    }
+    const last = actorRows.at(-1);
+    const expectedSequence = (last ? BigInt(last.actorSequence) : 0n) + 1n;
+    const actualPrevious = metadata.previousActorEventId ? toHex(metadata.previousActorEventId) : null;
+    if (metadata.actorSequence !== expectedSequence || actualPrevious !== (last?.eventId ?? null)) {
+      throw new Error('Local membership event does not extend the durable actor sequence and previous-event chain.');
+    }
+  }
+
+  private async inspectEnvelope(workspaceId: string, establishmentId: string, envelope: Uint8Array) {
+    if (!envelope.length || envelope.length > MAX_EVENT_BYTES) throw new Error('Membership envelope must contain 1–32768 bytes.');
+    const metadata = await this.inspect(envelope);
+    if (!equalBytes(metadata.workspaceId, utf8(workspaceId))
+      || !equalBytes(metadata.establishmentId, utf8(establishmentId))) {
+      throw new Error('Membership event scope mismatch.');
+    }
+    return metadata;
+  }
+
+  private eventRecord(
+    workspaceId: string, establishmentId: string, metadata: MembershipEventMetadataWire,
+    envelope: Uint8Array, peerId: string | null,
+  ): MembershipEventRecord {
+    return {
+      workspaceId, establishmentId, eventId: toHex(metadata.eventId),
+      actorDeviceId: toHex(metadata.actorDeviceId),
+      actorSequence: sequenceIndexKey(metadata.actorSequence),
+      previousActorEventId: metadata.previousActorEventId ? toHex(metadata.previousActorEventId) : null,
+      eventKind: metadata.kind,
+      canonicalEnvelope: new Uint8Array(envelope), evaluationStatus: 'pending',
+      receivedFromPeer: peerId, receivedAt: new Date().toISOString(),
+    };
+  }
+
+  private async validateStoredRows(snapshot: Snapshot): Promise<void> {
+    for (const row of snapshot.events) {
+      const metadata = await this.inspectEnvelope(
+        snapshot.anchor.workspaceId, snapshot.anchor.establishmentId, row.canonicalEnvelope,
+      );
+      if (row.eventId !== toHex(metadata.eventId) || row.eventKind !== metadata.kind
+        || row.actorSequence !== sequenceIndexKey(metadata.actorSequence)
+        || row.actorDeviceId !== toHex(metadata.actorDeviceId)
+        || row.previousActorEventId !== (metadata.previousActorEventId ? toHex(metadata.previousActorEventId) : null)) {
+        throw new Error('Persisted membership index metadata does not match its canonical envelope.');
+      }
+    }
+    for (const row of snapshot.equivocations) {
+      if (row.observedEnvelopeHash !== await sha256(row.observedEnvelope)) {
+        throw new Error('Persisted membership equivocation digest does not match its envelope.');
+      }
+    }
+  }
+
+  private async createEquivocation(
+    workspaceId: string, establishmentId: string, eventId: string, envelope: Uint8Array,
+    peerId: string | null, existingRows: readonly MembershipEventEquivocationRecord[],
+  ): Promise<MembershipEventEquivocationRecord | undefined> {
+    const observedEnvelopeHash = await sha256(envelope);
+    const existing = existingRows.find((row) => row.eventId === eventId
+      && row.observedEnvelopeHash === observedEnvelopeHash);
+    if (existing) {
+      if (!equalBytes(existing.observedEnvelope, envelope)) throw new Error('SHA-256 collision in membership equivocation evidence.');
+      return undefined;
+    }
+    return {
+      workspaceId, establishmentId, eventId, observedEnvelopeHash,
+      observedEnvelope: new Uint8Array(envelope), receivedFromPeer: peerId,
+      receivedAt: new Date().toISOString(),
+    };
+  }
+
+  private async makePlan(
+    snapshot: Snapshot, allEvents: MembershipEventRecord[],
+    newEquivocations: MembershipEventEquivocationRecord[],
+  ): Promise<Plan> {
+    const disputedIds = new Set([...snapshot.equivocations, ...newEquivocations].map((row) => row.eventId));
+    const revision = snapshot.state.revision + 1;
+    const evaluatedAt = new Date().toISOString();
+    if (disputedIds.size) {
+      const eventRows = allEvents.map((row) => ({
+        ...row, evaluationStatus: disputedIds.has(row.eventId) ? 'disputed' as const : 'pending' as const,
+      }));
+      return {
+        eventRows, newEquivocations, registry: [], conflicts: [], clearConflicts: false, missingGenesis: false,
+        state: { workspaceId: snapshot.anchor.workspaceId, establishmentId: snapshot.anchor.establishmentId,
+          revision, frontierDigest: ZERO_DIGEST.slice(), recoveryPublicKey: null, causalFrontier: [], evaluatedAt },
+        report: { ...reportZero(), pendingEvents: eventRows.filter((row) => row.evaluationStatus === 'pending').length,
+          disputedEvents: disputedIds.size },
+      };
+    }
+
+    let evaluation: MembershipEvaluationWire;
+    try {
+      evaluation = await this.evaluate({
+        anchor: {
+          workspaceId: snapshot.anchor.workspaceIdBytes,
+          establishmentId: snapshot.anchor.establishmentIdBytes,
+          ownerDeviceId: snapshot.anchor.ownerDeviceId,
+          ownerPublicKey: snapshot.anchor.ownerPublicKey,
+        },
+        canonicalEvents: allEvents.map((row) => row.canonicalEnvelope),
+      });
+    } catch (error) {
+      if (!missingGenesis(error)) throw error;
+      const eventRows = allEvents.map((row) => ({ ...row, evaluationStatus: 'pending' as const }));
+      return {
+        eventRows, newEquivocations, registry: [], conflicts: [], clearConflicts: false, missingGenesis: true,
+        state: { workspaceId: snapshot.anchor.workspaceId, establishmentId: snapshot.anchor.establishmentId,
+          revision, frontierDigest: ZERO_DIGEST, recoveryPublicKey: null, causalFrontier: [], evaluatedAt },
+        report: { ...reportZero(), pendingEvents: eventRows.length },
+      };
+    }
+
+    const projection = buildMembershipProjection(evaluation, allEvents.map((row) => fromHex(row.eventId)));
+    const statuses = new Map(projection.eventStatuses.map((row) => [row.eventId, row.status]));
+    const eventRows = allEvents.map((row) => ({
+      ...row, evaluationStatus: statuses.get(row.eventId) ?? 'pending',
+    }));
+    const registry: MembershipRegistryRecord[] = projection.registry.map((row) => ({
+      workspaceId: snapshot.anchor.workspaceId, establishmentId: snapshot.anchor.establishmentId,
+      deviceId: row.deviceId, publicKey: row.publicKey, role: row.role,
+      capabilities: row.capabilities.toString(), status: row.status,
+      admissionEventId: row.admissionEventId, revocationEventId: row.revocationEventId ?? null,
+    }));
+    const conflicts: MembershipConflictRecord[] = projection.conflicts.map((row) => ({
+      workspaceId: snapshot.anchor.workspaceId, establishmentId: snapshot.anchor.establishmentId,
+      conflictId: row.conflictId, conflictKind: row.kind, conflictingEventIds: row.eventIds,
+      commonAncestorFrontier: (row.commonAncestorFrontier ?? []).map((entry) => ({
+        deviceId: fromHex(entry.deviceId), sequence: entry.sequence.toString(),
+      })),
+      status: 'open', resolutionEventId: null,
+    }));
+    const statusesCount = (status: MembershipEventStatus) => eventRows.filter((row) => row.evaluationStatus === status).length;
+    return {
+      eventRows, newEquivocations, registry, conflicts, clearConflicts: true, missingGenesis: false,
+      state: {
+        workspaceId: snapshot.anchor.workspaceId, establishmentId: snapshot.anchor.establishmentId,
+        revision, frontierDigest: new Uint8Array(projection.frontierDigest),
+        recoveryPublicKey: projection.recoveryPublicKey ? new Uint8Array(projection.recoveryPublicKey) : null,
+        causalFrontier: projection.frontier.map((entry) => ({
+          deviceId: fromHex(entry.deviceId), sequence: entry.sequence.toString(),
+        })),
+        evaluatedAt,
+      },
+      report: {
+        appendedEvents: 0, acceptedEvents: statusesCount('accepted'), pendingEvents: statusesCount('pending'),
+        disputedEvents: statusesCount('disputed'), rejectedEvents: statusesCount('rejected'),
+      },
+    };
+  }
+
+  private async commitPlan(
+    snapshot: Snapshot, plan: Plan,
+    cursorUpdate?: { peerId: string; expectedCursor: number; nextCursor: number },
+  ): Promise<void> {
+    const tx = await this.createTransaction([...STORES], 'readwrite');
+    const completion = waitForTransactionCompletion(tx, 'commitMembershipLedgerPage');
+    const stateStore = tx.objectStore('membershipEvaluationState');
+    const stateRequest = stateStore.get([snapshot.anchor.workspaceId, snapshot.anchor.establishmentId]);
+    const anchorRequest = tx.objectStore('membershipAnchors').get([
+      snapshot.anchor.workspaceId, snapshot.anchor.establishmentId,
+    ]);
+    const cursorRequest = cursorUpdate ? tx.objectStore('membershipPeerCursors').get([
+      snapshot.anchor.workspaceId, snapshot.anchor.establishmentId, cursorUpdate.peerId,
+    ]) : undefined;
+    let ready = 0;
+    let currentState: MembershipEvaluationStateRecord | undefined;
+    let currentAnchor: MembershipAnchorRecord | undefined;
+    let currentCursor = 0;
+    let validationError: Error | undefined;
+    const abortWith = (error: Error) => {
+      if (validationError) return;
+      validationError = error;
+      try { tx.abort(); } catch {}
+    };
+    const apply = () => {
+      if (ready !== (cursorRequest ? 3 : 2) || validationError) return;
+      if (!currentState) { abortWith(new Error('Membership evaluation state disappeared during commit.')); return; }
+      if (currentState.revision !== snapshot.state.revision) {
+        abortWith(new ConcurrentWriteError('Membership ledger changed during evaluation.'));
+        return;
+      }
+      if (!currentAnchor || !sameAnchorRecord(currentAnchor, snapshot.anchor)) {
+        abortWith(new AnchorChangedError('Trusted membership anchor changed during evaluation.'));
+        return;
+      }
+      if (cursorUpdate && currentCursor !== cursorUpdate.expectedCursor) {
+        abortWith(new CursorMismatchError('Membership peer cursor changed during page evaluation.'));
+        return;
+      }
+      const workspaceId = snapshot.anchor.workspaceId;
+      const establishmentId = snapshot.anchor.establishmentId;
+      let clearsRemaining = plan.clearConflicts ? 2 : 1;
+      const finishClear = () => {
+        clearsRemaining -= 1;
+        if (clearsRemaining !== 0) return;
+        for (const row of plan.eventRows) tx.objectStore('membershipEvents').put(row);
+        for (const row of plan.newEquivocations) tx.objectStore('membershipEventEquivocations').put(row);
+        for (const row of plan.registry) tx.objectStore('membershipRegistry').put(row);
+        if (plan.clearConflicts) for (const row of plan.conflicts) tx.objectStore('membershipConflicts').put(row);
+        stateStore.put(plan.state);
+        if (cursorUpdate) tx.objectStore('membershipPeerCursors').put({
+          workspaceId, establishmentId, peerId: cursorUpdate.peerId,
+          cursor: cursorUpdate.nextCursor, updatedAt: new Date().toISOString(),
+        });
+      };
+      const clear = (name: 'membershipRegistry' | 'membershipConflicts') => {
+        const request = tx.objectStore(name).openCursor(range(workspaceId, establishmentId));
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) { finishClear(); return; }
+          cursor.delete();
+          cursor.continue();
+        };
+        request.onerror = () => abortWith(request.error ?? new Error('Membership projection clear failed.'));
+      };
+      clear('membershipRegistry');
+      if (plan.clearConflicts) clear('membershipConflicts');
+    };
+    stateRequest.onsuccess = () => {
+      currentState = stateRequest.result as MembershipEvaluationStateRecord | undefined;
+      ready += 1;
+      apply();
+    };
+    anchorRequest.onsuccess = () => {
+      currentAnchor = anchorRequest.result as MembershipAnchorRecord | undefined;
+      ready += 1;
+      apply();
+    };
+    anchorRequest.onerror = () => abortWith(anchorRequest.error ?? new Error('Membership anchor read failed.'));
+    stateRequest.onerror = () => abortWith(stateRequest.error ?? new Error('Membership revision read failed.'));
+    if (cursorRequest) {
+      cursorRequest.onsuccess = () => {
+        currentCursor = (cursorRequest.result as { cursor?: number } | undefined)?.cursor ?? 0;
+        ready += 1;
+        apply();
+      };
+      cursorRequest.onerror = () => abortWith(cursorRequest.error ?? new Error('Membership cursor read failed.'));
+    }
+    try { await completion; } catch (error) { if (validationError) throw validationError; throw error; }
+  }
+}
+
+/** Shared browser instance. All membership writes use strict IndexedDB transactions. */
+export const membershipIndexedDbRepository = new MembershipIndexedDbRepository(
+  (names, mode) => indexedDb.createMembershipTransaction(names, mode),
+);

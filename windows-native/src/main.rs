@@ -7,6 +7,8 @@ pub mod booking_mapper;
 pub mod credential_vault;
 pub mod database;
 pub mod domain;
+pub mod membership_event_builder;
+pub mod membership_keys;
 pub mod p2p;
 pub mod p2p_discovery;
 pub mod pake_enrollment;

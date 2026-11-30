@@ -9,10 +9,14 @@ Verified on source implementation `86cedf8793acea5fb65ba91f93c64f04c70edc98`; Qu
 - The Rust membership envelope, external trusted Genesis anchor, bounded structural analyzer and deterministic historical membership evaluator now live in `pake-core/membership-core`, a `no_std + alloc` crate. `appointment-pake-core` re-exports the API for native callers.
 - Windows SQLite membership persistence exists as a partial repository: anchor storage, canonical event log, equivocation evidence, rebuildable registry/conflict/evaluation projections, peer cursors, atomic inbound pages and local signed-event append.
 - Quality Checks run [46323357461](https://github.com/Connacri/Appointment/actions/runs/46323357461) passed all 9 jobs, including workspace membership/PAKE tests, Clippy, `wasm32-unknown-unknown` compilation of the no_std membership core, Windows Native tests/Clippy and the TypeScript/build gates. The latest published release remains v1.2.70; no new release is implied by this source change.
-- IndexedDB membership persistence is not implemented. The existing IndexedDB business P2P event log and legacy topology registry are not a substitute for signed membership storage. Its implementation is sequenced after the Rust/WASM evaluator boundary in [issue #34](https://github.com/Connacri/Appointment/issues/34); track the IndexedDB repository itself in [issue #33](https://github.com/Connacri/Appointment/issues/33).
-- The Web/Android runtime must reuse the Rust evaluator through the versioned wasm-bindgen ABI; a separate TypeScript membership authorization engine is prohibited. The ABI wrapper and native wire-conformance fixture are implemented and compile for `wasm32-unknown-unknown`. The TypeScript loader/adapter and real browser invocation remain open.
-- Source-level WASM audit: the membership modules (`membership.rs`, `membership_ledger.rs`, `membership_state.rs`) use `alloc` and cryptographic primitives without production references to OS RNG, clocks, threads or synchronization. The current `pake-core` crate root also includes the SPAKE2+ runtime (`getrandom` `sys_rng`, `std::sync`, `std::time`, PAKE dependencies with `std`), so compiling the whole crate directly to `wasm32-unknown-unknown` is not the safe route. Extract the membership modules into `appointment-membership-core` (`no_std + alloc`), re-export from `pake-core` to preserve native callers, then add a bounded/versioned WASM ABI. This is a source inspection finding; a WASM build has not yet been run. Track in [issue #34](https://github.com/Connacri/Appointment/issues/34).
-- Keep `SINGLE_DEVICE` as the only production-enabled mode. Pairing orchestration, platform signing-key providers, authenticated Noise transport, durable ACK/retry/anti-entropy and business-event replication remain open.
+- IndexedDB membership repository implementation now exists on PR #40. It provisions an external trusted anchor, appends locally signed canonical events, applies bounded inbound pages, retains equivocation evidence, rebuilds Rust-derived projections and advances peer cursors atomically. The existing business P2P event log and legacy topology registry remain separate and are not substitutes for signed membership storage. Issue #33 remains open for browser runtime/fault evidence and parity with Windows/Android.
+- The Web/Android-WebView runtime reuses the Rust evaluator through the versioned WASM ABI; a separate TypeScript membership authorization engine is prohibited. The ABI export, lazy TypeScript loader/adapter, strict response decoder and repository invocation are implemented. CI verifies compilation and tests; physical browser/WebView runtime fault testing remains open.
+- WASM separation is implemented: `appointment-membership-core` is a `no_std + alloc` crate re-exported by `pake-core`; the separate `membership-wasm` crate exposes only the bounded/versioned membership evaluator and canonical inspector. The SPAKE2+ runtime, OS entropy, clocks and persistence are excluded from this WASM target. The current Quality Checks run [46392054767](https://github.com/Connacri/Appointment/actions/runs/46392054767) passed both the no_std core and membership-WASM target checks. The lazy browser loader and Node Genesis fixture are implemented; a real browser/WebView runtime harness remains open under [issue #34](https://github.com/Connacri/Appointment/issues/34).
+
+- Local membership append hardening on PR #40 head `901054bb2164fef76147bad29d5a3b35a50535ca`: local append now commits only when the Rust historical evaluator returns `accepted`. Pending, disputed, rejected and missing statuses abort before commit; idempotent replay succeeds only for an already accepted stored event. Regression tests cover all four outcomes. Quality Checks [46392054767](https://github.com/Connacri/Appointment/actions/runs/46392054767), Windows Native [46392054852](https://github.com/Connacri/Appointment/actions/runs/46392054852) and Android Native [46392054667](https://github.com/Connacri/Appointment/actions/runs/46392054667) all passed.
+- Signed event construction slice on PR #40 head `14dd0b6a759d554059790272b0554706feec5fff`: the Rust/WASM builder computes the administrator-set digest, validates the draft, returns canonical signing bytes/event ID/required quorum and recovery challenge, then verifies attached administrator/recovery signatures before encoding. TypeScript has a strict versioned codec, thin adapter, signer orchestration and an Android Keystore identity adapter with explicit provisioning/read/sign separation. The builder is not an authorization grant or persistence API; repositories must still evaluate the complete history and commit only `accepted` events. Quality Checks [46394274302](https://github.com/Connacri/Appointment/actions/runs/46394274302), Windows Native [46394274288](https://github.com/Connacri/Appointment/actions/runs/46394274288) and Android Native [46394274293](https://github.com/Connacri/Appointment/actions/runs/46394274293) all passed.
+- On PR #40 head `49fb7dc5fbda75df5243c7734a2a1f3a389cd1b2`, Windows CNG signing is connected to `windows-native/src/membership_event_builder.rs`; the Windows builder creates canonical signed Genesis/events and validates the separate recovery-key proof. Android Keystore is connected to the TypeScript `buildSignedMembershipEvent` signer orchestration. Quality Checks [46396120209](https://github.com/Connacri/Appointment/actions/runs/46396120209), Windows Native [46396119943](https://github.com/Connacri/Appointment/actions/runs/46396119943) and Android Native [46396119897](https://github.com/Connacri/Appointment/actions/runs/46396119897) all passed on that exact head. These are verified component-level paths only; real establishment bootstrap and PAKE admission remain open.
+- Keep `SINGLE_DEVICE` as the only production-enabled mode. Windows CNG is now connected to the native Rust signed-event builder; Android Keystore is connected to the TypeScript signer orchestration. These are event-construction components, not an end-to-end enrollment workflow. Establishment bootstrap, PAKE-bound admission, authenticated transport, durable ACK/retry/anti-entropy and business-event replication remain open.
 
 
 ## Product and architecture decisions
@@ -37,12 +41,12 @@ The following are repository implementations, not production-readiness claims:
 6. Native IPv4 multicast presence discovery on Windows and Android. It announces presence only; it does not authenticate, pair, transport or replicate data.
 7. Booking overlap/conflict detection and durable conflict registries have implementation slices in IndexedDB and native SQLite. Native transactional resolution and split-page causal reconstruction now exist; physical cross-platform convergence remains unverified.
 8. The shared Rust `pake-core` implements canonical signed membership-event encoding/decoding, P-256 signature verification, admin-set digest checks, quorum/recovery proofs, an external trusted Genesis anchor, a bounded structural DAG analyzer and a pure deterministic historical membership evaluator. It is still not a production membership service.
-9. Windows links the shared PAKE core and has a partial durable SQLite membership repository (trusted anchor, inbound pages, local signed append, event/equivocation log, projections and cursors). Android exposes PAKE session handling through JNI/Capacitor. The shared Rust/WASM evaluator ABI, lazy browser loader, strict TypeScript wire codec/adapter and production build pipeline now exist, but browser runtime conformance and the IndexedDB membership repository are still missing. No user-facing app orchestration or production signed durable admission is complete.
+9. Windows links the shared PAKE core and has a partial durable SQLite membership repository. PR #40 adds the IndexedDB membership repository (trusted anchor, inbound pages, local signed append, event/equivocation log, projections and cursors), Rust/WASM evaluator ABI, lazy browser loader and strict TypeScript codec/adapter. Windows CNG is integrated into a native signed-event builder; Android Keystore is integrated through the TypeScript signer orchestration. Local append now requires an accepted Rust evaluation. Browser/WebView runtime conformance, native repository parity, real establishment bootstrap, PAKE-bound admission and user-facing enrollment orchestration remain incomplete.
 
 ## Critical gaps — do not mark production-ready
 
 - The Rust PAKE core is linked into the Windows native executable and Android JNI/Capacitor bridge. The missing layer is app-level orchestration from LAN discovery and inviter approval through PAKE, signed admission and durable activation.
-- IndexedDB has no durable membership event/anchor/equivocation/registry/conflict/evaluation/cursor repository. The corresponding Windows SQLite slice and pure Rust evaluator are implemented; expose the same evaluator to Web through a reviewed WASM boundary before implementing IndexedDB projections. Persistent platform signing-key providers and end-to-end revocation/key-rotation orchestration remain open.
+- IndexedDB membership repository methods now exist, but full production parity remains open: browser/WebView crash and concurrency tests, cross-platform repository parity, shared signature vectors, authenticated recovery/checkpointing and end-to-end revocation/key-rotation orchestration remain unverified. The Windows CNG event builder and Android Keystore signer adapter are implemented, but no app-level establishment bootstrap or PAKE admission flow consumes them yet.
 - No selected and implemented authenticated encrypted peer transport exists. A derived candidate Noise PSK is not an operational Noise channel.
 - Discovery remains presence-only.
 - No complete live Windows↔Android replication session, durable ACK protocol, anti-entropy, event-range recovery or multi-hop relay is verified.
@@ -84,9 +88,9 @@ Acceptance: every supported entity has a documented local mutation, event, inbou
 - Keep the existing Windows direct-Rust and Android JNI/Capacitor PAKE bridges bounded; complete the user-facing inviter/joiner orchestration without exposing PIN-derived secrets or session keys to JavaScript.
 - Keep PIN, KDF intermediates, verifier secrets and session keys inside Rust-owned zeroizing memory.
 - Benchmark Argon2id on the slowest supported Android hardware.
-- Implement non-exportable platform signing-key providers (Windows CNG/DPAPI and Android Keystore) and shared Rust/Android/Windows signature test vectors.
+- Windows CNG and Android Keystore P-256 non-exportable signing primitives are implemented with explicit provisioning/read/sign separation. The Android identity adapter and Rust/TypeScript event builder exist, and Windows has a native Rust CNG event builder with Genesis/recovery tests. Remaining: WebCrypto provider policy, wiring the Windows builder into the Win32/SQLite flow and the Android builder into Capacitor/IndexedDB, shared Rust/Android/Windows signature vectors and physical-device instrumentation.
 - Preserve the implemented pure Rust membership evaluator as the single authorization policy. Extraction into `appointment-membership-core` (`no_std + alloc`), native API re-exports, bounded/versioned wasm-bindgen ABI, native wire-conformance fixture and WASM target compilation are complete and CI-verified. The lazy TypeScript loader, strict request/response codec, thin evaluator adapter and production WASM generation pipeline are implemented. Next execute the lazy loader through an actual browser/WebView harness; the shared signed Genesis fixture now passes through the generated WASM module in Node. Do not compile the PAKE runtime into this WASM target and do not create a TypeScript shadow evaluator. Track in [issue #34](https://github.com/Connacri/Appointment/issues/34).
-- After the WASM ABI and cross-target conformance suite are green, complete IndexedDB membership persistence parity with the existing Windows SQLite repository. Use one transaction for anchor/event/equivocation, evaluator projection, conflicts and peer cursor; registry snapshots must be rebuildable from the immutable event log. Track in [issue #33](https://github.com/Connacri/Appointment/issues/33).
+- The IndexedDB membership repository and atomic anchor/event/equivocation, projection, conflict and peer-cursor transaction are implemented on PR #40. Remaining issue #33 acceptance evidence: browser/WebView runtime and fault testing, crash/concurrency tests, and parity against the Windows SQLite repository.
 - Bind the PAKE transcript hash and target device public key to the signed admission event; inviter and joiner must durably commit the same verified grant before activation.
 - Add restart-safe attempt/rate limiting without persisting the PIN.
 
@@ -165,7 +169,7 @@ Release gate: all automated checks pass, physical-device evidence is recorded, s
 
 ## Current next action
 
-The bounded/versioned WASM ABI, lazy TypeScript loader, strict TypeScript wire codec, thin evaluator adapter and production artifact-generation pipeline are implemented. Native conformance tests and WASM-target compilation pass. Next execute the lazy loader through an actual browser/WebView harness, keeping SPAKE2+ runtime and OS entropy outside WASM. The valid Rust-signed Genesis fixture already passes through generated WASM in Node and is decoded by the TypeScript adapter. Only after that gate passes, implement IndexedDB membership parity under issue #33. Keep `SINGLE_DEVICE` production-gated throughout.
+The Rust/WASM event-builder ABI prepares exact canonical signing bytes, derives the administrator-set digest in Rust, exposes the Genesis/recovery proof challenge, verifies platform signatures against the supplied administrator key set and serializes the canonical signed envelope. A strict TypeScript codec/adapter and `buildSignedMembershipEvent` orchestration layer exist for Android Keystore identities. Windows also has a native Rust builder that signs the local administrator event and recovery proof directly through CNG, verifies additional administrator signatures/quorum and returns the canonical envelope. Next wire these builders into trusted Genesis bootstrap, the Windows Win32/SQLite membership flow and the Android Capacitor/IndexedDB flow, then complete PAKE inviter/joiner approval and transcript binding. Resolve the browser non-extractable WebCrypto key-storage policy and run shared Rust/Android/Windows signature vectors plus a real browser/WebView runtime harness. Builders do not authorize or persist events: repositories must still evaluate the complete history and commit only accepted events. Do not introduce a TypeScript shadow encoder or persist raw private keys. Keep `SINGLE_DEVICE` production-gated throughout.
 
 ## Evidence and status discipline
 
@@ -754,6 +758,26 @@ PAKE Core passed 37 tests, formatting, Clippy and cargo-audit on `5d9ba130b6168b
 The release gate remains unchanged: keep `SINGLE_DEVICE`; do not enable production multi-device business writes until every persistence, identity, transport and domain-invariant gate passes. The versioned administrator-fork resolution event remains deferred until a protocol version bump.
 
 
+## 2026-11-30 — IndexedDB v18 schema and Rust/WASM event metadata extraction
+
+Implemented on `feature/p2p-indexeddb-membership-v18`:
+- Additive v18 schema for trusted anchors, immutable membership events, registry, conflicts, peer cursors, evaluation state and deterministic equivocation evidence.
+- Rust/WASM `inspect_membership_event` export. It decodes one bounded event envelope, requires `MembershipEvent::encode()` to succeed (therefore requiring signed-envelope shape and recovery proof where required), and checks byte-for-byte canonical encoding before returning event ID, kind, workspace/establishment scope, actor, sequence and previous actor event ID.
+- Strict TypeScript response decoder and lazy WASM adapter. The metadata API is explicitly not an authorization API; full historical authorization remains in `evaluate_membership`.
+- Rust and TypeScript unit tests cover canonical signed metadata, unsigned-envelope rejection, malformed responses, invalid event kinds and presence flags.
+- Added `membershipProjection.ts`, a pure deterministic mapper for Rust-produced event statuses, registry rows, conflict records, causal frontier and recovery key. Unknown event IDs default to pending; the mapper contains no authorization logic. Unit tests cover stable ordering and copied byte buffers.
+
+This was the schema/ABI milestone. The repository operations and tests were implemented in the later
+section “2026-11-30 — IndexedDB membership repository and anchor-race hardening” below.
+The latest head `890f0e4e112a67302d570a27003c8fef2f78e9a5` passed Quality Checks
+`46381155341`, Android Native `46381155350`, Windows Native `46381155331` and
+Neon Preview Branches `46381155398`.
+
+Still open: physical browser/WebView fault and storage-quota testing, platform key providers,
+Windows/Android repository parity, PAKE orchestration, authenticated transport, ACK/retry,
+anti-entropy and business-event convergence. Keep `SINGLE_DEVICE`.
+
+
 ## 2026-11-29 — verified membership persistence delta and next engineering sequence
 
 This entry supersedes older implementation-status statements only where current source now contains the described code.
@@ -809,3 +833,57 @@ Remaining:
 - Local append behavior passed Quality Checks run `46320786125`; still add local equivocation and invalid-signature rollback tests.
 - Implement the same append-only log and anchor semantics in IndexedDB only after the shared Rust evaluator has a reviewed WebAssembly bridge.
 - Keep the 4,096-event bound until authenticated checkpoint/recovery and bounded replay are designed.
+
+
+## 2026-11-30 — IndexedDB membership repository and anchor-race hardening
+
+Implemented on `feature/p2p-indexeddb-membership-v18`:
+- Reused the existing `MembershipIndexedDbRepository` and its injected evaluator/inspector boundary; no duplicate TypeScript authorization engine was added.
+- The repository already performs explicit trusted-anchor provisioning, Rust-backed canonical inspection/evaluation, local signed append, bounded inbound page apply, equivocation retention, deterministic projection rebuild and atomic peer cursor advancement.
+- Hardened `commitPlan`: in the same strict readwrite transaction as the revision and peer-cursor checks, it now re-reads the trusted anchor and compares owner device/public-key bytes against the snapshot used by WASM evaluation. A changed or missing anchor aborts the entire commit.
+- Added a deterministic race test that blocks evaluation, mutates the trusted anchor before commit, then verifies the event is not persisted.
+- Repository tests cover replay idempotence, projection rebuild, cursor atomicity, equivocation fail-closed behavior, malformed pages, rejected local events, empty-page cursor handling, local actor sequence/previous-event linkage, unanchored-event refusal and database close/reopen durability.
+- CI on head `890f0e4e112a67302d570a27003c8fef2f78e9a5` passed Quality Checks `46381155341`, Android Native `46381155350`, Windows Native `46381155331` and Neon Preview `46381155398`. Keep `SINGLE_DEVICE`; this repository slice does not implement PAKE orchestration, authenticated transport, ACK/retry/anti-entropy or business-event convergence.
+
+
+## 2026-11-30 — Android Keystore membership signing provider
+
+Implemented on `feature/p2p-indexeddb-membership-v18`:
+- Added the native Capacitor `MembershipKey` plugin and TypeScript bridge. A scoped key alias is derived from SHA-256 of length-prefixed workspace/establishment/device identifiers.
+- The plugin provisions one P-256 `secp256r1` signing key per workspace/establishment/device scope in Android Keystore, validates the stored key parameters, and returns only the uncompressed 65-byte SEC1 public key.
+- Signing accepts only bounded canonical event bytes (1..32 KiB). Android DER ECDSA output is strictly parsed, range-checked, converted to 64-byte IEEE-P1363 and normalized to low-S to match the Rust membership envelope format.
+- Private-key bytes are never exported to JavaScript. The bridge separates explicit key creation from read-only public-key lookup; signing never regenerates a missing key. Android Keystore hardware backing is device-dependent and is not claimed.
+- Added unit tests for scope-separated aliases, SEC1 encoding, DER canonicality, scalar range and low-S conversion. Android CI now runs `testDebugUnitTest` before compiling the debug APK.
+
+Still open:
+- WebCrypto non-extractable provider and Windows WebView2 native signer bridge.
+- Shared Rust/Android/Windows/Web signature test vectors and on-device Android Keystore instrumentation tests.
+- App-level signed Genesis/admission and recovery orchestration. A lost/unavailable Keystore key must not be silently regenerated for an existing membership identity.
+- Platform key lifecycle review, backup/recovery drill and independent cryptographic review.
+
+The Android provider is integrated into `buildSignedMembershipEvent` through the TypeScript signer adapter, but no real establishment bootstrap or PAKE admission workflow invokes it yet. Keep `SINGLE_DEVICE`; no multi-device business writes are enabled.
+
+
+## 2026-11-30 — Windows CNG membership signing provider
+
+Implemented on `feature/p2p-indexeddb-membership-v18`:
+- Added `windows-native/src/membership_keys.rs`, using the Microsoft Software Key Storage Provider through the native CNG `NCrypt` API.
+- Key container names are derived from SHA-256 over length-prefixed workspace/establishment/device IDs. The provider creates/reopens P-256 ECDSA keys and explicitly sets private-key export policy to none before finalization.
+- Public-key export is limited to the CNG ECC public blob and converted to the 65-byte uncompressed SEC1 membership format. Canonical signing bytes are bounded to 32 KiB, SHA-256 hashed, signed via CNG, and normalized to low-S 64-byte IEEE-P1363.
+- Added Windows tests for key persistence/scope separation, signature verification using the Rust P-256 verifier, and invalid input rejection. No private key bytes are exported.
+
+Remaining:
+- WebCrypto non-extractable provider and cross-platform signature fixtures shared across Windows, Android, Rust and Web.
+- Android on-device Keystore instrumentation tests; Windows hardware-backed key selection/attestation remains a separate optional hardening decision.
+- The Windows CNG provider is now wired into `windows-native/src/membership_event_builder.rs`; it constructs and verifies canonical signed events, including Genesis with a separate recovery key. The Android Keystore provider is wired into the TypeScript `buildSignedMembershipEvent` orchestration. Remaining: invoke these builders from the real establishment bootstrap and PAKE inviter/joiner admission/recovery flow. Expose the Windows CNG signer through the WebView2 bridge only if that UI path requires it; do not treat component-level event construction as completed enrollment.
+- Independent security review and physical cross-platform pairing/recovery tests.
+
+Keep `SINGLE_DEVICE`; no production multi-device business writes are enabled.
+
+
+### CI verification for the native key-provider batch — 2026-11-30
+
+- Quality Checks [46384743926](https://github.com/Connacri/Appointment/actions/runs/46384743926): passed all required jobs, including TypeScript typecheck, regression tests, production build, Rust/PAKE checks, Windows native format/tests/Clippy, Android JNI checks, data-contract validation and P2P mutation-boundary checks.
+- Windows Native [46384743931](https://github.com/Connacri/Appointment/actions/runs/46384743931): passed Rust formatting, native tests (including CNG key provision/reopen/signature verification), Clippy, release executable build, installer build and browser-independence check.
+- Android Native [46384743920](https://github.com/Connacri/Appointment/actions/runs/46384743920): passed Android JVM unit tests for key alias/wire-format handling and compiled/uploaded the debug APK.
+- These are build/test validations only. They do not establish physical device interoperability, secure recovery, complete signed admission or production P2P readiness.
