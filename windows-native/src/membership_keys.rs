@@ -158,6 +158,19 @@ fn scope_key_name(
     Ok(name)
 }
 
+fn open_existing_key(provider: &Provider, key_name: &str) -> Result<Key, String> {
+    let key_name_wide = wide(key_name);
+    let mut key = 0;
+    let opened = unsafe { NCryptOpenKey(provider.0, &mut key, key_name_wide.as_ptr(), 0, 0) };
+    if opened != 0 {
+        return Err(status("Opening the existing Windows membership signing key", opened));
+    }
+    if key == 0 {
+        return Err("Windows CNG returned an empty membership key handle.".into());
+    }
+    Ok(Key(key))
+}
+
 fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String> {
     let key_name_wide = wide(key_name);
     let mut key = 0;
@@ -310,7 +323,8 @@ pub fn sign_membership_bytes(
 
     let key_name = scope_key_name(workspace_id, establishment_id, device_id)?;
     let provider = open_provider()?;
-    let key = open_or_create_key(&provider, &key_name)?;
+    // Signing must never create a replacement identity after key loss or restore.
+    let key = open_existing_key(&provider, &key_name)?;
     let hash = Sha256::digest(signing_bytes);
     let mut raw_signature = [0u8; 64];
     let mut written = 0;
@@ -391,6 +405,13 @@ mod tests {
         assert!(get_or_create_membership_public_key("", "hotel", "device").is_err());
         assert!(get_or_create_membership_public_key("workspace", "hotel", "").is_err());
         assert!(sign_membership_bytes("workspace", "hotel", "device", &[]).is_err());
+        assert!(sign_membership_bytes(
+            "workspace",
+            "unprovisioned-scope",
+            "device",
+            b"must-not-create-a-key"
+        )
+        .is_err());
         assert!(
             sign_membership_bytes("workspace", "hotel", "device", &vec![0u8; MAX_SIGNING_BYTES + 1])
                 .is_err()
