@@ -1,10 +1,19 @@
 import { registerPlugin } from '@capacitor/core';
 
 export interface MembershipKeyPlugin {
-  getOrCreateSigningPublicKey(options: {
+  createSigningKey(options: {
     workspaceId: string;
     establishmentId: string;
     deviceId: string;
+  }): Promise<{
+    algorithm: 'P-256 ECDSA SHA-256';
+    publicKeyBase64: string;
+    keyVersion: 1;
+  }>;
+
+  getSigningPublicKey(options: {
+    workspaceId: string;
+    establishmentId: string;
   }): Promise<{
     algorithm: 'P-256 ECDSA SHA-256';
     publicKeyBase64: string;
