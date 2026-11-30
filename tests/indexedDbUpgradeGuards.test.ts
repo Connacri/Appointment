@@ -53,7 +53,7 @@ test('v18 creates the complete establishment-scoped membership ledger additively
   assert.match(dbSource, /Deterministic identity makes retries idempotent/);
   assert.doesNotMatch(
     dbSource,
-    /createObjectStore\('membershipEventEquivocations',[\s\S]*?autoIncrement: true/,
+    /createObjectStore\('membershipEventEquivocations',\s*\{[^}]*autoIncrement\s*:\s*true/,
   );
   assert.match(dbSource, /Private keys and PAKE material/);
 });
