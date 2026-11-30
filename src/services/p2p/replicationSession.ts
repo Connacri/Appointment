@@ -20,6 +20,7 @@ export interface AuthenticatedP2pSession {
   membershipEpoch: number;
   localPublicKeyFingerprint: string;
   publicKeyFingerprint: string;
+  channelTranscriptHash: string;
 }
 
 export interface P2pPeerAuthorization {
@@ -167,7 +168,8 @@ function validateSession(session: AuthenticatedP2pSession): void {
     || session.protocolVersion !== 1
     || !Number.isSafeInteger(session.membershipEpoch) || session.membershipEpoch < 1
     || !/^[0-9a-f]{64}$/.test(session.localPublicKeyFingerprint)
-    || !/^[0-9a-f]{64}$/.test(session.publicKeyFingerprint)) {
+    || !/^[0-9a-f]{64}$/.test(session.publicKeyFingerprint)
+    || !/^[0-9a-f]{64}$/.test(session.channelTranscriptHash)) {
     throw new Error('P2P authenticated session metadata is invalid or unsupported.');
   }
 }
@@ -186,7 +188,7 @@ function assertChannelBinding(
     || binding.membershipEpoch !== session.membershipEpoch
     || binding.localPublicKeyFingerprint !== session.localPublicKeyFingerprint
     || binding.peerPublicKeyFingerprint !== session.publicKeyFingerprint
-    || !/^[0-9a-f]{64}$/.test(binding.transcriptHash)) {
+    || binding.transcriptHash !== session.channelTranscriptHash) {
     throw new Error('P2P live channel binding does not match the authenticated session and membership identity.');
   }
 }
