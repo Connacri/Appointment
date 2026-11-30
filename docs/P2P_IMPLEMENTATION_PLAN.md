@@ -912,3 +912,23 @@ The earlier implementation notes above are historical snapshots. Revalidation ag
 7. Validate the topology/fault matrix on physical Windows and Android devices. Do not enable multi-device until all release gates and independent security review pass.
 
 A task is DONE only with code evidence, regression tests, successful relevant CI and (where platform/network behavior is involved) reproducible physical-device evidence. Unavailable physical hardware is a release blocker, not a reason to weaken acceptance criteria.
+
+
+## 2026-11-30 — bounded replication session orchestration
+
+Implemented on `feat/p2p-replication-session-engine`:
+
+- Added `src/services/p2p/replicationSession.ts`, a transport-independent, bounded bidirectional replication engine for an already authenticated peer session.
+- The engine checks the live session claims against an injected membership authorization result: peer/device ID, workspace, establishment, membership epoch, active/revoked status and signing-key fingerprint must match exactly.
+- Outbound pages are offered through the existing durable IndexedDB queue. The local outbound cursor advances only after the transport returns an ACK for the exact workspace, peer and offered cursor.
+- Inbound pages are scope-checked and passed to the existing atomic IndexedDB apply path. The transport ACK is emitted only after the event log, projections, conflict state and inbound cursor transaction completes.
+- Added bounded page count/size limits so a long backlog cannot monopolize the application thread.
+- Added durable inbound cursor inspection and exact-page replay verification. If the receiver committed a page but its ACK was lost, it can verify the exact immutable events at the already committed cursor and re-ACK without applying the page twice.
+- Added unit tests for revoked/stale membership, identity and epoch mismatch, exact outbound ACK, commit-before-ACK ordering, lost-ACK replay, replay tampering and storage failure.
+
+Validation boundary:
+
+- This is replication orchestration, not a cryptographic transport. The injected transport must be implemented by a platform adapter that performs mutually authenticated TLS 1.3 (or an independently reviewed equivalent), pins the membership key, binds the handshake to the session metadata and enforces frame/time limits. The `authorizePeer` callback must verify the authenticated channel binding against the current signed membership ledger; trusting caller-supplied booleans or LAN discovery is prohibited.
+- Windows SQLite already has corresponding durable outbound page/ACK and atomic inbound-batch primitives, but this TypeScript engine currently targets the IndexedDB runtime (Android Capacitor/WebView). A native Windows session adapter and cross-platform conformance run remain required.
+- The code does not yet wire the PAKE enrollment flow to the signed admission event and authenticated channel. It does not activate `MULTI_DEVICE` or change the production topology.
+- `SINGLE_DEVICE` remains the only production-enabled mode until the platform transport, admission workflow, native adapter, business conflict policies and physical Windows↔Android acceptance gates pass.
