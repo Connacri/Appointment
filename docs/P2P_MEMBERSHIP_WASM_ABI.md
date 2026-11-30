@@ -6,7 +6,7 @@ the wire contract for the TypeScript adapter. It does not enable production P2P.
 
 ## Runtime boundary
 
-The package exports three JavaScript functions through wasm-bindgen:
+The package exports five JavaScript functions through wasm-bindgen:
 
 - `membership_abi_version(): number` — returns `1`.
 - `evaluate_membership(input: Uint8Array): Uint8Array` — evaluates one bounded
@@ -14,6 +14,12 @@ The package exports three JavaScript functions through wasm-bindgen:
 - `inspect_membership_event(input: Uint8Array): Uint8Array` — decodes one canonical
   event envelope and returns immutable identity/actor-chain metadata for persistence
   indexes. It does not verify historical administrator authorization.
+- `prepare_membership_event(input: Uint8Array): Uint8Array` — validates a bounded event
+  draft and returns Rust-derived canonical signing bytes, event identity, admin-set
+  digest, quorum requirements and any recovery challenge. It does not authorize or persist.
+- `finalize_membership_event(input: Uint8Array): Uint8Array` — verifies the supplied
+  administrator/recovery signatures against the draft's active signer set and returns
+  the canonical signed envelope. It does not replace historical evaluation or repository commit.
 
 The wrapper calls `appointment-membership-core` directly. It does not contain a
 TypeScript or JavaScript authorization policy. It has no database, network, clock,
@@ -37,8 +43,10 @@ checks ABI version 1 and clears a failed promise so transient load errors can be
 retried. The request/response codec is implemented in
 `src/services/p2p/membershipWasmCodec.ts`, and
 `evaluateMembershipHistoryWithWasm()` in `membershipWasmAdapter.ts` joins the codec
-to the lazy loader. The adapter has no TypeScript authorization policy. It is not
-yet called by a production membership flow; browser runtime invocation and shared
+to the lazy loader. The adapter has no TypeScript authorization policy. The IndexedDB membership repository
+uses the WASM evaluator and canonical inspector as its default runtime dependencies.
+The repository's app-level Genesis bootstrap and inviter/joiner enrollment flow are not
+yet wired into production. Actual browser/WebView lazy-loader execution and shared
 cross-target conformance remain open.
 
 ## Integer and length encoding
