@@ -32,6 +32,18 @@ On PR #44 head `9334ef2c51c8853bcef28485b2f36a23aefea440` (CI pending at the tim
 
 This closes the prior gap where the inbound transaction checked only the local `DeviceRegistry` while `membershipEpoch` was not tied to the signed membership evaluator. It does **not** implement a Noise/TLS transport, PAKE admission workflow, platform session-to-membership identity binding, anti-entropy, or physical-device acceptance. The transport must still prove that its authenticated peer key is the key whose fingerprint is passed to this repository boundary. Keep production `SINGLE_DEVICE`; do not infer multi-device readiness from this repository-level fence. CI and review are pending for this head.
 
+## Verified implementation delta — 2026-12-01 — live-session and membership fence
+
+On PR #44 candidate `4512a25e361bfabf7ec3c2aeb6b6498f03e49e88`:
+
+- The transport contract now requires a live-channel binding verifier. The binding must match session ID, P2P peer ID, local and remote signed-membership device IDs, workspace, establishment, protocol version, membership epoch and the remote membership-key fingerprint. A transcript hash is required as channel evidence.
+- The replication orchestrator no longer falls back to the IndexedDB membership authorizer. A caller must supply the authoritative signed-membership authorization implementation; missing authorization fails closed.
+- The orchestrator revalidates both the live channel and signed membership before each page, after outbound send, after inbound receive, after durable inbound commit and before acknowledging a replayed page. Revocation or channel loss during network I/O therefore prevents the subsequent local ACK or inbound mutation.
+- Regression tests cover mismatched channel identity before storage access, verification at each I/O boundary, revocation during outbound send and revocation during inbound receive.
+- Quality Checks run [46534392200](https://github.com/Connacri/Appointment/actions/runs/46534392200) passed all required jobs on this exact commit: TypeScript, regression, production build, Android JNI, Rust PAKE, Windows SQLite/P2P tests and Clippy, data-contract validation and P2P mutation-boundary checks. Android Native run [46534392262](https://github.com/Connacri/Appointment/actions/runs/46534392262) also passed Android unit tests and debug APK compilation.
+
+This is a fail-closed orchestration contract and CI-verified regression coverage, **not** a deployed authenticated transport. `verifyAuthenticatedChannel` remains an adapter boundary: no production TLS 1.3/Noise socket implementation currently supplies a cryptographically verified binding, and no complete PAKE-to-membership-admission workflow is wired across Windows and Android. Anti-entropy/missing-range repair and physical hardware acceptance also remain open. Keep production `SINGLE_DEVICE`; keep PR #44 draft/unmerged.
+
 ## Product and architecture decisions
 
 - Default installation mode is `SINGLE_DEVICE`. The device operates locally without requiring a peer or cloud coordinator.
