@@ -1,5 +1,10 @@
 const REQUEST_MAGIC = Uint8Array.of(65, 80, 80, 77, 87, 65, 83, 49); // APPMWAS1
 const RESPONSE_MAGIC = Uint8Array.of(65, 80, 80, 77, 87, 82, 79, 49); // APPMWRO1
+const EVENT_BUILD_REQUEST_MAGIC = Uint8Array.of(65, 80, 80, 77, 69, 86, 84, 49); // APPMEVT1
+const EVENT_BUILD_RESPONSE_MAGIC = Uint8Array.of(65, 80, 80, 77, 69, 86, 82, 49); // APPMEVR1
+const MAX_FRONTIER = 64;
+const MAX_SIGNATURES = 16;
+const MAX_REASON_BYTES = 512;
 const ABI_VERSION = 1;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -482,4 +487,198 @@ export function decodeMembershipEventMetadataResponse(bytes: Uint8Array): Member
     actorSequence,
     ...(previousActorEventId ? { previousActorEventId } : {}),
   };
+}
+
+export type MembershipEventKindCode = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+export interface MembershipEventDraftBuildWire {
+  kind: MembershipEventKindCode;
+  workspaceId: Uint8Array;
+  establishmentId: Uint8Array;
+  actorDeviceId: Uint8Array;
+  actorSequence: bigint;
+  previousActorEventId?: Uint8Array;
+  causalFrontier: readonly MembershipFrontierEntryWire[];
+  /** Complete active administrator key set at the draft's causal frontier. */
+  administratorKeys: readonly { deviceId: Uint8Array; publicKey: Uint8Array }[];
+  targetDeviceId: Uint8Array;
+  targetPublicKey?: Uint8Array;
+  recoveryPublicKey?: Uint8Array;
+  role?: MembershipRoleCode;
+  capabilities: bigint;
+  pakeTranscriptHash?: Uint8Array;
+  issuedAtMs: bigint;
+  reason: Uint8Array;
+}
+
+export interface MembershipEventBuildSignatureWire {
+  signerDeviceId: Uint8Array;
+  signature: Uint8Array;
+}
+
+export interface MembershipPreparedEventWire {
+  signingBytes: Uint8Array;
+  eventId: Uint8Array;
+  requiredSignatureCount: number;
+  recoveryProofBytes?: Uint8Array;
+}
+
+function writeOptionalBytes(writer: BinaryWriter, value: Uint8Array | undefined, expectedLength: number, label: string): void {
+  if (value === undefined) {
+    writer.u8(0);
+    return;
+  }
+  if (value.length !== expectedLength) {
+    throw new MembershipWasmProtocolError(`${label} must contain exactly ${expectedLength} bytes`);
+  }
+  writer.u8(1);
+  writer.bytes(value);
+}
+
+/** Encode the Rust-owned membership-event builder request. */
+export function encodeMembershipEventBuildRequest(
+  draft: MembershipEventDraftBuildWire,
+  mode: 'prepare' | 'finalize',
+  signatures: readonly MembershipEventBuildSignatureWire[] = [],
+  recoveryProofSignature?: Uint8Array,
+): Uint8Array {
+  if (!Number.isInteger(draft.kind) || draft.kind < 1 || draft.kind > 7) {
+    throw new MembershipWasmProtocolError('Unsupported membership event kind');
+  }
+  if (draft.causalFrontier.length > MAX_FRONTIER) {
+    throw new MembershipWasmProtocolError('Membership causal frontier exceeds 64 entries');
+  }
+  if (draft.administratorKeys.length === 0 || draft.administratorKeys.length > MAX_SIGNATURES) {
+    throw new MembershipWasmProtocolError('Administrator key set must contain 1–16 entries');
+  }
+  if (draft.reason.length > MAX_REASON_BYTES) {
+    throw new MembershipWasmProtocolError('Membership event reason exceeds 512 bytes');
+  }
+  if (draft.previousActorEventId && draft.previousActorEventId.length !== EVENT_ID_BYTES) {
+    throw new MembershipWasmProtocolError('Previous actor event ID must contain 32 bytes');
+  }
+  if (draft.pakeTranscriptHash && draft.pakeTranscriptHash.length !== EVENT_ID_BYTES) {
+    throw new MembershipWasmProtocolError('PAKE transcript hash must contain 32 bytes');
+  }
+  if (mode === 'prepare' && (signatures.length > 0 || recoveryProofSignature !== undefined)) {
+    throw new MembershipWasmProtocolError('Prepare mode cannot include signatures');
+  }
+  if (mode === 'finalize') {
+    if (signatures.length === 0 || signatures.length > MAX_SIGNATURES) {
+      throw new MembershipWasmProtocolError('Finalize mode requires 1–16 administrator signatures');
+    }
+    if (recoveryProofSignature && recoveryProofSignature.length !== 64) {
+      throw new MembershipWasmProtocolError('Recovery proof signature must contain 64 bytes');
+    }
+  }
+
+  const writer = new BinaryWriter();
+  writer.bytes(EVENT_BUILD_REQUEST_MAGIC);
+  writer.u16(ABI_VERSION);
+  writer.u8(mode === 'prepare' ? 1 : 2);
+  writer.u8(draft.kind);
+  writer.bytes16(draft.workspaceId, 'Workspace ID');
+  writer.bytes16(draft.establishmentId, 'Establishment ID');
+  writer.bytes16(draft.actorDeviceId, 'Actor device ID');
+  writer.u64(draft.actorSequence);
+  writeOptionalBytes(writer, draft.previousActorEventId, EVENT_ID_BYTES, 'Previous actor event ID');
+  writer.u16(draft.causalFrontier.length);
+  for (const entry of draft.causalFrontier) {
+    writer.bytes16(entry.deviceId, 'Causal-frontier device ID');
+    writer.u64(entry.sequence);
+  }
+  writer.bytes16(draft.targetDeviceId, 'Target device ID');
+  writeOptionalBytes(writer, draft.targetPublicKey, PUBLIC_KEY_BYTES, 'Target public key');
+  writeOptionalBytes(writer, draft.recoveryPublicKey, PUBLIC_KEY_BYTES, 'Recovery public key');
+  writer.u8(draft.role === undefined ? 0 : draft.role + 1);
+  writer.u64(draft.capabilities);
+  writeOptionalBytes(writer, draft.pakeTranscriptHash, EVENT_ID_BYTES, 'PAKE transcript hash');
+  writer.u64(draft.issuedAtMs);
+  writer.u16(draft.reason.length);
+  writer.bytes(draft.reason);
+
+  writer.u16(draft.administratorKeys.length);
+  for (const key of draft.administratorKeys) {
+    if (key.publicKey.length !== PUBLIC_KEY_BYTES) {
+      throw new MembershipWasmProtocolError('Administrator public keys must be 65-byte uncompressed SEC1 P-256');
+    }
+    writer.bytes16(key.deviceId, 'Administrator device ID');
+    writer.bytes(key.publicKey);
+  }
+
+  if (mode === 'finalize') {
+    writeOptionalBytes(writer, recoveryProofSignature, 64, 'Recovery proof signature');
+    writer.u16(signatures.length);
+    for (const item of signatures) {
+      if (item.signature.length !== 64) {
+        throw new MembershipWasmProtocolError('Administrator signatures must contain 64 bytes');
+      }
+      writer.bytes16(item.signerDeviceId, 'Signer device ID');
+      writer.bytes(item.signature);
+    }
+  }
+  return writer.finish();
+}
+
+function eventBuildReader(bytes: Uint8Array): BinaryReader {
+  const reader = new BinaryReader(bytes);
+  reader.expectMagic(EVENT_BUILD_RESPONSE_MAGIC);
+  const version = reader.u16();
+  if (version !== ABI_VERSION) {
+    throw new MembershipWasmProtocolError(`Unsupported membership event-builder ABI ${version}`);
+  }
+  const status = reader.u8();
+  if (status === 1) {
+    const code = reader.u16();
+    const detail = reader.u16();
+    reader.finish();
+    throw new MembershipWasmProtocolError(
+      `Membership event builder rejected request (code ${code}, detail ${detail})`,
+      code,
+      detail,
+    );
+  }
+  if (status !== 0) {
+    throw new MembershipWasmProtocolError(`Unknown membership event-builder status ${status}`);
+  }
+  return reader;
+}
+
+/** Decode exact Rust-generated signing bytes and optional recovery challenge. */
+export function decodePreparedMembershipEventResponse(bytes: Uint8Array): MembershipPreparedEventWire {
+  const reader = eventBuildReader(bytes);
+  const signingLength = reader.u32();
+  if (signingLength === 0 || signingLength > MAX_EVENT_BYTES) {
+    throw new MembershipWasmProtocolError('Invalid membership signing-byte length');
+  }
+  const signingBytes = reader.bytesFixed(signingLength);
+  const eventId = reader.bytesFixed(EVENT_ID_BYTES);
+  const requiredSignatureCount = reader.u8();
+  if (requiredSignatureCount < 1 || requiredSignatureCount > MAX_SIGNATURES) {
+    throw new MembershipWasmProtocolError('Invalid required administrator-signature count');
+  }
+  const recoveryLength = reader.u16();
+  if (recoveryLength !== 0 && recoveryLength > 64) {
+    throw new MembershipWasmProtocolError('Invalid recovery proof challenge length');
+  }
+  const recoveryProofBytes = recoveryLength ? reader.bytesFixed(recoveryLength) : undefined;
+  reader.finish();
+  return {
+    signingBytes,
+    eventId,
+    requiredSignatureCount,
+    ...(recoveryProofBytes ? { recoveryProofBytes } : {}),
+  };
+}
+
+/** Decode the canonical signed event envelope returned by Rust finalization. */
+export function decodeFinalizedMembershipEventResponse(bytes: Uint8Array): Uint8Array {
+  const reader = eventBuildReader(bytes);
+  const length = reader.u32();
+  if (length === 0 || length > MAX_EVENT_BYTES) {
+    throw new MembershipWasmProtocolError('Invalid finalized membership-envelope length');
+  }
+  const envelope = reader.bytesFixed(length);
+  reader.finish();
+  return envelope;
 }
