@@ -74,6 +74,18 @@ function repository(overrides: Partial<P2pReplicationRepository> = {}): P2pRepli
 
 function transport(overrides: Partial<P2pReplicationTransport> = {}): P2pReplicationTransport {
   return {
+    verifyAuthenticatedChannel: async (currentSession) => ({
+      sessionId: currentSession.sessionId,
+      peerId: currentSession.peerId,
+      localMembershipDeviceId: currentSession.localMembershipDeviceId,
+      peerMembershipDeviceId: currentSession.peerMembershipDeviceId,
+      workspaceId: currentSession.workspaceId,
+      establishmentId: currentSession.establishmentId,
+      protocolVersion: currentSession.protocolVersion,
+      membershipEpoch: currentSession.membershipEpoch,
+      peerPublicKeyFingerprint: currentSession.publicKeyFingerprint,
+      transcriptHash: 'b'.repeat(64),
+    }),
     sendEvents: async (currentSession, page) => ({
       workspaceId: currentSession.workspaceId,
       peerId: currentSession.peerId,
@@ -87,6 +99,61 @@ function transport(overrides: Partial<P2pReplicationTransport> = {}): P2pReplica
 }
 
 const authorizePeer = async (): Promise<P2pPeerAuthorization> => authorization;
+
+
+test('rejects a channel whose cryptographic binding differs from the session before touching storage', async () => {
+  let storageTouched = false;
+  const repo = repository({
+    getP2pOutboundPage: async () => {
+      storageTouched = true;
+      return { workspaceId: session.workspaceId, peerId: session.peerId,
+        expectedCursor: 0, nextCursor: 0, events: [], hasMore: false };
+    },
+  });
+  const wire = transport({
+    verifyAuthenticatedChannel: async (currentSession) => ({
+      sessionId: currentSession.sessionId,
+      peerId: currentSession.peerId,
+      localMembershipDeviceId: currentSession.localMembershipDeviceId,
+      peerMembershipDeviceId: currentSession.peerMembershipDeviceId,
+      workspaceId: currentSession.workspaceId,
+      establishmentId: currentSession.establishmentId,
+      protocolVersion: currentSession.protocolVersion,
+      membershipEpoch: currentSession.membershipEpoch,
+      peerPublicKeyFingerprint: 'f'.repeat(64),
+      transcriptHash: 'b'.repeat(64),
+    }),
+  });
+  await assert.rejects(replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  }), /live channel binding/);
+  assert.equal(storageTouched, false);
+});
+
+test('revalidates the live cryptographic channel before every replication page', async () => {
+  let bindingChecks = 0;
+  const wire = transport({
+    verifyAuthenticatedChannel: async (currentSession) => {
+      bindingChecks += 1;
+      return {
+        sessionId: currentSession.sessionId,
+        peerId: currentSession.peerId,
+        localMembershipDeviceId: currentSession.localMembershipDeviceId,
+        peerMembershipDeviceId: currentSession.peerMembershipDeviceId,
+        workspaceId: currentSession.workspaceId,
+        establishmentId: currentSession.establishmentId,
+        protocolVersion: currentSession.protocolVersion,
+        membershipEpoch: currentSession.membershipEpoch,
+        peerPublicKeyFingerprint: currentSession.publicKeyFingerprint,
+        transcriptHash: 'b'.repeat(64),
+      };
+    },
+  });
+  await replicateP2pSession({
+    session, repository: repository(), transport: wire, authorizePeer,
+  });
+  assert.equal(bindingChecks, 3);
+});
 
 test('rejects a revoked or mismatched peer before touching replication storage', async () => {
   let storageTouched = false;
