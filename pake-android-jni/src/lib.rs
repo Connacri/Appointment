@@ -328,12 +328,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
         require_array_len(env, &context_wire_array, 1, MAX_CONTEXT_WIRE_LENGTH)?;
         require_array_len(env, &id_prover_array, 1, MAX_IDENTITY_LENGTH)?;
         require_array_len(env, &id_verifier_array, 1, MAX_IDENTITY_LENGTH)?;
-        require_array_len(
-            env,
-            &binding_context_array,
-            1,
-            MAX_BINDING_CONTEXT_LENGTH,
-        )?;
+        require_array_len(env, &binding_context_array, 1, MAX_BINDING_CONTEXT_LENGTH)?;
         ensure_handle_slot().map_err(|error| map_bridge_error(env, error))?;
 
         let context_wire = env.convert_byte_array(&context_wire_array)?;
