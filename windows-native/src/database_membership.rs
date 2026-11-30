@@ -969,9 +969,17 @@ impl PmsDatabase {
             ));
         }
         if !evaluated.accepted_event_ids.contains(&id) {
-            let status = if evaluated.pending_events.iter().any(|item| item.event_id == id) {
+            let status = if evaluated
+                .pending_events
+                .iter()
+                .any(|item| item.event_id == id)
+            {
                 "pending"
-            } else if evaluated.disputed_events.iter().any(|item| item.event_id == id) {
+            } else if evaluated
+                .disputed_events
+                .iter()
+                .any(|item| item.event_id == id)
+            {
                 "disputed"
             } else {
                 "not accepted"
@@ -1348,7 +1356,6 @@ mod repository_tests {
             .unwrap()
     }
 
-
     #[test]
     fn local_membership_genesis_append_is_atomic_and_idempotent() {
         let mut db = database();
@@ -1400,27 +1407,18 @@ mod repository_tests {
             MembershipAnchorSource::LocalCreation,
         )
         .unwrap();
-        db.append_local_membership_event(
-            "workspace-1",
-            "hotel-1",
-            b"owner-device",
-            &genesis_wire,
-        )
-        .unwrap();
+        db.append_local_membership_event("workspace-1", "hotel-1", b"owner-device", &genesis_wire)
+            .unwrap();
 
         let pending_wire = pending_admission(&owner, &genesis_wire);
         let error = db
-            .append_local_membership_event(
-                "workspace-1",
-                "hotel-1",
-                b"owner-device",
-                &pending_wire,
-            )
+            .append_local_membership_event("workspace-1", "hotel-1", b"owner-device", &pending_wire)
             .unwrap_err();
         assert!(error.contains("must be accepted by historical authorization"));
         assert!(error.contains("received pending"));
         assert_eq!(
-            db.count_membership_events("workspace-1", "hotel-1").unwrap(),
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
             1
         );
         assert_eq!(
