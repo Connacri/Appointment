@@ -26,9 +26,13 @@ const MAX_EVENTS = 4096;
 const MAX_EVENT_BYTES = 32 * 1024;
 const MAX_COMMIT_RETRIES = 4;
 
-export interface MembershipAnchorRecord extends MembershipTrustedAnchorWire {
-  workspaceIdText: string;
-  establishmentIdText: string;
+export interface MembershipAnchorRecord {
+  workspaceId: string;
+  establishmentId: string;
+  workspaceIdBytes: Uint8Array;
+  establishmentIdBytes: Uint8Array;
+  ownerDeviceId: Uint8Array;
+  ownerPublicKey: Uint8Array;
   provisionedAt: string;
 }
 
@@ -132,11 +136,20 @@ function copyAnchor(anchor: MembershipTrustedAnchorWire): MembershipTrustedAncho
   };
 }
 
-function sameAnchor(a: MembershipTrustedAnchorWire, b: MembershipTrustedAnchorWire): boolean {
-  return equalBytes(a.workspaceId, b.workspaceId)
-    && equalBytes(a.establishmentId, b.establishmentId)
+function sameAnchor(a: MembershipAnchorRecord, b: MembershipTrustedAnchorWire): boolean {
+  return equalBytes(a.workspaceIdBytes, b.workspaceId)
+    && equalBytes(a.establishmentIdBytes, b.establishmentId)
     && equalBytes(a.ownerDeviceId, b.ownerDeviceId)
     && equalBytes(a.ownerPublicKey, b.ownerPublicKey);
+}
+
+function anchorWire(anchor: MembershipAnchorRecord): MembershipTrustedAnchorWire {
+  return {
+    workspaceId: anchor.workspaceIdBytes.slice(),
+    establishmentId: anchor.establishmentIdBytes.slice(),
+    ownerDeviceId: anchor.ownerDeviceId.slice(),
+    ownerPublicKey: anchor.ownerPublicKey.slice(),
+  };
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -195,9 +208,12 @@ export class IndexedDbMembershipRepository {
         return;
       }
       const storedAnchor: MembershipAnchorRecord = {
-        ...copyAnchor(anchor),
-        workspaceIdText: workspaceId,
-        establishmentIdText: establishmentId,
+        workspaceId,
+        establishmentId,
+        workspaceIdBytes: anchor.workspaceId.slice(),
+        establishmentIdBytes: anchor.establishmentId.slice(),
+        ownerDeviceId: anchor.ownerDeviceId.slice(),
+        ownerPublicKey: anchor.ownerPublicKey.slice(),
         provisionedAt: new Date().toISOString(),
       };
       anchorStore.add(storedAnchor);
@@ -351,6 +367,13 @@ export class IndexedDbMembershipRepository {
           .filter((event) => event.actorDeviceId === input.localActor!.deviceId)
           .sort((a, b) => a.actorSequence.localeCompare(b.actorSequence));
         const last = actorEvents.at(-1);
+        const lastSequence = last ? BigInt(last.actorSequence) : 0n;
+        if (actorEvents.length > 1 && actorEvents.at(-2)?.actorSequence === last?.actorSequence) {
+          throw new MembershipRepositoryError('Local actor history already contains a sequence fork.', 'local_actor_fork');
+        }
+        if (input.localActor.expectedSequence !== lastSequence + 1n) {
+          throw new MembershipRepositoryError('Local event sequence is not the next durable actor sequence.', 'local_sequence_mismatch');
+        }
         const expectedPrevious = last?.eventId;
         const actualPrevious = local.metadata.previousActorEventId
           ? toHex(local.metadata.previousActorEventId)
@@ -415,7 +438,7 @@ export class IndexedDbMembershipRepository {
         })),
       ];
       const evaluation: MembershipEvaluationWire = await evaluateMembershipHistoryWithWasm({
-        anchor: snapshot.anchor,
+        anchor: anchorWire(snapshot.anchor),
         canonicalEvents: allEventRows.map((event) => event.canonicalEnvelope),
       });
       const projection = buildMembershipProjection(
@@ -515,7 +538,7 @@ export class IndexedDbMembershipRepository {
       const currentState = stateRequest.result as { revision?: number } | undefined;
       const currentAnchor = anchorRequest.result as MembershipAnchorRecord | undefined;
       if ((currentState?.revision ?? 0) !== args.snapshot.revision) stale = true;
-      if (!currentAnchor || !sameAnchor(currentAnchor, args.snapshot.anchor)) anchorConflict = true;
+      if (!currentAnchor || !sameAnchor(currentAnchor, anchorWire(args.snapshot.anchor))) anchorConflict = true;
       if (args.input.peer) {
         const currentCursor = cursorRequest?.result as MembershipPeerCursorRecord | undefined;
         if ((currentCursor?.cursor ?? 0) !== args.input.peer.expectedCursor) cursorConflict = true;
