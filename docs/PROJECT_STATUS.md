@@ -505,3 +505,10 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - The first inventory is recorded in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md). It is intentionally marked non-exhaustive; imported helpers and the full screen dependency graph still need tracing.
 - Found an alternate full UI skill copy at `.claude/skills/ui-ux-design-master/SKILL.md`; the exact canonical path required by `AGENTS.md` remains absent. Do not bypass the repository's mandatory skill-path requirement.
 - No application source or runtime dependencies were changed. This was documentation/source-search only; CI verification is pending for the latest documentation commit.
+
+### 2026-11-30 — Android IndexedDB schema inventory
+
+- Inspected the complete `src/db/indexedDb.ts` at the current baseline: 4,260 lines, database `OmniBook_ObjectBox_Store`, schema version 17, 20 object stores and compound/indexed query contracts.
+- Recorded all 20 stores in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md). A migration must preserve Outbox, tombstones, P2P event history, clocks, peer cursors, frontiers, transport queue, ACKs, booking conflicts and archives—not only bookings/resources/invoices.
+- The current IndexedDB schema does not yet contain the signed membership-ledger persistence stores; this remains a separate P2P workstream and must not be conflated with migration of the existing business event log.
+- The source inventory is complete for literal `createObjectStore` declarations in the adapter. Runtime device storage location, origin and a lossless export/import are still unverified. No data migration or database code has been changed.
