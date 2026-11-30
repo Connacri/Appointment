@@ -1333,10 +1333,16 @@ mod repository_tests {
             actor_device_id: b"owner-device".to_vec(),
             actor_sequence: 2,
             previous_actor_event_id: Some(*genesis_event.event_id()),
-            causal_frontier: vec![MembershipFrontierEntry {
-                device_id: b"missing-device".to_vec(),
-                sequence: 1,
-            }],
+            causal_frontier: vec![
+                MembershipFrontierEntry {
+                    device_id: b"missing-device".to_vec(),
+                    sequence: 1,
+                },
+                MembershipFrontierEntry {
+                    device_id: b"owner-device".to_vec(),
+                    sequence: 1,
+                },
+            ],
             admin_set_digest: membership_admin_set_digest(&administrators).unwrap(),
             target_device_id: b"joining-device".to_vec(),
             target_public_key: Some(target_public),
