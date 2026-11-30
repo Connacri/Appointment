@@ -58,7 +58,11 @@ test('applies the ten-minute hotel turnover symmetrically', () => {
   const afterOutside = bookingEvent('node-C', 'C', {
     startDate: '2026-12-02', endDate: '2026-12-03', checkInTime: '12:10',
   });
-  assert.equal(detectP2pBookingConflicts([before, afterWithin]).length, 1);
+  const turnoverConflicts = detectP2pBookingConflicts([before, afterWithin]);
+  assert.equal(turnoverConflicts.length, 1);
+  assert.equal(turnoverConflicts[0].startAt, '2026-12-02T12:00:00.000Z');
+  assert.equal(turnoverConflicts[0].endAt, '2026-12-02T12:05:00.000Z');
+  assert.ok(Date.parse(turnoverConflicts[0].endAt) >= Date.parse(turnoverConflicts[0].startAt));
   assert.equal(detectP2pBookingConflicts([before, afterOutside]).length, 0);
 });
 
@@ -180,4 +184,31 @@ test('does not supersede a conflict when one booking frontier is unavailable', (
   const [conflict] = detectP2pBookingConflicts([a, b]);
   assert.ok(conflict);
   assert.equal(isBookingConflictSuperseded(conflict, [a]), false);
+});
+
+
+test('partitions large conflict scans by workspace and resource', () => {
+  const events = Array.from({ length: 1200 }, (_, index) =>
+    bookingEvent(`node-resource-${index}`, `booking-resource-${index}`, {
+      resourceId: `room-${index}`,
+      startDate: '2030-01-01',
+      endDate: '2030-01-03',
+    }),
+  );
+
+  assert.equal(detectP2pBookingConflicts(events).length, 0);
+});
+
+test('prunes expired intervals during a large same-room scan', () => {
+  const firstDay = Date.UTC(2030, 0, 1);
+  const events = Array.from({ length: 1200 }, (_, index) => {
+    const startDate = new Date(firstDay + index * 86_400_000).toISOString().slice(0, 10);
+    const endDate = new Date(firstDay + (index + 1) * 86_400_000).toISOString().slice(0, 10);
+    return bookingEvent(`node-sequential-${index}`, `booking-sequential-${index}`, {
+      startDate,
+      endDate,
+    });
+  });
+
+  assert.equal(detectP2pBookingConflicts(events).length, 0);
 });
