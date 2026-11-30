@@ -90,7 +90,10 @@ export interface P2pReplicationRepository {
   }>;
   isP2pInboundBatchAlreadyApplied(batch: {
     workspaceId: string;
+    establishmentId: string;
     peerId: string;
+    membershipEpoch: number;
+    peerPublicKeyFingerprint: string;
     expectedCursor: number;
     nextCursor: number;
     events: readonly P2pEvent[];
@@ -293,7 +296,10 @@ export async function replicateP2pSession(
       // The prior ACK may have been lost after the local transaction committed.
       const alreadyApplied = await repository.isP2pInboundBatchAlreadyApplied({
         workspaceId: session.workspaceId,
+        establishmentId: session.establishmentId,
         peerId: session.peerId,
+        membershipEpoch: session.membershipEpoch,
+        peerPublicKeyFingerprint: session.publicKeyFingerprint,
         expectedCursor: page.expectedCursor,
         nextCursor: page.nextCursor,
         events: page.events,
