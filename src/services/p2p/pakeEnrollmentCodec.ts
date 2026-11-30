@@ -141,6 +141,9 @@ export function decodePakeContextWire(bytes: Uint8Array): DecodedPakeContext {
     || cursor + inviterLength + 4 > bytes.length) throw new Error('Invalid APPEPAKE inviter ID length.');
   const inviterDeviceId = decodeIdentity(bytes.subarray(cursor, cursor + inviterLength), 'Inviter device ID');
   cursor += inviterLength;
+  if (joiningDeviceId === inviterDeviceId) {
+    throw new Error('PAKE joining and inviting device identities must be distinct.');
+  }
   const bindingLength = readU32(bytes, cursor); cursor += 4;
   if (bindingLength > MAX_BINDING_BYTES || cursor + bindingLength !== bytes.length) {
     throw new Error('Invalid APPEPAKE binding-context length or trailing data.');

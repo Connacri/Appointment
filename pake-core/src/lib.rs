@@ -134,6 +134,7 @@ impl PakeContext {
     ) -> Result<Self, PakeCoreError> {
         if id_prover.is_empty()
             || id_verifier.is_empty()
+            || id_prover == id_verifier
             || id_prover.len() > MAX_IDENTITY_LENGTH
             || id_verifier.len() > MAX_IDENTITY_LENGTH
             || binding_context.len() > MAX_BINDING_CONTEXT_LENGTH
@@ -942,6 +943,11 @@ mod tests {
                 b"scope"
             )
             .err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+        assert_eq!(
+            PakeContext::from_parts([1; 16], [2; 16], b"same-device", b"same-device", b"scope")
+                .err(),
             Some(PakeCoreError::InvalidContext)
         );
     }

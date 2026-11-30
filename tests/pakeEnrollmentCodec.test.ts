@@ -81,6 +81,8 @@ test('APPEPAKE rejects wrong scope, identity, version, zero salt and trailing by
     joiningDeviceId: 'joiner-1', inviterDeviceId: 'inviter-1', binding: wrongFrontier,
   }), /different device/i);
 
+  const sameDevice = pakeContextWire('same-device', 'same-device');
+  assert.throws(() => decodePakeContextWire(sameDevice), /distinct/i);
   const wrongVersion = wire.slice(); wrongVersion[9] = 2;
   assert.throws(() => decodePakeContextWire(wrongVersion), /version/i);
   const zeroSalt = wire.slice(); zeroSalt.fill(0, 26, 42);
