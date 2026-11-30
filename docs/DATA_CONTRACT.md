@@ -261,3 +261,13 @@ the local/inbound resolution paths and split-page marker handling. The latest
 source changes still require a clean quality run and native Windows build/test
 after this invariant update. Do not enable production P2P replication based on
 this contract alone.
+
+## Signed P2P membership IndexedDB schema v18 (2026-11-30)
+
+The browser database upgrade from v17 to v18 adds seven establishment-scoped stores for the signed membership ledger: trusted anchors, immutable canonical event envelopes, rebuildable device registry, conflicts, per-peer membership cursors, evaluator state and equivocation evidence. Creation is additive and preserves the existing database name and prior stores. Trusted anchors remain separate from replicated events; registry and evaluator state are projections, not trust anchors.
+
+Membership event identity is scoped by workspace, establishment and event ID. The actor/sequence index is intentionally non-unique so competing actor-chain branches remain retainable evidence. Equivocation evidence uses a deterministic key containing the workspace, establishment, event ID and SHA-256 digest of the observed alternate envelope; the repository must compare exact envelope bytes when a digest key already exists. Repeated delivery must not create duplicate evidence rows.
+
+This change is a schema foundation only. Transactional repository methods, trusted-anchor loading, Rust/WASM-backed evaluation and projection rebuild, atomic inbound event/equivocation/cursor application, local signed append, restart/replay tests and browser runtime tests are not implemented by schema creation. No membership or business authorization may be inferred from these stores until those paths are implemented and verified. Private signing/recovery keys, PINs, PAKE scalars and session secrets must never be persisted in IndexedDB.
+
+Production topology remains SINGLE_DEVICE. Do not enable multi-device business writes until the membership acceptance gates in [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md) pass on every supported platform.
