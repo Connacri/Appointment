@@ -19,11 +19,13 @@ const session: AuthenticatedP2pSession = {
   establishmentId: 'hotel-a',
   protocolVersion: 1,
   membershipEpoch: 4,
+  localPublicKeyFingerprint: 'c'.repeat(64),
   publicKeyFingerprint: 'a'.repeat(64),
 };
 
 const authorization: P2pPeerAuthorization = {
   localDeviceId: session.localMembershipDeviceId,
+  localPublicKeyFingerprint: session.localPublicKeyFingerprint,
   localAuthorization: 'active',
   deviceId: session.peerMembershipDeviceId,
   workspaceId: session.workspaceId,
@@ -83,6 +85,7 @@ function transport(overrides: Partial<P2pReplicationTransport> = {}): P2pReplica
       establishmentId: currentSession.establishmentId,
       protocolVersion: currentSession.protocolVersion,
       membershipEpoch: currentSession.membershipEpoch,
+      localPublicKeyFingerprint: currentSession.localPublicKeyFingerprint,
       peerPublicKeyFingerprint: currentSession.publicKeyFingerprint,
       transcriptHash: 'b'.repeat(64),
     }),
@@ -120,6 +123,7 @@ test('rejects a channel whose cryptographic binding differs from the session bef
       establishmentId: currentSession.establishmentId,
       protocolVersion: currentSession.protocolVersion,
       membershipEpoch: currentSession.membershipEpoch,
+      localPublicKeyFingerprint: currentSession.localPublicKeyFingerprint,
       peerPublicKeyFingerprint: 'f'.repeat(64),
       transcriptHash: 'b'.repeat(64),
     }),
@@ -179,6 +183,38 @@ test('requires membership authorization to match the authenticated channel ident
     transport: transport(),
     authorizePeer: async () => ({ ...authorization, membershipEpoch: 3 }),
   }), /not authorized/);
+});
+
+test('requires the live local signing key to match the local signed-membership key', async () => {
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repository(),
+    transport: transport(),
+    authorizePeer: async () => ({
+      ...authorization,
+      localPublicKeyFingerprint: 'd'.repeat(64),
+    }),
+  }), /not authorized/);
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repository(),
+    transport: transport({
+      verifyAuthenticatedChannel: async (currentSession) => ({
+        sessionId: currentSession.sessionId,
+        peerId: currentSession.peerId,
+        localMembershipDeviceId: currentSession.localMembershipDeviceId,
+        peerMembershipDeviceId: currentSession.peerMembershipDeviceId,
+        workspaceId: currentSession.workspaceId,
+        establishmentId: currentSession.establishmentId,
+        protocolVersion: currentSession.protocolVersion,
+        membershipEpoch: currentSession.membershipEpoch,
+        localPublicKeyFingerprint: 'd'.repeat(64),
+        peerPublicKeyFingerprint: currentSession.publicKeyFingerprint,
+        transcriptHash: 'b'.repeat(64),
+      }),
+    }),
+    authorizePeer,
+  }), /live channel binding/);
 });
 
 test('requires explicit local and peer membership identities to match the signed ledger', async () => {
