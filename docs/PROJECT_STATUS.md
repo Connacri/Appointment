@@ -466,7 +466,9 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - Confirmed IndexedDB membership persistence and a shared Rust/WASM evaluator bridge are absent. Created [issue #33](https://github.com/Connacri/Appointment/issues/33) with store schema, atomicity, replay/rollback, cross-scope and parity acceptance criteria.
 - Reconciled the current membership status in this file, [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md), [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md) and [ARCHITECTURE.md](ARCHITECTURE.md). Historical handoff entries below remain historical; use the current snapshot and implementation delta above.
 - Documentation commits: `68d20c0`, `f713810`, `224b7c4`, `3d866c3`. Quality Checks and Web Deploy for the latest documentation-only commit were queued at the last inspection; do not claim those documentation runs passed until checked.
-- Exact next implementation step: determine and validate a minimal reviewed WASM boundary for the existing Rust membership evaluator, then implement the IndexedDB repository in issue #33. Do not implement a duplicate TypeScript authorization evaluator or enable `MULTI_DEVICE`.
+- Implemented on branch `feature/p2p-indexeddb-membership-v18`: additive IndexedDB v18 membership stores and a Rust/WASM canonical signed-event metadata export (`inspect_membership_event`) with strict TypeScript decoding. Metadata extraction validates signed-envelope shape and exact canonical bytes; it does not authorize membership. Rust and TypeScript tests were added but have not yet been confirmed by CI.
+- Still not implemented: IndexedDB membership anchor/event/equivocation repository methods, optimistic revision-checked projection commits, inbound cursor atomicity, and browser runtime persistence tests. The v18 schema is not sufficient to close issue #33.
+- Exact next implementation step: implement the IndexedDB repository against the Rust/WASM evaluator, using optimistic revision checks so no asynchronous WASM call occurs inside a live IndexedDB transaction. Do not implement a duplicate TypeScript authorization evaluator or enable `MULTI_DEVICE`.
 
 
 
