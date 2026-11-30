@@ -68,6 +68,13 @@ function expectedOutboxEntityForStore(
   }
 }
 
+function sameP2pPublicKey(left: Uint8Array | undefined, right: Uint8Array): boolean {
+  if (!left || left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) difference |= left[index] ^ right[index];
+  return difference === 0;
+}
+
 async function p2pMembershipKeyFingerprint(publicKey: Uint8Array): Promise<string> {
   if (!globalThis.crypto?.subtle || publicKey.length !== 65) {
     throw new Error('Membership key fingerprint verification is unavailable; refusing P2P authorization.');
@@ -178,6 +185,7 @@ export interface P2pInboundBatch {
   localMembershipDeviceId: string;
   peerMembershipDeviceId: string;
   membershipEpoch: number;
+  localPublicKeyFingerprint: string;
   peerPublicKeyFingerprint: string;
   expectedCursor: number;
   nextCursor: number;
@@ -1327,6 +1335,7 @@ class IndexedDbStore {
     localMembershipDeviceId: string;
     peerMembershipDeviceId: string;
     membershipEpoch: number;
+    localPublicKeyFingerprint: string;
     peerPublicKeyFingerprint: string;
     expectedCursor: number;
     nextCursor: number;
@@ -1336,6 +1345,8 @@ class IndexedDbStore {
       || !batch.localMembershipDeviceId.trim() || !batch.peerMembershipDeviceId.trim()
       || batch.localMembershipDeviceId === batch.peerMembershipDeviceId
       || !Number.isSafeInteger(batch.membershipEpoch) || batch.membershipEpoch < 1
+      || !/^[0-9a-f]{64}$/.test(batch.localPublicKeyFingerprint)
+      || !/^[0-9a-f]{64}$/.test(batch.localPublicKeyFingerprint)
       || !/^[0-9a-f]{64}$/.test(batch.peerPublicKeyFingerprint)
       || !Number.isSafeInteger(batch.expectedCursor) || batch.expectedCursor < 0
       || !Number.isSafeInteger(batch.nextCursor) || batch.nextCursor <= batch.expectedCursor
@@ -1389,7 +1400,7 @@ class IndexedDbStore {
     let ready = 0;
     let registry: DeviceRegistry | null = null;
     let membershipState: { revision?: number } | undefined;
-    let localMembership: { deviceId?: string; status?: string } | undefined;
+    let localMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let peerMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let marker: { value?: { workspaceId?: string; establishmentId?: string } } | undefined;
     let localNodeId = '';
@@ -1409,9 +1420,9 @@ class IndexedDbStore {
           || !peer || peer.authorization !== 'active'
           || !membershipState || membershipState.revision !== batch.membershipEpoch
           || !localMembership || localMembership.deviceId !== batch.localMembershipDeviceId
-          || localMembership.status !== 'active'
+          || localMembership.status !== 'active' || !localMembership.publicKey
           || !peerMembership || peerMembership.deviceId !== batch.peerMembershipDeviceId
-          || peerMembership.status !== 'active') { finish(false); return; }
+          || peerMembership.status !== 'active' || !peerMembership.publicKey) { finish(false); return; }
       } catch { finish(false); return; }
 
       const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
@@ -1452,9 +1463,12 @@ class IndexedDbStore {
     registryRequest.onerror = markerRequest.onerror = localNodeRequest.onerror =
       membershipStateRequest.onerror = localMembershipRequest.onerror = peerMembershipRequest.onerror = () => finish(false);
     await waitForTransactionCompletion(tx, 'isP2pInboundBatchAlreadyApplied');
-    if (!matches || !peerMembership?.publicKey) return false;
+    if (!matches || !localMembership?.publicKey || !peerMembership?.publicKey) return false;
     try {
-      return await p2pMembershipKeyFingerprint(peerMembership.publicKey) === batch.peerPublicKeyFingerprint;
+      const localFingerprint = await p2pMembershipKeyFingerprint(localMembership.publicKey);
+      const peerFingerprint = await p2pMembershipKeyFingerprint(peerMembership.publicKey);
+      return localFingerprint === batch.localPublicKeyFingerprint
+        && peerFingerprint === batch.peerPublicKeyFingerprint;
     } catch { return false; }
   }
 
@@ -1524,8 +1538,8 @@ class IndexedDbStore {
         membershipStateRead.onsuccess = () => resolve(membershipStateRead.result as { revision?: number } | undefined);
         membershipStateRead.onerror = () => reject(membershipStateRead.error);
       }),
-      new Promise<{ deviceId?: string; status?: string } | undefined>((resolve, reject) => {
-        localMembershipRead.onsuccess = () => resolve(localMembershipRead.result as { deviceId?: string; status?: string } | undefined);
+      new Promise<{ deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined>((resolve, reject) => {
+        localMembershipRead.onsuccess = () => resolve(localMembershipRead.result as { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined);
         localMembershipRead.onerror = () => reject(localMembershipRead.error);
       }),
       new Promise<{ deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined>((resolve, reject) => {
@@ -1537,14 +1551,17 @@ class IndexedDbStore {
     const [membershipSnapshot, localMembershipSnapshot, peerMembershipSnapshot] = readResult;
     if (!membershipSnapshot || membershipSnapshot.revision !== batch.membershipEpoch
       || !localMembershipSnapshot || localMembershipSnapshot.deviceId !== batch.localMembershipDeviceId
-      || localMembershipSnapshot.status !== 'active'
+      || localMembershipSnapshot.status !== 'active' || !localMembershipSnapshot.publicKey
       || !peerMembershipSnapshot || peerMembershipSnapshot.deviceId !== batch.peerMembershipDeviceId
       || peerMembershipSnapshot.status !== 'active'
       || !peerMembershipSnapshot.publicKey
+      || await p2pMembershipKeyFingerprint(localMembershipSnapshot.publicKey) !== batch.localPublicKeyFingerprint
       || await p2pMembershipKeyFingerprint(peerMembershipSnapshot.publicKey) !== batch.peerPublicKeyFingerprint) {
       throw new Error('Inbound peer identity is not active in the exact signed membership revision.');
     }
 
+    const localPublicKeySnapshot = new Uint8Array(localMembershipSnapshot.publicKey);
+    const peerPublicKeySnapshot = new Uint8Array(peerMembershipSnapshot.publicKey);
     const tx = this.createStrictTransaction(
       ['p2pEvents', 'p2pTransportQueue', 'p2pClock', 'p2pPeerCursors', 'p2pMeta', 'membershipEvaluationState', 'membershipRegistry', 'p2pRecordFrontiers', 'p2pBookingConflicts', 'outbox',
         'tombstones', 'workspaceEntities', 'bookings', 'bookingArchiveRecords', 'bookingArchiveManifests', 'resources', 'invoices', 'resourceGroups'],
@@ -1568,7 +1585,7 @@ class IndexedDbStore {
     const localMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.localMembershipDeviceId]);
     const peerMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.peerMembershipDeviceId]);
     let membershipState: { revision?: number } | undefined;
-    let localMembership: { deviceId?: string; status?: string } | undefined;
+    let localMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let peerMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let membershipReady = 0;
     let registryReady = false;
@@ -1595,8 +1612,10 @@ class IndexedDbStore {
           || !membershipState || membershipState.revision !== batch.membershipEpoch
           || !localMembership || localMembership.deviceId !== batch.localMembershipDeviceId
           || localMembership.status !== 'active'
+          || !sameP2pPublicKey(localMembership.publicKey, localPublicKeySnapshot)
           || !peerMembership || peerMembership.deviceId !== batch.peerMembershipDeviceId
-          || peerMembership.status !== 'active') { abort(); return; }
+          || peerMembership.status !== 'active'
+          || !sameP2pPublicKey(peerMembership.publicKey, peerPublicKeySnapshot)) { abort(); return; }
       } catch { abort(); return; }
 
       const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
