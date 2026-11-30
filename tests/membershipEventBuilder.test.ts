@@ -3,9 +3,9 @@ import test from 'node:test';
 import {
   buildSignedMembershipEvent,
   type MembershipEventBuilderRuntime,
-  type MembershipEventDraftBuildWire,
   type MembershipSigningIdentity,
 } from '../src/services/p2p/membershipEventBuilder';
+import type { MembershipEventDraftBuildWire } from '../src/services/p2p/membershipWasmCodec';
 
 const ownerId = Uint8Array.of(0x6f);
 const workspaceId = Uint8Array.of(0x77);
