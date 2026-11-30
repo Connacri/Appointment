@@ -68,6 +68,16 @@ function expectedOutboxEntityForStore(
   }
 }
 
+async function p2pMembershipKeyFingerprint(publicKey: Uint8Array): Promise<string> {
+  if (!globalThis.crypto?.subtle || publicKey.length !== 65) {
+    throw new Error('Membership key fingerprint verification is unavailable; refusing P2P authorization.');
+  }
+  const copy = new Uint8Array(publicKey.length);
+  copy.set(publicKey);
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', copy.buffer));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 function stableSerialize(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -1380,7 +1390,7 @@ class IndexedDbStore {
     let registry: DeviceRegistry | null = null;
     let membershipState: { revision?: number } | undefined;
     let localMembership: { deviceId?: string; status?: string } | undefined;
-    let peerMembership: { deviceId?: string; status?: string } | undefined;
+    let peerMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let marker: { value?: { workspaceId?: string; establishmentId?: string } } | undefined;
     let localNodeId = '';
     const validateAndVerify = (): void => {
@@ -1442,7 +1452,10 @@ class IndexedDbStore {
     registryRequest.onerror = markerRequest.onerror = localNodeRequest.onerror =
       membershipStateRequest.onerror = localMembershipRequest.onerror = peerMembershipRequest.onerror = () => finish(false);
     await waitForTransactionCompletion(tx, 'isP2pInboundBatchAlreadyApplied');
-    return matches;
+    if (!matches || !peerMembership?.publicKey) return false;
+    try {
+      return await p2pMembershipKeyFingerprint(peerMembership.publicKey) === batch.peerPublicKeyFingerprint;
+    } catch { return false; }
   }
 
   /**
@@ -1494,6 +1507,44 @@ class IndexedDbStore {
 
     await this.openStore();
     if (!this.idb) throw new Error('P2P replication requires IndexedDB; localStorage fallback is unsafe.');
+
+    // Verify the session fingerprint against the trusted Rust-derived membership
+    // projection before opening the write transaction. The write transaction below
+    // rechecks the exact membership revision and both active records atomically.
+    const membershipRead = this.idb.transaction(['membershipEvaluationState', 'membershipRegistry'], 'readonly');
+    const membershipReadDone = waitForTransactionCompletion(membershipRead, 'verifyInboundMembershipFingerprint');
+    const membershipStateRead = membershipRead.objectStore('membershipEvaluationState')
+      .get([batch.workspaceId, batch.establishmentId]);
+    const localMembershipRead = membershipRead.objectStore('membershipRegistry')
+      .get([batch.workspaceId, batch.establishmentId, batch.localMembershipDeviceId]);
+    const peerMembershipRead = membershipRead.objectStore('membershipRegistry')
+      .get([batch.workspaceId, batch.establishmentId, batch.peerMembershipDeviceId]);
+    const readResult = await Promise.all([
+      new Promise<{ revision?: number } | undefined>((resolve, reject) => {
+        membershipStateRead.onsuccess = () => resolve(membershipStateRead.result as { revision?: number } | undefined);
+        membershipStateRead.onerror = () => reject(membershipStateRead.error);
+      }),
+      new Promise<{ deviceId?: string; status?: string } | undefined>((resolve, reject) => {
+        localMembershipRead.onsuccess = () => resolve(localMembershipRead.result as { deviceId?: string; status?: string } | undefined);
+        localMembershipRead.onerror = () => reject(localMembershipRead.error);
+      }),
+      new Promise<{ deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined>((resolve, reject) => {
+        peerMembershipRead.onsuccess = () => resolve(peerMembershipRead.result as { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined);
+        peerMembershipRead.onerror = () => reject(peerMembershipRead.error);
+      }),
+    ]);
+    await membershipReadDone;
+    const [membershipSnapshot, localMembershipSnapshot, peerMembershipSnapshot] = readResult;
+    if (!membershipSnapshot || membershipSnapshot.revision !== batch.membershipEpoch
+      || localMembershipSnapshot?.deviceId !== batch.localMembershipDeviceId
+      || localMembershipSnapshot.status !== 'active'
+      || peerMembershipSnapshot?.deviceId !== batch.peerMembershipDeviceId
+      || peerMembershipSnapshot.status !== 'active'
+      || !peerMembershipSnapshot.publicKey
+      || await p2pMembershipKeyFingerprint(peerMembershipSnapshot.publicKey) !== batch.peerPublicKeyFingerprint) {
+      throw new Error('Inbound peer identity is not active in the exact signed membership revision.');
+    }
+
     const tx = this.createStrictTransaction(
       ['p2pEvents', 'p2pTransportQueue', 'p2pClock', 'p2pPeerCursors', 'p2pMeta', 'membershipEvaluationState', 'membershipRegistry', 'p2pRecordFrontiers', 'p2pBookingConflicts', 'outbox',
         'tombstones', 'workspaceEntities', 'bookings', 'bookingArchiveRecords', 'bookingArchiveManifests', 'resources', 'invoices', 'resourceGroups'],
@@ -1518,7 +1569,7 @@ class IndexedDbStore {
     const peerMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.peerMembershipDeviceId]);
     let membershipState: { revision?: number } | undefined;
     let localMembership: { deviceId?: string; status?: string } | undefined;
-    let peerMembership: { deviceId?: string; status?: string } | undefined;
+    let peerMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let membershipReady = 0;
     let registryReady = false;
     let markerReady = false;
