@@ -143,6 +143,28 @@ test('joiner and inviter receive the same 32-byte transcript hash for signed adm
   );
 });
 
+test('malformed native transcript output releases the opaque session handle', async () => {
+  const fake = fakeRuntime();
+  let releasedHandle = '';
+  const runtime = {
+    ...fake.runtime,
+    finishJoin: async () => ({
+      sessionKeyHandle: 'malformed-key-handle',
+      confirmP: base64(new Uint8Array(32).fill(6)),
+      transcriptHash: base64(new Uint8Array(31).fill(9)),
+    }),
+    releaseHandle: async ({ handle }: { handle: string }) => {
+      releasedHandle = handle;
+    },
+  };
+  await assert.rejects(finishBoundPakeJoin({
+    joinerHandle: 'joiner-handle',
+    shareVBase64: base64(new Uint8Array(65).fill(4)),
+    confirmVBase64: base64(new Uint8Array(32).fill(5)),
+  }, runtime), /32 bytes/i);
+  assert.equal(releasedHandle, 'malformed-key-handle');
+});
+
 test('PAKE transcript hash comparison rejects invalid hash widths', () => {
   assert.throws(
     () => assertPakeTranscriptHashMatches(new Uint8Array(31), new Uint8Array(32)),
