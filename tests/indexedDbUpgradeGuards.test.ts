@@ -25,3 +25,26 @@ test('new archive and P2P queue stores are created with every index required by 
     /createObjectStore\('p2pTransportQueue'[\s\S]*?createIndex\('workspaceEntity', \['workspaceId', 'event\.entity', 'event\.entityId'\]/,
   );
 });
+
+
+test('v18 creates the complete establishment-scoped membership ledger additively', () => {
+  assert.match(dbSource, /private dbVersion = 18;/);
+  for (const store of [
+    'membershipAnchors',
+    'membershipEvents',
+    'membershipRegistry',
+    'membershipConflicts',
+    'membershipPeerCursors',
+    'membershipEvaluationState',
+    'membershipEventEquivocations',
+  ]) {
+    assert.match(
+      dbSource,
+      new RegExp(`!db\\.objectStoreNames\\.contains('${store}')`),
+    );
+  }
+  assert.match(dbSource, /keyPath: \\['workspaceId', 'establishmentId', 'eventId'\\]/);
+  assert.match(dbSource, /workspaceActorSequence/);
+  assert.match(dbSource, /workspaceEvent/);
+  assert.match(dbSource, /Private keys and PAKE material/);
+});
