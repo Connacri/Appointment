@@ -229,17 +229,20 @@ public final class PakeCorePlugin extends Plugin {
             byte[] response = PakeCoreNative.nativeFinishJoin(joinerHandle, shareV, confirmV);
             ByteBuffer frame = requireFrame(
                 response,
-                HANDLE_BYTES + CONFIRMATION_BYTES,
-                HANDLE_BYTES + CONFIRMATION_BYTES,
+                HANDLE_BYTES + CONFIRMATION_BYTES + CONFIRMATION_BYTES,
+                HANDLE_BYTES + CONFIRMATION_BYTES + CONFIRMATION_BYTES,
                 "join confirmation"
             );
             String sessionKeyHandle = readHandle(frame);
             byte[] confirmP = new byte[CONFIRMATION_BYTES];
+            byte[] transcriptHash = new byte[CONFIRMATION_BYTES];
             frame.get(confirmP);
+            frame.get(transcriptHash);
 
             JSObject result = new JSObject();
             result.put("sessionKeyHandle", sessionKeyHandle);
             result.put("confirmP", encodeBase64(confirmP));
+            result.put("transcriptHash", encodeBase64(transcriptHash));
             call.resolve(result);
         } catch (Exception error) {
             reject(call, "PAKE join confirmation failed", error);
@@ -251,11 +254,18 @@ public final class PakeCorePlugin extends Plugin {
         try {
             long verifierHandle = parseHandle(call, "verifierHandle");
             byte[] confirmP = decodeBase64Exact(call, "confirmP", CONFIRMATION_BYTES);
-            long sessionKeyHandle =
-                PakeCoreNative.nativeFinishVerifier(verifierHandle, confirmP);
+            byte[] response = PakeCoreNative.nativeFinishVerifier(verifierHandle, confirmP);
+            ByteBuffer frame = requireFrame(
+                response, HANDLE_BYTES + CONFIRMATION_BYTES, HANDLE_BYTES + CONFIRMATION_BYTES,
+                "verifier confirmation"
+            );
+            String sessionKeyHandle = readHandle(frame);
+            byte[] transcriptHash = new byte[CONFIRMATION_BYTES];
+            frame.get(transcriptHash);
 
             JSObject result = new JSObject();
-            result.put("sessionKeyHandle", Long.toUnsignedString(sessionKeyHandle, 16));
+            result.put("sessionKeyHandle", sessionKeyHandle);
+            result.put("transcriptHash", encodeBase64(transcriptHash));
             call.resolve(result);
         } catch (Exception error) {
             reject(call, "PAKE verifier confirmation failed", error);

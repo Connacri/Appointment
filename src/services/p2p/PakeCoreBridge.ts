@@ -23,12 +23,12 @@ export interface PakeCorePlugin {
     joinerHandle: string;
     shareV: string;
     confirmV: string;
-  }): Promise<{ sessionKeyHandle: string; confirmP: string }>;
+  }): Promise<{ sessionKeyHandle: string; confirmP: string; transcriptHash: string }>;
 
   finishVerifier(options: {
     verifierHandle: string;
     confirmP: string;
-  }): Promise<{ sessionKeyHandle: string }>;
+  }): Promise<{ sessionKeyHandle: string; transcriptHash: string }>;
 
   getInviteStatus(options: {
     inviteHandle: string;

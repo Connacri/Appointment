@@ -24,7 +24,7 @@ final class PakeCoreNative {
         byte[] confirmV
     );
 
-    static native long nativeFinishVerifier(long verifierHandle, byte[] confirmP);
+    static native byte[] nativeFinishVerifier(long verifierHandle, byte[] confirmP);
 
     static native byte[] nativeGetInviteStatus(long inviteHandle);
 
