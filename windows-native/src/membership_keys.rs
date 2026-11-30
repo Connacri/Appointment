@@ -70,6 +70,7 @@ unsafe extern "system" {
         flags: u32,
     ) -> SecurityStatus;
     fn NCryptFreeObject(object: NcryptHandle) -> SecurityStatus;
+    fn NCryptDeleteKey(key: NcryptHandle, flags: u32) -> SecurityStatus;
 }
 
 struct Provider(NcryptHandle);
@@ -173,8 +174,11 @@ fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String
         let reopened = unsafe {
             NCryptOpenKey(provider.0, &mut key, key_name_wide.as_ptr(), 0, 0)
         };
-        if reopened != 0 || key == 0 {
+        if reopened != 0 {
             return Err(status("Reopening a concurrently created membership key", reopened));
+        }
+        if key == 0 {
+            return Err("Windows CNG returned an empty concurrently created key handle.".into());
         }
         return Ok(Key(key));
     }
@@ -198,16 +202,22 @@ fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String
         )
     };
     if property_status != 0 {
-        unsafe {
-            NCryptFreeObject(key);
+        let deleted = unsafe { NCryptDeleteKey(key, 0) };
+        if deleted != 0 {
+            unsafe {
+                NCryptFreeObject(key);
+            }
         }
         return Err(status("Disabling membership private-key export", property_status));
     }
 
     let finalized = unsafe { NCryptFinalizeKey(key, 0) };
     if finalized != 0 {
-        unsafe {
-            NCryptFreeObject(key);
+        let deleted = unsafe { NCryptDeleteKey(key, 0) };
+        if deleted != 0 {
+            unsafe {
+                NCryptFreeObject(key);
+            }
         }
         return Err(status("Finalizing the Windows membership signing key", finalized));
     }
