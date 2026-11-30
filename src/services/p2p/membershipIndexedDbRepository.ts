@@ -39,7 +39,7 @@ export interface MembershipEventRecord {
   workspaceId: string;
   establishmentId: string;
   eventId: string;
-  actorDeviceId: Uint8Array;
+  actorDeviceId: string;
   actorSequence: string;
   eventKind: number;
   canonicalEnvelope: Uint8Array;
@@ -144,6 +144,11 @@ function fromHex(value: string): Uint8Array {
   if (value.length % 2 || !/^[0-9a-f]*$/.test(value)) throw new Error('Invalid stored membership event ID.');
   return Uint8Array.from(value.match(/.{2}/g) ?? [], (part) => Number.parseInt(part, 16));
 }
+function sequenceIndexKey(sequence: bigint): string {
+  const value = sequence.toString();
+  if (value.length > 20) throw new Error('Membership actor sequence exceeds the u64 bound.');
+  return value.padStart(20, '0');
+}
 function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
@@ -206,20 +211,28 @@ export class MembershipIndexedDbRepository {
       if (!missingGenesis(error)) throw error;
     }
 
-    const tx = await this.createTransaction(['membershipAnchors', 'membershipEvaluationState'], 'readwrite');
+    const tx = await this.createTransaction([
+      'membershipAnchors', 'membershipEvaluationState', 'membershipEvents',
+      'membershipEventEquivocations',
+    ], 'readwrite');
     const completion = waitForTransactionCompletion(tx, 'storeTrustedMembershipAnchor');
     const anchorStore = tx.objectStore('membershipAnchors');
     const stateStore = tx.objectStore('membershipEvaluationState');
     const key: IDBValidKey = [workspaceId, establishmentId];
     const anchorRequest = anchorStore.get(key);
     const stateRequest = stateStore.get(key);
+    const eventsCountRequest = tx.objectStore('membershipEvents').count(range(workspaceId, establishmentId));
+    const equivocationsCountRequest = tx.objectStore('membershipEventEquivocations').index('workspaceEvent')
+      .count(IDBKeyRange.bound([workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\\uffff']));
     let ready = 0;
     let existingAnchor: MembershipAnchorRecord | undefined;
     let existingState: MembershipEvaluationStateRecord | undefined;
+    let existingEventCount = 0;
+    let existingEquivocationCount = 0;
     let validationError: Error | undefined;
     const abortWith = (error: Error) => { validationError = error; try { tx.abort(); } catch {} };
     const apply = () => {
-      if (ready !== 2 || validationError) return;
+      if (ready !== 4 || validationError) return;
       if (existingAnchor) {
         if (!equalBytes(existingAnchor.ownerDeviceId, ownerDeviceId)
           || !equalBytes(existingAnchor.ownerPublicKey, ownerPublicKey)) {
@@ -231,6 +244,10 @@ export class MembershipIndexedDbRepository {
       }
       if (existingState) {
         abortWith(new Error('Orphan membership evaluation state exists without a trusted anchor.'));
+        return;
+      }
+      if ((existingEventCount ?? 0) > 0 || (existingEquivocationCount ?? 0) > 0) {
+        abortWith(new Error('Unanchored membership event/equivocation data exists; refusing to adopt it.'));
         return;
       }
       const now = new Date().toISOString();
@@ -245,6 +262,10 @@ export class MembershipIndexedDbRepository {
     };
     anchorRequest.onsuccess = () => { existingAnchor = anchorRequest.result as MembershipAnchorRecord | undefined; ready += 1; apply(); };
     stateRequest.onsuccess = () => { existingState = stateRequest.result as MembershipEvaluationStateRecord | undefined; ready += 1; apply(); };
+    eventsCountRequest.onsuccess = () => { existingEventCount = eventsCountRequest.result; ready += 1; apply(); };
+    equivocationsCountRequest.onsuccess = () => { existingEquivocationCount = equivocationsCountRequest.result; ready += 1; apply(); };
+    eventsCountRequest.onerror = () => abortWith(eventsCountRequest.error ?? new Error('Membership event count failed.'));
+    equivocationsCountRequest.onerror = () => abortWith(equivocationsCountRequest.error ?? new Error('Membership equivocation count failed.'));
     anchorRequest.onerror = () => abortWith(anchorRequest.error ?? new Error('Anchor read failed.'));
     stateRequest.onerror = () => abortWith(stateRequest.error ?? new Error('Evaluation-state read failed.'));
     try { await completion; } catch (error) { if (validationError) throw validationError; throw error; }
@@ -474,8 +495,8 @@ export class MembershipIndexedDbRepository {
   ): MembershipEventRecord {
     return {
       workspaceId, establishmentId, eventId: toHex(metadata.eventId),
-      actorDeviceId: new Uint8Array(metadata.actorDeviceId),
-      actorSequence: metadata.actorSequence.toString(), eventKind: metadata.kind,
+      actorDeviceId: toHex(metadata.actorDeviceId),
+      actorSequence: sequenceIndexKey(metadata.actorSequence), eventKind: metadata.kind,
       canonicalEnvelope: new Uint8Array(envelope), evaluationStatus: 'pending',
       receivedFromPeer: peerId, receivedAt: new Date().toISOString(),
     };
@@ -487,8 +508,8 @@ export class MembershipIndexedDbRepository {
         snapshot.anchor.workspaceId, snapshot.anchor.establishmentId, row.canonicalEnvelope,
       );
       if (row.eventId !== toHex(metadata.eventId) || row.eventKind !== metadata.kind
-        || row.actorSequence !== metadata.actorSequence.toString()
-        || !equalBytes(row.actorDeviceId, metadata.actorDeviceId)) {
+        || row.actorSequence !== sequenceIndexKey(metadata.actorSequence)
+        || row.actorDeviceId !== toHex(metadata.actorDeviceId)) {
         throw new Error('Persisted membership index metadata does not match its canonical envelope.');
       }
     }
