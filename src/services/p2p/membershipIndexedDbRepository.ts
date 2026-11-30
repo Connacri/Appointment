@@ -164,7 +164,9 @@ function reportZero(): MembershipApplyReport {
 }
 async function sha256(bytes: Uint8Array): Promise<string> {
   if (!globalThis.crypto?.subtle) throw new Error('WebCrypto SHA-256 unavailable; refusing equivocation write.');
-  return toHex(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes)));
+  const copy = new Uint8Array(bytes.length);
+  copy.set(bytes);
+  return toHex(new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', copy.buffer)));
 }
 
 /**
@@ -319,14 +321,13 @@ export class MembershipIndexedDbRepository {
         envelope: new Uint8Array(envelope),
       });
     }
-    if (!inspected.length) return reportZero();
-
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const snapshot = await this.readSnapshot(workspaceId, establishmentId, peerId);
       if (snapshot.peerCursor !== expectedCursor) {
         throw new CursorMismatchError('Membership peer cursor mismatch: expected '
           + expectedCursor + ', stored ' + snapshot.peerCursor + '.');
       }
+      if (!inspected.length) return reportZero();
       await this.validateStoredRows(snapshot);
       const eventMap = new Map(snapshot.events.map((row) => [row.eventId, row]));
       const newEvents = new Map<string, MembershipEventRecord>();

@@ -248,3 +248,24 @@ function requestResultForTest<T>(request: IDBRequest<T>): Promise<T> {
     request.onerror = () => reject(request.error);
   });
 }
+
+
+test('empty inbound page validates the stored cursor and never skips remote events', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+
+  await assert.rejects(repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-empty',
+    expectedCursor: 4, nextCursor: 4, canonicalEnvelopes: [],
+  }), /cursor mismatch/i);
+  assert.equal(await repository.getPeerCursor(workspaceId, establishmentId, 'peer-empty'), 0);
+
+  const accepted = await repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-empty',
+    expectedCursor: 0, nextCursor: 0, canonicalEnvelopes: [],
+  });
+  assert.deepEqual(accepted, {
+    appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0,
+  });
+});
