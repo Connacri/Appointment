@@ -6,64 +6,44 @@
 
 ## 1. Current verified repository snapshot
 
-**Code baseline audited at `814a49e5e0248b11d6ffd0d176aa5dd865f6c56d`; latest documentation HEAD at `f9738891ad05aa859bff3ce0984504e187743d36`; package version `1.2.76`.** The historical P2P notes below are not a substitute for checking current source and CI.
+**Verified 2026-11-30 against `main` commit `b13b6d2efeb868735b759829e4c1767ba04424a2`; package version `1.2.76`.** Source baseline for the Android architecture audit: `814a49e5e0248b11d6ffd0d176aa5dd865f6c56d`. The intervening commits are documentation-only.
 
-- Android architecture audit: current Android is still Capacitor 8 / WebView. `MainActivity` extends `BridgeActivity`; Gradle includes `:capacitor-android`; `PakeCorePlugin` and `LanDiscoveryPlugin` are Capacitor plugins. There is no React Native runtime, CLI or Android target in the repository.
-- The owner selected **React Native + Hermes + native Android Views** as the Android target. The Web/PWA remains React DOM + Vite. The migration is documented in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md); it is an architecture decision, not an implemented migration.
-- Latest documentation HEAD is `f9738891ad05aa859bff3ce0984504e187743d36`. Quality Checks run [46373521329](https://github.com/Connacri/Appointment/actions/runs/46373521329) was in progress and Web Deploy run [46373521358](https://github.com/Connacri/Appointment/actions/runs/46373521358) was pending at the last inspection; do not treat them as passed.
-- **Blocking migration risk:** Android business data currently resides in WebView IndexedDB (`OmniBook_ObjectBox_Store`, schema v17). A React Native runtime cannot use `window.indexedDB`. Native storage choice and lossless in-place migration must be proven before replacing the current Android app. Preserve `com.planning.oran` and the production signing identity.
-- The existing Rust PAKE JNI library is reusable, but its current Java wrapper is a Capacitor plugin. It still needs a React Native native-module adapter. LAN discovery also needs a native-module adapter. Neither PAKE nor discovery proves signed membership or authenticated transport.
-- Initial browser API inventory found direct IndexedDB/network globals in `src/db/indexedDb.ts`, DOM/localStorage/lifecycle use in `AppContext`, WebHID in the proUSB path, browser camera APIs in `QrScannerModal`, DOM print/download/file/canvas/clipboard/haptic behavior, and a document-based WASM loader. See section 2 of the migration plan; exhaustive dependency tracing remains open.
-- The canonical UI skill path `.agents/skills/ui-ux-design-master/SKILL.md`, required by `AGENTS.md`, was not found. An alternate full copy exists at `.claude/skills/ui-ux-design-master/SKILL.md`; resolve the path mismatch before UI implementation.
-- No production P2P activation is part of this migration. Keep `SINGLE_DEVICE` and preserve the existing offline/critical-operation safeguards.
+- Current Android runtime is still **Capacitor 8 / WebView**. `MainActivity` extends `BridgeActivity`; Gradle includes `:capacitor-android`; PAKE and LAN integrations are Capacitor plugins. No React Native application, dependency or CI target has been implemented.
+- Owner decision: migrate Android UI to **React Native + Hermes + native Android Views**. Keep the Web/PWA as React DOM + Vite. Share only platform-neutral domain/application contracts and Rust cores, not DOM components or CSS.
+- The migration architecture and gates are documented in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md). This remains an architecture decision and a source/documentation audit, not an implementation.
+- Current Android PMS persistence is IndexedDB in WebView: `OmniBook_ObjectBox_Store`, schema v17, 20 object stores. `src/db/indexedDb.ts` is approximately 4,260 lines and includes indexes, compound keys, transaction boundaries, Outbox, tombstones, archive and P2P state. Native persistence is not yet selected.
+- Critical blockers: prove export/import from a real installed Capacitor APK; decide and implement the native SQLite contract; preserve package ID `com.planning.oran`, production signing identity and all existing user data. Never cut over to an empty or partially imported database.
+- Initial browser API inventory identifies React DOM, IndexedDB/network globals, DOM/localStorage/lifecycle behavior, WebHID, camera/QR, print/download/file APIs, clipboard/haptics and a document-based WASM loader. Exhaustive screen/import tracing remains open.
+- The exact UI skill path required by `AGENTS.md`, `.agents/skills/ui-ux-design-master/SKILL.md`, is absent (404). An alternate copy under `.claude/skills/` does not satisfy the repository's explicit canonical-path requirement. Resolve this before creating or porting UI.
+- Existing Rust PAKE JNI is reusable but its Java entry point is currently a Capacitor plugin. React Native module adapters, Android Keystore signing identity, JNI membership evaluator bridge, LAN discovery, USB Host and camera integrations remain open.
+- Production P2P remains gated to `SINGLE_DEVICE`. PAKE/discovery do not establish signed membership or authenticated transport.
+- Published release: [Appointment PMS v1.2.76 — Build #1134](https://github.com/Connacri/Appointment/releases/tag/v1.2.76).
+- Latest Quality Checks: [run 46373622054](https://github.com/Connacri/Appointment/actions/runs/46373622054), all 9 jobs passed on `b13b6d2`. Latest Web Deploy: [run 46373622084](https://github.com/Connacri/Appointment/actions/runs/46373622084), queued at last inspection; deployment is not yet verified.
+- Previous documentation CI for `f973889`: [Quality Checks 46373521329](https://github.com/Connacri/Appointment/actions/runs/46373521329) and [Web Deploy 46373521358](https://github.com/Connacri/Appointment/actions/runs/46373521358) both passed.
 
-- Latest verified membership implementation commit: `86cedf8793acea5fb65ba91f93c64f04c70edc98` — added the bounded, versioned `appointment-membership-wasm` ABI on top of the extracted `no_std` evaluator. The generated dependency lockfile was committed at `ae89b0f59c50b34f77c2eb5dfe5c710d6e7b5a62`. The latest published release is Appointment PMS v1.2.76; the React Native work recorded below is documentation/source-audit only.
-- Latest published release: [Appointment PMS v1.2.76 — Build #1134](https://github.com/Connacri/Appointment/releases/tag/v1.2.76).
-- Quality Checks run [46323993692](https://github.com/Connacri/Appointment/actions/runs/46323993692) passed all 9 jobs on the WASM ABI implementation: workspace Rust tests, Clippy, no_std membership-core and wasm-bindgen ABI compilation for `wasm32-unknown-unknown`, Android JNI tests/lint/audit, Windows Native format/tests/Clippy, data-contract validation, P2P mutation-boundary check, TypeScript typecheck, regression tests, production build and required-check summary. PAKE Core run [46323993664](https://github.com/Connacri/Appointment/actions/runs/46323993664) passed and committed the generated lockfile.
-- Web Deploy run [46320786260](https://github.com/Connacri/Appointment/actions/runs/46320786260) passed. Production Release run [46320786136](https://github.com/Connacri/Appointment/actions/runs/46320786136) passed and published v1.2.70 artifacts.
-- The Rust membership envelope verifier, external `TrustedGenesisAnchor`, bounded structural DAG analyzer and pure deterministic historical membership evaluator live in `pake-core/membership-core` (`#![no_std]`, `alloc`). `appointment-pake-core` re-exports the API. `pake-core/membership-wasm` now exposes a bounded, versioned wasm-bindgen ABI with canonical request parsing, deterministic binary results, stable error codes and size limits. Native conformance tests, Clippy and WASM-target compilation pass. The TypeScript runtime loader/adapter and IndexedDB persistence integration are still open; ABI spec: [P2P_MEMBERSHIP_WASM_ABI.md](P2P_MEMBERSHIP_WASM_ABI.md).
-- **WASM feasibility audit:** the three membership modules are isolated from OS randomness, clocks, threads and synchronization in production code and are candidates for a `no_std + alloc` crate. The current `pake-core` crate root is not a safe direct WASM target: it also contains SPAKE2+ runtime code using `getrandom` `sys_rng`, `std::sync::{Arc, Mutex}`, `std::time::{Duration, Instant}` and PAKE dependencies configured with `std`. Extract the membership modules into a dedicated crate, preserve native API compatibility through re-exports, then add a bounded/versioned WASM ABI. Tracking issue: [#34](https://github.com/Connacri/Appointment/issues/34). This is source inspection, not a successful WASM build; no WASM target has yet been compiled.
-- Windows SQLite membership persistence is partially implemented in `windows-native/src/database_membership.rs`: independent anchor storage, immutable canonical event log, equivocation evidence, registry/conflict/evaluation projections, peer cursors, atomic inbound-page application and local signed-event append. Repository tests cover migration idempotence, actor-sequence forks, replay, cursor mismatch, malformed-page rollback, equivocation fail-closed behavior, anchor replacement rejection and SQLite reopen.
-- **IndexedDB membership parity is absent.** `src/db/indexedDb.ts` contains business P2P event storage and a legacy device-topology registry, but no membership anchor/event/equivocation/registry/conflict/evaluation/cursor stores or repository API. Tracking issue: [#33 — IndexedDB membership ledger parity](https://github.com/Connacri/Appointment/issues/33).
-- PAKE Rust core is linked to Windows and Android JNI. The versioned WASM ABI, lazy browser loader, strict TypeScript binary codec/adapter and production build pipeline now exist. Actual browser/WebView lazy-loader invocation, IndexedDB membership repository, app-level inviter/joiner workflow, durable platform signing-key providers, signed membership activation and authenticated Noise transport remain incomplete. Keep production topology gated to `SINGLE_DEVICE`.
-- The current P2P membership design contract is partly implemented on Windows only; it must not be described as complete SQLite/IndexedDB parity or production-ready multi-device membership.
-- The pure membership evaluator is extracted into `appointment-membership-core` (`no_std + alloc`) and exposed through a bounded/versioned `wasm-bindgen` ABI. Rust conformance tests and WASM-target compilation pass; generated browser bindings are built lazily into `public/wasm/membership` during production builds. Actual browser execution and TypeScript wire-response validation are still required.
-- CardLock importer/code coverage includes multiple buildings and rooms, but validation against the user's actual MDB remains outstanding. FloorCard codec tests exist; physical acceptance is pending. BuildingCard encoding/perimeter remains unverified. The 0x90 Special Card PIN is checked only by Appointment, not lock firmware, and must not be represented as a lock-enforced security feature. Emergency-card persistent-unlock behavior and new-hotel recommissioning require physical validation.
-- The ProUSB manufacturer/manual reconciliation and non-destructive MDB recovery procedures remain documented in [PROUSB_VENDOR_MANUAL_RECONCILIATION.md](PROUSB_VENDOR_MANUAL_RECONCILIATION.md) and [PROUSB_MDB_RECOVERY.md](PROUSB_MDB_RECOVERY.md).
+### 1.1 Current next work queue
 
-Useful links:
-- Repository: https://github.com/Connacri/Appointment
-- Current HEAD: https://github.com/Connacri/Appointment/commit/e46432ceb9abae81d9185c7d3875d4e83844d6a0
-- Source implementation commit: https://github.com/Connacri/Appointment/commit/a51e255ad45e61612aa445e5109d331ef3b7ee27
-- Quality Checks: https://github.com/Connacri/Appointment/actions/runs/46320786125
-- Web Deploy: https://github.com/Connacri/Appointment/actions/runs/46320786260
-- Production Release: https://github.com/Connacri/Appointment/actions/runs/46320786136
-- P2P membership contract: [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md)
-- WASM membership-core extraction and ABI integration: [issue #34](https://github.com/Connacri/Appointment/issues/34)
-- WASM wire contract: [P2P_MEMBERSHIP_WASM_ABI.md](P2P_MEMBERSHIP_WASM_ABI.md)
-- P2P implementation roadmap: [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md)
-- ProUSB specification: [PROUSB_SPECIFICATION.md](PROUSB_SPECIFICATION.md)
-- ProUSB vendor reconciliation: [PROUSB_VENDOR_MANUAL_RECONCILIATION.md](PROUSB_VENDOR_MANUAL_RECONCILIATION.md)
-- ProUSB MDB recovery: [PROUSB_MDB_RECOVERY.md](PROUSB_MDB_RECOVERY.md)
-- Normative data contract: [DATA_CONTRACT.md](DATA_CONTRACT.md)
-- Agent rules: [../AGENTS.md](../AGENTS.md)
+1. **P0 — Android legacy data migration proof:** [#35](https://github.com/Connacri/Appointment/issues/35). Verify the actual WebView origin on physical devices; prove a bounded, consistent export of all 20 IndexedDB stores; design the skipped-preparatory-release fallback; validate idempotent import, checksums, rollback and restore.
+2. **P0 — Native persistence contract:** [#36](https://github.com/Connacri/Appointment/issues/36). Select a maintained SQLite integration, map all 20 stores/indexes/transactions and align the implementation with [DATA_CONTRACT.md](DATA_CONTRACT.md). No production migration until #35 and #36 pass.
+3. **P1 — Isolated React Native target:** [#37](https://github.com/Connacri/Appointment/issues/37). Create `apps/android-native/`, pin toolchain and add a debug CI build while retaining the Capacitor release path. May progress in parallel, but no production data writes or cutover.
+4. **P1 — Native platform modules:** [#38](https://github.com/Connacri/Appointment/issues/38). React Native bridges for PAKE, LAN discovery, Android Keystore and membership JNI; USB Host only after encoder descriptor/protocol verification; native camera, files, print/share and lifecycle ports.
+5. **P2 — PMS UI parity:** [#39](https://github.com/Connacri/Appointment/issues/39). Port screens incrementally after the canonical UI skill is restored and domain/storage ports are stable. Preserve lazy route loading, virtualized lists, FR/EN/AR, RTL and durable-before-success semantics.
+6. **Independent P2P gate:** keep [#33](https://github.com/Connacri/Appointment/issues/33) open for IndexedDB membership-ledger parity and [#34](https://github.com/Connacri/Appointment/issues/34) for the reviewed no_std/WASM evaluator work until their own acceptance evidence is verified. No production multi-device activation.
+7. **CardLock hardware/data validation:** verify actual MDB building/room counts, FloorCard/BuildingCard, Emergency behavior, new-hotel recommissioning and rejection of old cards on physical locks. Do not claim Special Card PIN is enforced by lock firmware.
 
-## 1.1 Current next work queue
+### 1.2 React Native migration issue map
 
-1. **P0 — Web runtime integration:** the no_std extraction, bounded wasm-bindgen ABI, native wire conformance tests and WASM-target compilation are DONE and verified by Quality Checks run [46323993692](https://github.com/Connacri/Appointment/actions/runs/46323993692). Implement the TypeScript WASM loader/adapter, runtime response validation and cross-target fixture execution. Track in [issue #34](https://github.com/Connacri/Appointment/issues/34). Keep PAKE runtime and OS RNG outside WASM.
-2. **P0 — IndexedDB membership parity:** blocked on TypeScript runtime integration and cross-target conformance of the WASM ABI. Then implement establishment-scoped anchors, immutable event/equivocation log, deterministic evaluator integration, rebuildable registry/conflict/frontier projections and peer cursors in one atomic IndexedDB repository. Windows SQLite is the current reference implementation; do not duplicate or weaken its membership policy. Track in [issue #33](https://github.com/Connacri/Appointment/issues/33).
-2. **Device identity and pairing:** add Windows CNG/DPAPI and Android Keystore signing-key providers, then inviter/joiner orchestration with explicit approval.
-3. **Authenticated transport:** implement Noise framing, durable ACK/retry, reconnect and anti-entropy only after membership persistence is proven.
-4. **Business replication:** add domain-specific event handling for reservations, room inventory and finance. Preserve provisional/conflict states; never use LWW for critical records.
-5. **CardLock hardware validation:** test FloorCard and BuildingCard on two real buildings; verify Emergency persistent-unlock/clear behavior; test new-hotel recommissioning and rejection of old cards.
-6. **CardLock data recovery:** validate the import/recovery process against the actual MDB, compare all building/room counts, and test rollback on malformed or inconsistent source data.
-7. **Special Card:** do not present 0x90 as password-protected. A real lock-enforced credential requires firmware-level reverse engineering and physical validation.
+- [#35 — lossless IndexedDB export and in-place upgrade](https://github.com/Connacri/Appointment/issues/35)
+- [#36 — native SQLite persistence contract](https://github.com/Connacri/Appointment/issues/36)
+- [#37 — isolated React Native app and CI](https://github.com/Connacri/Appointment/issues/37)
+- [#38 — PAKE, LAN, Keystore, USB and camera native modules](https://github.com/Connacri/Appointment/issues/38)
+- [#39 — PMS screens and feature/data parity](https://github.com/Connacri/Appointment/issues/39)
 
 ## 2. Product and architecture decisions — do not silently change
 
 1. Product: Appointment PMS. Preserve the Appointment product naming.
-2. Platforms: Web, Android and Windows native.
-3. Web/Android local persistence: IndexedDB. Windows native persistence: SQLite with Rust.
+2. Platforms: Web, Android and Windows native. Android target is React Native; current shipping Android runtime remains Capacitor until cutover gates pass.
+3. Web local persistence: IndexedDB. Windows native persistence: SQLite with Rust. Android native persistence: SQLite is the candidate but remains unapproved pending issue #36; current Android remains on WebView IndexedDB.
 4. Offline-first: each installation must remain locally usable; no silent reset, destructive merge, fake workspace, phantom establishment/building/room, or loss of existing user data.
 5. P2P: coordinator-free and decentralized. No permanent or elected coordinator; no peer is globally authoritative. Replicate immutable events, never database files.
 6. Supabase: independent remote replica/backup and cross-device recovery path; it must not become a LAN coordinator. LAN P2P must not depend on Supabase being online.
