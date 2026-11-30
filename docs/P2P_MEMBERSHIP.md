@@ -1,6 +1,6 @@
 # Appointment P2P Membership — normative contract
 
-Status: **design baseline; implementation and independent security review pending**.
+Status: **normative protocol contract; substantial membership components implemented, end-to-end enrollment/transport and independent security review pending**.
 
 This document defines the trust boundary between LAN discovery, PAKE pairing and permission to replicate business events. It does not claim that membership is implemented merely because the PAKE exchange succeeds.
 
@@ -114,8 +114,9 @@ A stale peer must not be allowed to re-enroll using an old PIN, old grant, old a
 
 ## 8. Durable storage and platform parity
 
-- IndexedDB (Web/Android) and SQLite (Windows) persist the same canonical membership event bytes, signer set, causal frontier and derived registry.
-- Membership event append, registry projection update and peer membership cursor update are one local transaction.
+- IndexedDB is the current persistence adapter for Web and the shipping Capacitor/WebView Android runtime. Windows native uses SQLite. Both must persist identical canonical membership event bytes, signer set, causal frontier and derived registry.
+- The selected Android direction is React Native with native persistence, but the SQLite integration/contract is still gated by migration issues #35 and #36. Do not describe IndexedDB as the long-term React Native Android store or cut over before lossless migration proof.
+- A local membership append commits its event and derived projection atomically. An inbound membership page commits the event/equivocation evidence, evaluation projections and peer cursor atomically.
 - The registry projection is rebuildable from the immutable event log.
 - Membership events are replicated before business events for a newly admitted peer.
 - Supabase may store/backup the same immutable events, but is never a LAN coordinator and is not required for an already-authenticated LAN membership exchange.
@@ -157,3 +158,12 @@ Windows CNG provider specifics:
 - It creates P-256 ECDSA keys, sets the export policy to no private-key export before finalization, exports only `BCRYPT_ECCPUBLIC_BLOB`, and converts that to the protocol's 65-byte SEC1 point.
 - It hashes bounded canonical signing bytes with SHA-256, signs through `NCryptSignHash`, validates the 64-byte signature length and canonicalizes low-S using the shared P-256 signature implementation.
 - Windows tests create/reopen scoped CNG keys and verify signatures with the Rust P-256 verifier. These tests require the Windows CI runner and do not replace TPM/hardware attestation or independent review.
+
+
+## 10. Implementation status against current main — 2026-11-30
+
+Implemented components now present on `main` include the shared Rust `no_std + alloc` membership evaluator, bounded/versioned WASM ABI and lazy loader, canonical signed-event builder, Android Keystore and Windows CNG signing providers, and the IndexedDB v18 membership repository. PR #40 merged at `c20731ca26f003700e51ec0f5ada909b6db76579`.
+
+These components do not yet constitute the complete protocol sequence above. The following remain open: production Genesis bootstrap wiring; inviter/joiner PAKE orchestration and transcript/target-key binding; two-sided durable admission state machine; WebCrypto identity policy; authenticated encrypted peer transport; durable ACK/retry and anti-entropy; business-event replication; cross-platform physical-device and fault testing; independent cryptographic review.
+
+Platform persistence distinction: Web and the current shipping Capacitor Android app use IndexedDB; Windows native uses SQLite. React Native Android is the intended target, but its native SQLite persistence contract and lossless migration are not yet approved or implemented. Issues #35 and #36 gate that work. Keep production topology `SINGLE_DEVICE` until all independent P2P acceptance criteria pass.
