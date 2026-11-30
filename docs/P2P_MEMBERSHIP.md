@@ -140,14 +140,14 @@ Until all required gates pass, `MULTI_DEVICE` business mutations and production 
 
 The current Windows and Android implementations are native platform providers, not TypeScript key stores. Android is a native Capacitor plugin; Windows is a direct Rust CNG module:
 
-- Key container names/aliases are derived from SHA-256 over length-prefixed workspace and establishment IDs; raw scope identifiers are not embedded in names.
+- Windows CNG key container names are derived from SHA-256 over length-prefixed workspace, establishment and device IDs. Android aliases are derived from SHA-256 over length-prefixed workspace and establishment IDs and remain isolated by the app's per-device Android Keystore. Raw identifiers are not embedded in names.
 - Keys use `secp256r1` / P-256 and SHA-256. Android uses `PURPOSE_SIGN`; Windows CNG uses `ECDSA_P256` with private-key export explicitly disabled. Private keys remain in their platform provider and are never returned to JavaScript or the Windows UI.
 - Public keys are exported as the 65-byte uncompressed SEC1 point required by membership v1.
 - Android's DER ECDSA result and Windows CNG's fixed-width result are normalized to low-S 64-byte IEEE-P1363 before leaving the native provider.
 - The bridge accepts bounded canonical signing bytes (maximum 32 KiB). It does not accept or expose private-key bytes, PAKE PINs or session keys.
 - Android Keystore material is installation/device-bound; app uninstall, device reset or Keystore invalidation can make the key unavailable. Windows CNG material is scoped to the Windows user profile and may be unavailable after profile loss/reset. Restoration must use the separate authenticated recovery procedure, never silent key regeneration under an existing membership identity.
 
-This is a provider primitive only. The admission UI/orchestration, recovery-key lifecycle, Windows CNG provider, WebCrypto provider, shared platform signature vectors and independent security review remain release gates.
+This is a provider primitive only. The admission UI/orchestration, recovery-key lifecycle, WebCrypto provider, shared platform signature vectors, Android on-device instrumentation, physical mixed-platform tests and independent security review remain release gates.
 
 
 Windows CNG provider specifics:
