@@ -840,3 +840,21 @@ Implemented on `feature/p2p-indexeddb-membership-v18`:
 - Added a deterministic race test that blocks evaluation, mutates the trusted anchor before commit, then verifies the event is not persisted.
 - Repository tests cover replay idempotence, projection rebuild, cursor atomicity, equivocation fail-closed behavior, malformed pages, rejected local events, empty-page cursor handling, local actor sequence/previous-event linkage, unanchored-event refusal and database close/reopen durability.
 - CI on head `890f0e4e112a67302d570a27003c8fef2f78e9a5` passed Quality Checks `46381155341`, Android Native `46381155350`, Windows Native `46381155331` and Neon Preview `46381155398`. Keep `SINGLE_DEVICE`; this repository slice does not implement PAKE orchestration, authenticated transport, ACK/retry/anti-entropy or business-event convergence.
+
+
+## 2026-11-30 — Android Keystore membership signing provider
+
+Implemented on `feature/p2p-indexeddb-membership-v18`:
+- Added the native Capacitor `MembershipKey` plugin and TypeScript bridge. A scoped key alias is derived from SHA-256 of length-prefixed workspace/establishment identifiers.
+- The plugin provisions one P-256 `secp256r1` signing key per establishment scope in Android Keystore, validates the stored key parameters, and returns only the uncompressed 65-byte SEC1 public key.
+- Signing accepts only bounded canonical event bytes (1..32 KiB). Android DER ECDSA output is strictly parsed, range-checked, converted to 64-byte IEEE-P1363 and normalized to low-S to match the Rust membership envelope format.
+- Private-key bytes are never exported to JavaScript. The bridge exposes only public-key bytes and signatures. Android Keystore hardware backing is device-dependent and is not claimed.
+- Added unit tests for scope-separated aliases, SEC1 encoding, DER canonicality, scalar range and low-S conversion. Android CI now runs `testDebugUnitTest` before compiling the debug APK.
+
+Still open:
+- Windows CNG provider and WebCrypto non-extractable provider.
+- Shared Rust/Android/Windows/Web signature test vectors and on-device Android Keystore instrumentation tests.
+- Admission and recovery orchestration. A lost/unavailable Keystore key must not be silently regenerated for an existing membership identity.
+- Platform key lifecycle review, backup/recovery drill and independent cryptographic review.
+
+The Android provider is not yet wired into signed admission or the membership repository. Keep `SINGLE_DEVICE`; no multi-device business writes are enabled.
