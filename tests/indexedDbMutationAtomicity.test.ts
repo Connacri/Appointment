@@ -289,3 +289,31 @@ test('purchase-order dispatch actions await order persistence before changing se
   assert.match(panel, /await markOrderDispatched\(po, 'sms'\)/);
   assert.match(panel, /await handleCopyPoMessage\(po, activeOrderPreviewMessage\)/);
 });
+
+
+test('P2P inbound cursor and exact last-page receipt commit with the event transaction', () => {
+  const apply = methodBody(
+    'public async applyReceivedP2pBatch(',
+    'public async getP2pOutboundPage(',
+  );
+  assert.match(apply, /createStrictTransaction\([\s\S]*?'p2pPeerCursors'/);
+  assert.match(apply, /seenEventIds\.has\(event\.eventId\)/);
+  assert.match(apply, /lastPage:\s*\{/);
+  assert.match(apply, /expectedCursor:\s*batch\.expectedCursor/);
+  assert.match(apply, /nextCursor:\s*batch\.nextCursor/);
+  assert.match(apply, /eventIds:\s*batch\.events\.map\(\(event\) => event\.eventId\)/);
+  assert.match(apply, /waitForTransactionCompletion\(tx, 'applyReceivedP2pBatch'\)/);
+});
+
+test('lost-ACK replay requires the exact last committed cursor range and ordered event IDs', () => {
+  const replay = methodBody(
+    'public async isP2pInboundBatchAlreadyApplied(',
+    'public async applyReceivedP2pBatch(',
+  );
+  assert.match(replay, /stored\?\.lastPage\?\.expectedCursor !== batch\.expectedCursor/);
+  assert.match(replay, /stored\?\.lastPage\?\.nextCursor !== batch\.nextCursor/);
+  assert.match(replay, /committedIds\.length !== batch\.events\.length/);
+  assert.match(replay, /committedIds\.some\(\(eventId, index\) => eventId !== batch\.events\[index\]\.eventId\)/);
+  assert.match(replay, /mergeP2pEvents\(\[stored\], \[incoming\]\)/);
+  assert.match(replay, /waitForTransactionCompletion\(tx, 'isP2pInboundBatchAlreadyApplied'\)/);
+});
