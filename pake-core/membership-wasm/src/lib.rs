@@ -444,7 +444,9 @@ pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
         Err(error) => {
             let mut response = Writer::new(1).expect("fixed response header is bounded");
             response.u16(5).expect("fixed error code is bounded");
-            response.u16(membership_error_code(error) as u16).expect("fixed error detail is bounded");
+            response
+                .u16(membership_error_code(error) as u16)
+                .expect("fixed error detail is bounded");
             return response.bytes;
         }
     };
@@ -641,9 +643,8 @@ mod tests {
             cursor += 2 + length;
         }
         cursor += PUBLIC_KEY_LENGTH + 2;
-        let event_length = u32::from_be_bytes(
-            request[cursor..cursor + 4].try_into().unwrap(),
-        ) as usize;
+        let event_length =
+            u32::from_be_bytes(request[cursor..cursor + 4].try_into().unwrap()) as usize;
         let event_bytes = &request[cursor + 4..cursor + 4 + event_length];
         let signed = MembershipEvent::decode(event_bytes).unwrap();
         let unsigned = MembershipEvent::from_draft(signed.draft().clone()).unwrap();
