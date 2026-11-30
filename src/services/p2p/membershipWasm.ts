@@ -10,6 +10,7 @@ export const MEMBERSHIP_WASM_ABI_VERSION = 1;
 export interface MembershipWasmExports {
   membership_abi_version(): number;
   evaluate_membership(input: Uint8Array): Uint8Array;
+  inspect_membership_event(input: Uint8Array): Uint8Array;
 }
 
 interface GeneratedMembershipWasmModule extends MembershipWasmExports {
