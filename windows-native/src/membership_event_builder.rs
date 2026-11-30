@@ -31,9 +31,11 @@ pub fn build_local_membership_event(
     }
 
     let workspace_id = std::str::from_utf8(&draft.workspace_id)
-        .map_err(|_| "Membership workspace ID must be UTF-8 for the Windows CNG key scope.")?;
+        .map_err(|_| "Membership workspace ID must be UTF-8 for the Windows CNG key scope.")?
+        .to_owned();
     let establishment_id = std::str::from_utf8(&draft.establishment_id)
-        .map_err(|_| "Membership establishment ID must be UTF-8 for the Windows CNG key scope.")?;
+        .map_err(|_| "Membership establishment ID must be UTF-8 for the Windows CNG key scope.")?
+        .to_owned();
 
     let local_admin = administrator_keys
         .iter()
@@ -42,7 +44,7 @@ pub fn build_local_membership_event(
             "Local event actor is not in the active administrator key set.".to_string()
         })?;
     let local_public_key =
-        get_membership_public_key(workspace_id, establishment_id, local_device_key_id)?;
+        get_membership_public_key(&workspace_id, &establishment_id, local_device_key_id)?;
     if local_public_key != local_admin.public_key {
         return Err(
             "Local CNG public key does not match the trusted administrator snapshot.".into(),
@@ -67,8 +69,8 @@ pub fn build_local_membership_event(
         .signing_bytes()
         .map_err(|error| format!("{error:?}"))?;
     let local_signature = sign_membership_bytes(
-        workspace_id,
-        establishment_id,
+        &workspace_id,
+        &establishment_id,
         local_device_key_id,
         &signing_bytes,
     )?;
@@ -87,7 +89,7 @@ pub fn build_local_membership_event(
             "Genesis/recovery rotation draft is missing its recovery public key.".to_string()
         })?;
         let actual_recovery_key =
-            get_membership_public_key(workspace_id, establishment_id, recovery_key_id)?;
+            get_membership_public_key(&workspace_id, &establishment_id, recovery_key_id)?;
         if actual_recovery_key != expected_recovery_key {
             return Err("Recovery CNG public key does not match the event draft.".into());
         }
