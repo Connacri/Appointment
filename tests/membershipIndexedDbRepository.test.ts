@@ -67,7 +67,7 @@ async function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
-function fixture() {
+function fixture(evaluationGate?: () => Promise<void>) {
   let db: IDBDatabase;
   const inspect = async (bytes: Uint8Array): Promise<MembershipEventMetadataWire> => {
     const value = parseEnvelope(bytes);
@@ -84,6 +84,7 @@ function fixture() {
     if (request.canonicalEvents.length === 0) {
       throw new MembershipWasmProtocolError('Missing Genesis fixture', 7, 6);
     }
+    await evaluationGate?.();
     const ids = request.canonicalEvents.map((bytes) => eventId(parseEnvelope(bytes).id));
     const rejected = request.canonicalEvents
       .filter((bytes) => parseEnvelope(bytes).variant === 99)
@@ -128,6 +129,39 @@ async function provision(repository: MembershipIndexedDbRepository): Promise<voi
     workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, 'local_creation',
   );
 }
+
+test('trusted anchor mutation during WASM evaluation aborts the ledger commit', async (t) => {
+  let signalEvaluationStarted!: () => void;
+  let releaseEvaluation!: () => void;
+  const evaluationStarted = new Promise<void>((resolve) => { signalEvaluationStarted = resolve; });
+  const evaluationBlocked = new Promise<void>((resolve) => { releaseEvaluation = resolve; });
+  const { db, repository } = await fixture(async () => {
+    signalEvaluationStarted();
+    await evaluationBlocked;
+  });
+  t.after(() => db.close());
+  await provision(repository);
+
+  const append = repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(88),
+  );
+  await evaluationStarted;
+
+  const mutation = db.transaction('membershipAnchors', 'readwrite');
+  const completed = waitForTransactionCompletion(mutation, 'mutateTrustedAnchorInTest');
+  const store = mutation.objectStore('membershipAnchors');
+  const read = store.get([workspaceId, establishmentId]);
+  read.onsuccess = () => {
+    const current = read.result as { ownerPublicKey: Uint8Array };
+    store.put({ ...current, ownerPublicKey: new Uint8Array(65).fill(12) });
+  };
+  read.onerror = () => mutation.abort();
+  await completed;
+  releaseEvaluation();
+
+  await assert.rejects(append, /trusted membership anchor changed/i);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 0);
+});
 
 test('local append is durable, idempotent and projections rebuild from the immutable log', async (t) => {
   const { db, repository } = await fixture();
