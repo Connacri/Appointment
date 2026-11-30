@@ -87,6 +87,13 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
+      - name: Run Android unit tests
+        shell: bash
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew testDebugUnitTest --no-daemon --max-workers=2
+
       - name: Compile native Android APK
         shell: bash
         run: |
