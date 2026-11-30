@@ -663,7 +663,8 @@ mod tests {
     #[test]
     fn native_join_context_validation_binds_both_device_ids_and_frontier() {
         let binding = b"APPBIND1-workspace-establishment-frontier";
-        let context = PakeContext::generate(b"joining-device", b"inviting-device", binding).unwrap();
+        let context =
+            PakeContext::generate(b"joining-device", b"inviting-device", binding).unwrap();
         let wire = context.encode().unwrap();
 
         assert!(validate_expected_join_context(
@@ -684,13 +685,8 @@ mod tests {
             Some(PakeCoreError::InvalidContext)
         );
         assert_eq!(
-            validate_expected_join_context(
-                &wire,
-                b"joining-device",
-                b"other-inviter",
-                binding,
-            )
-            .err(),
+            validate_expected_join_context(&wire, b"joining-device", b"other-inviter", binding,)
+                .err(),
             Some(PakeCoreError::InvalidContext)
         );
         assert_eq!(
