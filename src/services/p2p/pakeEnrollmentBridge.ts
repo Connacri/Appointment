@@ -133,6 +133,9 @@ export async function startBoundPakeJoin(
   const result = await runtime.startJoin({
     pin: input.pin,
     contextWire: input.contextWireBase64,
+    joiningDeviceId: input.joiningDeviceId,
+    inviterDeviceId: input.inviterDeviceId,
+    bindingContext: encodeBase64(encodeEnrollmentBinding(input.binding)),
   });
   return { joinerHandle: result.joinerHandle, sharePBase64: result.shareP };
 }

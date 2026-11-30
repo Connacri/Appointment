@@ -58,8 +58,14 @@ function fakeRuntime() {
         contextWire: base64(contextWire(options.proverDeviceId, options.verifierDeviceId, bytes)),
       };
     },
-    startJoin: async () => {
+    startJoin: async (options: {
+      pin: string; contextWire: string; joiningDeviceId: string;
+      inviterDeviceId: string; bindingContext: string;
+    }) => {
       startJoinCalls += 1;
+      assert.equal(options.joiningDeviceId, 'joiner-1');
+      assert.equal(options.inviterDeviceId, 'inviter-1');
+      assert.equal(options.bindingContext, base64(encodeEnrollmentBinding(binding)));
       return { joinerHandle: 'joiner-handle', shareP: base64(new Uint8Array(65).fill(3)) };
     },
     startVerifier: async () => ({

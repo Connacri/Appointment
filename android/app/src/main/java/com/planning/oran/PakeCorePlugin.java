@@ -164,11 +164,18 @@ public final class PakeCorePlugin extends Plugin {
     public void startJoin(PluginCall call) {
         byte[] pin = null;
         try {
-            pin = pinBytes(call);
             byte[] contextWire = decodeBase64(
                 call, "contextWire", MAX_CONTEXT_WIRE_BYTES
             );
-            byte[] response = PakeCoreNative.nativeStartJoin(pin, contextWire);
+            byte[] idProver = identityBytes(call, "joiningDeviceId");
+            byte[] idVerifier = identityBytes(call, "inviterDeviceId");
+            byte[] bindingContext = decodeBase64(
+                call, "bindingContext", MAX_BINDING_CONTEXT_BYTES
+            );
+            pin = pinBytes(call);
+            byte[] response = PakeCoreNative.nativeStartJoin(
+                pin, contextWire, idProver, idVerifier, bindingContext
+            );
             ByteBuffer frame = requireFrame(
                 response,
                 HANDLE_BYTES + P256_POINT_BYTES,

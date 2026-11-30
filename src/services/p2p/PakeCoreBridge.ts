@@ -12,6 +12,10 @@ export interface PakeCorePlugin {
   startJoin(options: {
     pin: string;
     contextWire: string;
+    joiningDeviceId: string;
+    inviterDeviceId: string;
+    /** Base64-encoded APPBIND1 scope + current membership-frontier digest. */
+    bindingContext: string;
   }): Promise<{ joinerHandle: string; shareP: string }>;
 
   startVerifier(options: {

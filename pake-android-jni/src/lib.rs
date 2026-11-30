@@ -319,16 +319,36 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
     _class: JClass<'local>,
     pin_array: JByteArray<'local>,
     context_wire_array: JByteArray<'local>,
+    id_prover_array: JByteArray<'local>,
+    id_verifier_array: JByteArray<'local>,
+    binding_context_array: JByteArray<'local>,
 ) -> JByteArray<'local> {
     with_env_catching(unowned_env, |env| -> JniResult<_> {
         require_array_len(env, &pin_array, PIN_LENGTH, PIN_LENGTH)?;
         require_array_len(env, &context_wire_array, 1, MAX_CONTEXT_WIRE_LENGTH)?;
+        require_array_len(env, &id_prover_array, 1, MAX_IDENTITY_LENGTH)?;
+        require_array_len(env, &id_verifier_array, 1, MAX_IDENTITY_LENGTH)?;
+        require_array_len(
+            env,
+            &binding_context_array,
+            1,
+            MAX_BINDING_CONTEXT_LENGTH,
+        )?;
         ensure_handle_slot().map_err(|error| map_bridge_error(env, error))?;
 
-        let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
         let context_wire = env.convert_byte_array(&context_wire_array)?;
+        let id_prover = env.convert_byte_array(&id_prover_array)?;
+        let id_verifier = env.convert_byte_array(&id_verifier_array)?;
+        let binding_context = env.convert_byte_array(&binding_context_array)?;
         let context =
             PakeContext::decode(&context_wire).map_err(|error| map_core_error(env, error))?;
+        if context.id_prover() != id_prover.as_slice()
+            || context.id_verifier() != id_verifier.as_slice()
+            || context.binding_context() != binding_context.as_slice()
+        {
+            return Err(map_core_error(env, PakeCoreError::InvalidContext));
+        }
+        let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
         let (share_p, joiner) =
             PakeJoinerSession::start(&pin, &context).map_err(|error| map_core_error(env, error))?;
         let handle = insert_handle(NativeHandle::Joiner {

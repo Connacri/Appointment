@@ -14,7 +14,13 @@ final class PakeCoreNative {
         byte[] bindingContext
     );
 
-    static native byte[] nativeStartJoin(byte[] pin, byte[] contextWire);
+    static native byte[] nativeStartJoin(
+        byte[] pin,
+        byte[] contextWire,
+        byte[] idProver,
+        byte[] idVerifier,
+        byte[] bindingContext
+    );
 
     static native byte[] nativeStartVerifier(long inviteHandle, byte[] shareP);
 
