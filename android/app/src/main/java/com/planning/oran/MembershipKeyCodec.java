@@ -14,15 +14,20 @@ final class MembershipKeyCodec {
 
     private MembershipKeyCodec() {}
 
-    static String aliasForScope(String workspaceId, String establishmentId, String deviceId)
-        throws Exception {
+    static String aliasForScope(
+        String workspaceId,
+        String establishmentId,
+        String deviceId
+    ) throws Exception {
         byte[] workspace = workspaceId.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] establishment = establishmentId.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] device = deviceId.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if (workspace.length == 0 || workspace.length > 256
             || establishment.length == 0 || establishment.length > 256
             || device.length == 0 || device.length > 256) {
-            throw new IllegalArgumentException("Membership scope identifiers must contain 1..256 UTF-8 bytes");
+            throw new IllegalArgumentException(
+                "Membership workspace, establishment and device IDs must contain 1..256 UTF-8 bytes"
+            );
         }
 
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
