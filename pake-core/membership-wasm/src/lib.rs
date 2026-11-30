@@ -431,12 +431,18 @@ pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
             return response.bytes;
         }
     };
-    let canonical = match event.canonical_envelope_bytes() {
+    let canonical = match event.encode() {
         Ok(bytes) if bytes.as_slice() == input => bytes,
-        _ => {
+        Ok(_) => {
             let mut response = Writer::new(1).expect("fixed response header is bounded");
             response.u16(6).expect("fixed error code is bounded");
             response.u16(0).expect("fixed error detail is bounded");
+            return response.bytes;
+        }
+        Err(error) => {
+            let mut response = Writer::new(1).expect("fixed response header is bounded");
+            response.u16(5).expect("fixed error code is bounded");
+            response.u16(membership_error_code(error) as u16).expect("fixed error detail is bounded");
             return response.bytes;
         }
     };
