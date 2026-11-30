@@ -419,3 +419,67 @@ export function decodeMembershipEvaluationResponse(bytes: Uint8Array): Membershi
     frontierDigest,
   };
 }
+
+export interface MembershipEventMetadataWire {
+  eventId: Uint8Array;
+  kind: number;
+  workspaceId: Uint8Array;
+  establishmentId: Uint8Array;
+  actorDeviceId: Uint8Array;
+  actorSequence: bigint;
+  previousActorEventId?: Uint8Array;
+}
+
+/**
+ * Decode the Rust-owned canonical event metadata response. This is an indexing
+ * aid only; callers must still submit the complete event history to the Rust
+ * historical evaluator before granting membership or capabilities.
+ */
+export function decodeMembershipEventMetadataResponse(bytes: Uint8Array): MembershipEventMetadataWire {
+  const reader = new BinaryReader(bytes);
+  reader.expectMagic(RESPONSE_MAGIC);
+  const version = reader.u16();
+  if (version !== ABI_VERSION) {
+    throw new MembershipWasmProtocolError(`Unsupported membership WASM response ABI ${version}`);
+  }
+  const status = reader.u8();
+  if (status === 1) {
+    const code = reader.u16();
+    const detail = reader.u16();
+    reader.finish();
+    throw new MembershipWasmProtocolError(
+      `Membership event inspection rejected input (code ${code}, detail ${detail})`,
+      code,
+      detail,
+    );
+  }
+  if (status !== 0) {
+    throw new MembershipWasmProtocolError(`Unknown membership WASM response status ${status}`);
+  }
+  const eventId = reader.bytesFixed(EVENT_ID_BYTES);
+  const kind = reader.u8();
+  if (!Number.isInteger(kind) || kind < 1 || kind > 7) {
+    throw new MembershipWasmProtocolError(`Unknown membership event kind ${kind}`);
+  }
+  const workspaceId = reader.bytes16('workspace ID');
+  const establishmentId = reader.bytes16('establishment ID');
+  const actorDeviceId = reader.bytes16('actor device ID');
+  const actorSequence = reader.u64();
+  const hasPrevious = reader.u8();
+  if (hasPrevious !== 0 && hasPrevious !== 1) {
+    throw new MembershipWasmProtocolError('Invalid previous-event presence flag');
+  }
+  const previousActorEventId = hasPrevious === 1
+    ? reader.bytesFixed(EVENT_ID_BYTES)
+    : undefined;
+  reader.finish();
+  return {
+    eventId,
+    kind,
+    workspaceId,
+    establishmentId,
+    actorDeviceId,
+    actorSequence,
+    ...(previousActorEventId ? { previousActorEventId } : {}),
+  };
+}
