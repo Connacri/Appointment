@@ -89,7 +89,6 @@ pub struct P2pInboundBatch<'a> {
 pub struct AuthenticatedP2pInboundBatch<'a> {
     pub batch: P2pInboundBatch<'a>,
     pub establishment_id: &'a str,
-    pub local_node_id: &'a str,
     pub local_device_id: &'a [u8],
     pub peer_device_id: &'a [u8],
     pub local_public_key: &'a [u8; 65],
@@ -754,15 +753,11 @@ impl PmsDatabase {
         let batch = authenticated.batch;
         if authenticated.establishment_id.trim().is_empty()
             || authenticated.establishment_id.len() > 256
-            || authenticated.local_node_id.trim().is_empty()
-            || authenticated.local_node_id.len() > 128
             || authenticated.local_device_id.is_empty()
             || authenticated.local_device_id.len() > 256
             || authenticated.peer_device_id.is_empty()
             || authenticated.peer_device_id.len() > 256
             || authenticated.local_device_id == authenticated.peer_device_id
-            || authenticated.local_device_id != authenticated.local_node_id.as_bytes()
-            || authenticated.peer_device_id != batch.peer_id.as_bytes()
         {
             return Err("invalid authenticated P2P membership identity".into());
         }
@@ -3064,8 +3059,7 @@ mod tests {
                     events: std::slice::from_ref(&event),
                 },
                 establishment_id: "hotel",
-                local_node_id: "local-device",
-                local_device_id: b"local-device",
+                    local_device_id: b"local-device",
                 peer_device_id: b"node-b",
                 local_public_key: &local_key,
                 peer_public_key: &peer_key,
@@ -3116,7 +3110,6 @@ mod tests {
                 events: std::slice::from_ref(&event),
             },
             establishment_id: "hotel",
-            local_node_id: "local-device",
             local_device_id: b"local-device",
             peer_device_id: b"node-b",
             local_public_key: &local_key,
@@ -3174,8 +3167,7 @@ mod tests {
                     events: std::slice::from_ref(&event),
                 },
                 establishment_id: "hotel",
-                local_node_id: "local-device",
-                local_device_id: b"local-device",
+                    local_device_id: b"local-device",
                 peer_device_id: b"node-b",
                 local_public_key: local_pin,
                 peer_public_key: peer_pin,
