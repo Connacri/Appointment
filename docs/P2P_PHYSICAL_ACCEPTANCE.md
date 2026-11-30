@@ -136,7 +136,7 @@ The following builds are reproducible CI artifacts only. They do not satisfy any
 
 - Candidate commit: `4512a25e361bfabf7ec3c2aeb6b6498f03e49e88`
 - [Quality Checks, run 2010](https://github.com/Connacri/Appointment/actions/runs/46534392200): all required jobs passed, including regression tests, TypeScript, production build, Android JNI, Rust PAKE, Windows SQLite/P2P tests and Clippy.
-- [Android Native (Capacitor), run 436](https://github.com/Connacri/Appointment/actions/runs/46534392262): debug APK compilation and Android unit tests passed.
+- [Android Native (Capacitor), run 434](https://github.com/Connacri/Appointment/actions/runs/46534392262): debug APK compilation and Android unit tests passed.
 - Artifact: `appointment-android-debug.zip`, ID `15434170353`, expiry 2026-12-14T23:14:28Z.
 - ZIP SHA-256: `2f507b96f4b0cb96318bc6e4667577dfe21a4b4dd94e202642de6994386499e2`
 - APK SHA-256: `e4e04d6b3aa65b5d871c7658255055a21c2dd203f0c6068bfd16e40b6f40ec7a`
