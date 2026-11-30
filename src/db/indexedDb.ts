@@ -1284,7 +1284,7 @@ class IndexedDbStore {
     }
     await this.openStore();
     if (!this.idb) throw new Error('P2P inbound cursor requires IndexedDB.');
-    const tx = this.createStrictTransaction(['p2pPeerCursors'], 'readonly');
+    const tx = this.idb.transaction(['p2pPeerCursors'], 'readonly');
     const completion = waitForTransactionCompletion(tx, 'getP2pPeerCursor');
     const request = tx.objectStore('p2pPeerCursors').get([workspaceId, peerId]);
     const cursor = await new Promise<number>((resolve, reject) => {
@@ -1334,7 +1334,7 @@ class IndexedDbStore {
 
     await this.openStore();
     if (!this.idb) throw new Error('P2P replay verification requires IndexedDB.');
-    const tx = this.createStrictTransaction(['p2pPeerCursors', 'p2pEvents'], 'readonly');
+    const tx = this.idb.transaction(['p2pPeerCursors', 'p2pEvents'], 'readonly');
     let matches = false;
     let finished = false;
     const finish = (value: boolean): void => {
