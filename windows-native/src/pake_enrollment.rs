@@ -26,7 +26,7 @@ const SESSION_KEY_TTL: Duration = Duration::from_secs(300);
 pub struct EnrollmentBinding {
     pub workspace_id: String,
     pub establishment_id: String,
-    pub membership_epoch: u64,
+    pub membership_frontier_digest: [u8; 32],
 }
 
 impl EnrollmentBinding {
@@ -35,19 +35,18 @@ impl EnrollmentBinding {
             || self.establishment_id.trim().is_empty()
             || self.workspace_id.len() > MAX_SCOPE_ID_LENGTH
             || self.establishment_id.len() > MAX_SCOPE_ID_LENGTH
-            || self.membership_epoch == 0
         {
-            return Err("Invalid workspace, establishment or membership epoch.".into());
+            return Err("Invalid workspace, establishment or membership frontier digest.".into());
         }
         let workspace = self.workspace_id.as_bytes();
         let establishment = self.establishment_id.as_bytes();
-        let mut output = Vec::with_capacity(8 + 2 + workspace.len() + 2 + establishment.len() + 8);
+        let mut output = Vec::with_capacity(8 + 2 + workspace.len() + 2 + establishment.len() + 32);
         output.extend_from_slice(BINDING_MAGIC);
         output.extend_from_slice(&(workspace.len() as u16).to_be_bytes());
         output.extend_from_slice(workspace);
         output.extend_from_slice(&(establishment.len() as u16).to_be_bytes());
         output.extend_from_slice(establishment);
-        output.extend_from_slice(&self.membership_epoch.to_be_bytes());
+        output.extend_from_slice(&self.membership_frontier_digest);
         if output.len() > MAX_BINDING_CONTEXT_LENGTH {
             return Err("Enrollment binding exceeds the PAKE context limit.".into());
         }
@@ -403,7 +402,7 @@ mod tests {
         EnrollmentBinding {
             workspace_id: "workspace-1".into(),
             establishment_id: "hotel-1".into(),
-            membership_epoch: 7,
+            membership_frontier_digest: [7; 32],
         }
     }
 
@@ -482,7 +481,19 @@ mod tests {
     }
 
     #[test]
-    fn joining_device_rejects_wrong_establishment_or_epoch_before_crypto() {
+    fn enrollment_binding_uses_the_shared_frontier_digest_wire_format() {
+        let encoded = binding().encode().unwrap();
+        let mut expected = b"APPBIND1".to_vec();
+        expected.extend_from_slice(&11u16.to_be_bytes());
+        expected.extend_from_slice(b"workspace-1");
+        expected.extend_from_slice(&7u16.to_be_bytes());
+        expected.extend_from_slice(b"hotel-1");
+        expected.extend_from_slice(&[7; 32]);
+        assert_eq!(encoded, expected);
+    }
+
+    #[test]
+    fn joining_device_rejects_wrong_establishment_or_frontier_before_crypto() {
         let mut inviter = WindowsPakeEnrollment::new();
         let offer = inviter
             .create_invite(b"0123456789", "joiner", "inviter", &binding())
@@ -500,7 +511,7 @@ mod tests {
             )
             .is_err());
         wrong_scope.establishment_id = "hotel-1".into();
-        wrong_scope.membership_epoch += 1;
+        wrong_scope.membership_frontier_digest[0] ^= 1;
         assert!(joiner
             .start_join(
                 b"0123456789",

@@ -5,7 +5,7 @@ export interface PakeCorePlugin {
     pin: string;
     proverDeviceId: string;
     verifierDeviceId: string;
-    /** Base64-encoded canonical workspace/establishment binding digest. */
+    /** Base64-encoded APPBIND1 scope + current membership-frontier digest. */
     bindingContext: string;
   }): Promise<{ inviteHandle: string; contextWire: string }>;
 
