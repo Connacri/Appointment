@@ -109,6 +109,7 @@ export interface P2pReplicationRepository {
     localMembershipDeviceId: string;
     peerMembershipDeviceId: string;
     membershipEpoch: number;
+    localPublicKeyFingerprint: string;
     peerPublicKeyFingerprint: string;
     expectedCursor: number;
     nextCursor: number;
@@ -348,6 +349,7 @@ export async function replicateP2pSession(
         localMembershipDeviceId: session.localMembershipDeviceId,
         peerMembershipDeviceId: session.peerMembershipDeviceId,
         membershipEpoch: session.membershipEpoch,
+        localPublicKeyFingerprint: session.localPublicKeyFingerprint,
         peerPublicKeyFingerprint: session.publicKeyFingerprint,
         expectedCursor: page.expectedCursor,
         nextCursor: page.nextCursor,
