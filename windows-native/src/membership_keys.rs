@@ -12,6 +12,7 @@ type NcryptHandle = usize;
 type SecurityStatus = i32;
 
 const NTE_NOT_FOUND: SecurityStatus = 0x8009_0011u32 as i32;
+const NTE_BAD_KEYSET: SecurityStatus = 0x8009_0016u32 as i32;
 const NTE_EXISTS: SecurityStatus = 0x8009_000Fu32 as i32;
 const BCRYPT_ECCPUBLIC_BLOB: &str = "ECCPUBLICBLOB";
 const BCRYPT_ECDSA_PUBLIC_P256_MAGIC: u32 = 0x3153_4345;
@@ -186,7 +187,7 @@ fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String
         }
         return Ok(Key(key));
     }
-    if opened != NTE_NOT_FOUND {
+    if opened != NTE_NOT_FOUND && opened != NTE_BAD_KEYSET {
         return Err(status("Opening the Windows membership signing key", opened));
     }
 
