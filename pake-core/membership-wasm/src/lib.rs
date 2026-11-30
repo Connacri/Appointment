@@ -427,7 +427,9 @@ pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
         Err(error) => {
             let mut response = Writer::new(1).expect("fixed response header is bounded");
             response.u16(5).expect("fixed error code is bounded");
-            response.u16(membership_error_code(error) as u16).expect("fixed error detail is bounded");
+            response
+                .u16(membership_error_code(error) as u16)
+                .expect("fixed error detail is bounded");
             return response.bytes;
         }
     };
@@ -449,12 +451,22 @@ pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
     let _ = canonical;
     let draft = event.draft();
     let mut writer = Writer::new(0).expect("fixed response header is bounded");
-    writer.put(&event.event_id()[..]).expect("event ID is bounded");
+    writer
+        .put(&event.event_id()[..])
+        .expect("event ID is bounded");
     writer.u8(draft.kind as u8).expect("event kind is bounded");
-    writer.bytes16(&draft.workspace_id).expect("validated workspace ID is bounded");
-    writer.bytes16(&draft.establishment_id).expect("validated establishment ID is bounded");
-    writer.bytes16(&draft.actor_device_id).expect("validated actor ID is bounded");
-    writer.u64(draft.actor_sequence).expect("actor sequence is bounded");
+    writer
+        .bytes16(&draft.workspace_id)
+        .expect("validated workspace ID is bounded");
+    writer
+        .bytes16(&draft.establishment_id)
+        .expect("validated establishment ID is bounded");
+    writer
+        .bytes16(&draft.actor_device_id)
+        .expect("validated actor ID is bounded");
+    writer
+        .u64(draft.actor_sequence)
+        .expect("actor sequence is bounded");
     match draft.previous_actor_event_id {
         Some(previous) => {
             writer.u8(1).expect("presence flag is bounded");
@@ -588,9 +600,8 @@ mod tests {
             cursor += 2 + length;
         }
         cursor += PUBLIC_KEY_LENGTH + 2;
-        let event_length = u32::from_be_bytes(
-            request[cursor..cursor + 4].try_into().unwrap(),
-        ) as usize;
+        let event_length =
+            u32::from_be_bytes(request[cursor..cursor + 4].try_into().unwrap()) as usize;
         let event_bytes = &request[cursor + 4..cursor + 4 + event_length];
         let event = MembershipEvent::decode(event_bytes).unwrap();
         let response = inspect_membership_event(event_bytes);
