@@ -6,11 +6,14 @@ the wire contract for the TypeScript adapter. It does not enable production P2P.
 
 ## Runtime boundary
 
-The package exports two JavaScript functions through wasm-bindgen:
+The package exports three JavaScript functions through wasm-bindgen:
 
 - `membership_abi_version(): number` — returns `1`.
 - `evaluate_membership(input: Uint8Array): Uint8Array` — evaluates one bounded
   membership history and returns a versioned binary response.
+- `inspect_membership_event(input: Uint8Array): Uint8Array` — decodes one canonical
+  event envelope and returns immutable identity/actor-chain metadata for persistence
+  indexes. It does not verify historical administrator authorization.
 
 The wrapper calls `appointment-membership-core` directly. It does not contain a
 TypeScript or JavaScript authorization policy. It has no database, network, clock,
@@ -108,6 +111,28 @@ The fields below appear in this exact order:
 A frontier is already sorted by device ID in the Rust evaluator output.
 Registry and conflict projections are derived data; the immutable event log remains
 the source of truth in persistence adapters.
+
+### Canonical event metadata inspection
+
+`inspect_membership_event` accepts exactly one complete canonical signed event
+envelope as input (maximum 32 KiB). It decodes the envelope in Rust and requires
+`canonical_envelope_bytes()` to match the input byte-for-byte. The successful
+body uses the same response header and magic (`APPMWRO1`, ABI 1, status 0), followed by:
+
+1. Event ID: 32 bytes.
+2. Event kind: `u8` (1 Genesis, 2 AdmitDevice, 3 RevokeDevice, 4 ChangeRole,
+   5 AddAdmin, 6 RemoveAdmin, 7 RotateRecovery).
+3. Workspace ID: `u16 length + bytes`.
+4. Establishment ID: `u16 length + bytes`.
+5. Actor device ID: `u16 length + bytes`.
+6. Actor sequence: `u64`.
+7. Previous-actor-event presence: `u8` (0 absent, 1 present), followed by
+   the 32-byte previous event ID when present.
+
+Errors use the standard error response body above. This metadata is untrusted
+indexing input until the complete event history is accepted by
+`evaluate_membership`. It must never be used to authorize a device or grant a
+capability by itself.
 
 ### Stable pending reason codes
 
