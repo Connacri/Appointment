@@ -317,3 +317,19 @@ test('lost-ACK replay requires the exact last committed cursor range and ordered
   assert.match(replay, /mergeP2pEvents\(\[stored\], \[incoming\]\)/);
   assert.match(replay, /waitForTransactionCompletion\(tx, 'isP2pInboundBatchAlreadyApplied'\)/);
 });
+
+
+test('P2P inbound commits are fenced by the current multi-device registry inside the same transaction', () => {
+  const body = methodBody(
+    'public async applyReceivedP2pBatch(',
+    'public async resolveP2pBookingConflict(',
+  );
+  assert.match(body, /createStrictTransaction\([\s\S]*?'p2pMeta'/);
+  assert.match(body, /deviceRegistry:\$\{batch\.workspaceId\}:\$\{batch\.establishmentId\}/);
+  assert.match(body, /deviceRegistryInitialized:\$\{batch\.workspaceId\}:\$\{batch\.establishmentId\}/);
+  assert.match(body, /storedRegistry\.deploymentMode !== 'MULTI_DEVICE'/);
+  assert.match(body, /storedRegistry\.epoch !== batch\.membershipEpoch/);
+  assert.match(body, /localDevice\.authorization !== 'active'/);
+  assert.match(body, /peer\.authorization !== 'active'/);
+  assert.match(body, /peer\.publicKeyFingerprint !== batch\.peerPublicKeyFingerprint/);
+});
