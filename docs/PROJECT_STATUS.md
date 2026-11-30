@@ -523,3 +523,11 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - The provider exports only the SEC1 public point and produces bounded SHA-256 ECDSA signatures normalized to low-S IEEE-P1363. Provisioning is explicit; signing opens an existing key only and cannot silently regenerate a missing identity. Windows CI tests reopen the persistent key and verify signatures through the Rust P-256 verifier.
 - This is software KSP storage protected by the Windows user profile; TPM hardware backing is not asserted. Key loss/profile reset requires authenticated recovery and must not silently create a replacement identity.
 - Windows and Android native key providers are now present as primitives. WebCrypto, cross-platform signature vectors, Android on-device instrumentation, signed Genesis/admission integration, recovery orchestration and independent review remain open. Keep `SINGLE_DEVICE`.
+
+
+### 2026-11-30 — Native membership key provider CI verified
+
+- Quality Checks run [46384743926](https://github.com/Connacri/Appointment/actions/runs/46384743926) passed all required jobs.
+- Windows Native run [46384743931](https://github.com/Connacri/Appointment/actions/runs/46384743931) passed Rust format, 128+ native tests (including CNG membership signer), Clippy, release executable and installer build.
+- Android Native run [46384743920](https://github.com/Connacri/Appointment/actions/runs/46384743920) passed Android unit tests and debug APK compilation/upload.
+- No physical Android Keystore test, cross-platform live signature vector, signed Genesis/admission flow, recovery drill or transport test has been completed. Keep `SINGLE_DEVICE`.
