@@ -120,7 +120,9 @@ Until then: keep production `SINGLE_DEVICE`; keep PR #44 draft/unmerged; do not 
 
 ## 9. CI build evidence (not physical acceptance)
 
-The following build is retained only as a reproducible candidate artifact. It does not satisfy any hardware, interoperability, security or business-invariant test above.
+The following builds are reproducible CI artifacts only. They do not satisfy any hardware, interoperability, security or business-invariant test above.
+
+### Earlier candidate
 
 - Workflow: [Android Native (Capacitor), run 428](https://github.com/Connacri/Appointment/actions/runs/46533255903)
 - Quality workflow: [Quality Checks, run 2004](https://github.com/Connacri/Appointment/actions/runs/46533256018)
@@ -128,9 +130,18 @@ The following build is retained only as a reproducible candidate artifact. It do
 - Artifact: `appointment-android-debug.zip` (contains `app-debug.apk`)
 - ZIP SHA-256: `f156496ff337f662a782d4a5c23be0ce5b42538cf3d168487902cc4689ea5a67`
 - APK SHA-256: `9e6b10b55af438311bc7c4fc5b658f45ae29f7088d237ae91e90a9b16ed70090`
-- Artifact ID: `15431789855`; expires 2026-12-14T23:08:02Z.
+- Artifact ID: `15431789855`; expiry 2026-12-14T23:08:02Z.
 
-The workflow completed successfully, including TypeScript production build, Capacitor sync, Android unit tests, debug APK compilation and artifact upload. This is a debug artifact, not a signed release candidate. It has not been installed or exercised on a physical Android device and must not be used as evidence for HW-01..HW-04.
+### Latest authenticated-session fence candidate
+
+- Candidate commit: `4512a25e361bfabf7ec3c2aeb6b6498f03e49e88`
+- [Quality Checks, run 2010](https://github.com/Connacri/Appointment/actions/runs/46534392200): all required jobs passed, including regression tests, TypeScript, production build, Android JNI, Rust PAKE, Windows SQLite/P2P tests and Clippy.
+- [Android Native (Capacitor), run 436](https://github.com/Connacri/Appointment/actions/runs/46534392262): debug APK compilation and Android unit tests passed.
+- Artifact: `appointment-android-debug.zip`, ID `15434170353`, expiry 2026-12-14T23:14:28Z.
+- ZIP SHA-256: `2f507b96f4b0cb96318bc6e4667577dfe21a4b4dd94e202642de6994386499e2`
+- APK SHA-256: `e4e04d6b3aa65b5d871c7658255055a21c2dd203f0c6068bfd16e40b6f40ec7a`
+
+This build verifies compilation and automated tests for the candidate source. It is a debug artifact, not a signed release candidate. It has not been installed or exercised on physical Android hardware and must not be used as evidence for HW-01..HW-04. The session contract still has no production TLS/Noise socket adapter, and the CI result does not validate cryptographic peer authentication or physical network behavior.
 
 ## 10. Execution log
 
