@@ -46,5 +46,14 @@ test('v18 creates the complete establishment-scoped membership ledger additively
   assert.ok(dbSource.includes("keyPath: ['workspaceId', 'establishmentId', 'eventId']"));
   assert.match(dbSource, /workspaceActorSequence/);
   assert.match(dbSource, /workspaceEvent/);
+  assert.match(
+    dbSource,
+    /keyPath: \['workspaceId', 'establishmentId', 'eventId', 'observedEnvelopeHash'\]/,
+  );
+  assert.match(dbSource, /Deterministic identity makes retries idempotent/);
+  assert.doesNotMatch(
+    dbSource,
+    /createObjectStore\('membershipEventEquivocations',[\s\S]*?autoIncrement: true/,
+  );
   assert.match(dbSource, /Private keys and PAKE material/);
 });
