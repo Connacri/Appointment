@@ -15,17 +15,22 @@
 //! transport state. Input and output sizes are bounded before returning to JavaScript.
 
 use appointment_membership_core::{
-    evaluate_membership_history, AdministratorMembershipFork, DisputedMembershipEvent,
-    EvaluatedRejectedMembershipEvent, ForkedMembershipDependency, MembershipDeviceRecord,
-    MembershipDeviceStatus, MembershipError, MembershipEvaluation, MembershipEvaluationError,
-    MembershipEvent, MembershipFrontierEntry, MembershipLedgerError, MembershipPendingReason,
-    MembershipRejectionReason, PendingMembershipEvent, TrustedGenesisAnchor,
-    MAX_MEMBERSHIP_EVENT_LENGTH, MAX_MEMBERSHIP_ID_LENGTH, MAX_MEMBERSHIP_LEDGER_EVENTS,
+    evaluate_membership_history, membership_admin_set_digest, required_membership_signatures,
+    AdministratorMembershipFork, DisputedMembershipEvent, EvaluatedRejectedMembershipEvent,
+    ForkedMembershipDependency, MembershipDeviceRecord, MembershipDeviceStatus, MembershipError,
+    MembershipEvaluation, MembershipEvaluationError, MembershipEvent, MembershipEventDraft,
+    MembershipEventKind, MembershipFrontierEntry, MembershipLedgerError, MembershipPendingReason,
+    MembershipRejectionReason, MembershipRole, PendingMembershipEvent, TrustedGenesisAnchor,
+    TrustedMembershipKey, MAX_MEMBERSHIP_EVENT_LENGTH, MAX_MEMBERSHIP_FRONTIER_ENTRIES,
+    MAX_MEMBERSHIP_ID_LENGTH, MAX_MEMBERSHIP_LEDGER_EVENTS, MAX_MEMBERSHIP_REASON_LENGTH,
+    MAX_MEMBERSHIP_SIGNATURES, MEMBERSHIP_PUBLIC_KEY_LENGTH, MEMBERSHIP_SIGNATURE_LENGTH,
 };
 use wasm_bindgen::prelude::*;
 
 const REQUEST_MAGIC: &[u8; 8] = b"APPMWAS1";
 const RESPONSE_MAGIC: &[u8; 8] = b"APPMWRO1";
+const EVENT_BUILD_REQUEST_MAGIC: &[u8; 8] = b"APPMEVT1";
+const EVENT_BUILD_RESPONSE_MAGIC: &[u8; 8] = b"APPMEVR1";
 const ABI_VERSION: u16 = 1;
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
@@ -67,6 +72,10 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 
+    fn u8(&mut self) -> Result<u8, AbiError> {
+        Ok(self.take(1)?[0])
+    }
+
     fn u16(&mut self) -> Result<u16, AbiError> {
         let bytes: [u8; 2] = self
             .take(2)?
@@ -83,9 +92,25 @@ impl<'a> Reader<'a> {
         Ok(u32::from_be_bytes(bytes))
     }
 
+    fn u64(&mut self) -> Result<u64, AbiError> {
+        let bytes: [u8; 8] = self
+            .take(8)?
+            .try_into()
+            .map_err(|_| AbiError::InvalidInput)?;
+        Ok(u64::from_be_bytes(bytes))
+    }
+
     fn bytes16(&mut self, maximum: usize) -> Result<&'a [u8], AbiError> {
         let length = self.u16()? as usize;
         if length == 0 || length > maximum {
+            return Err(AbiError::InvalidInput);
+        }
+        self.take(length)
+    }
+
+    fn bytes16_allow_empty(&mut self, maximum: usize) -> Result<&'a [u8], AbiError> {
+        let length = self.u16()? as usize;
+        if length > maximum {
             return Err(AbiError::InvalidInput);
         }
         self.take(length)
@@ -104,6 +129,14 @@ impl Writer {
     fn new(status: u8) -> Result<Self, AbiError> {
         let mut writer = Self { bytes: Vec::new() };
         writer.put(RESPONSE_MAGIC)?;
+        writer.u16(ABI_VERSION)?;
+        writer.u8(status)?;
+        Ok(writer)
+    }
+
+    fn new_event(status: u8) -> Result<Self, AbiError> {
+        let mut writer = Self { bytes: Vec::new() };
+        writer.put(EVENT_BUILD_RESPONSE_MAGIC)?;
         writer.u16(ABI_VERSION)?;
         writer.u8(status)?;
         Ok(writer)
@@ -474,6 +507,266 @@ pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
             writer.put(&previous).expect("previous event ID is bounded");
         }
         None => writer.u8(0).expect("presence flag is bounded"),
+    }
+    writer.bytes
+}
+
+/// Parse the Rust-owned event-builder request and construct its validated draft.
+///
+/// Request format: `APPMEVT1`, u16 version, u8 mode (1 prepare / 2 finalize),
+/// canonical draft fields, then the complete active administrator key set.
+/// Finalize mode additionally carries an optional recovery proof and sorted
+/// signer-ID/signature pairs. The administrator-set digest is computed in Rust.
+fn parse_event_build_request(
+    input: &[u8],
+    expected_mode: u8,
+) -> Result<(MembershipEvent, Vec<TrustedMembershipKey>), AbiError> {
+    if input.len() > MAX_REQUEST_BYTES {
+        return Err(AbiError::InputTooLarge);
+    }
+    let mut reader = Reader::new(input);
+    if reader.take(EVENT_BUILD_REQUEST_MAGIC.len())? != EVENT_BUILD_REQUEST_MAGIC {
+        return Err(AbiError::InvalidInput);
+    }
+    if reader.u16()? != ABI_VERSION {
+        return Err(AbiError::UnsupportedVersion);
+    }
+    if reader.u8()? != expected_mode {
+        return Err(AbiError::InvalidInput);
+    }
+
+    let kind = MembershipEventKind::try_from(reader.u8()?).map_err(AbiError::InvalidEvent)?;
+    let workspace_id = reader.bytes16(MAX_MEMBERSHIP_ID_LENGTH)?.to_vec();
+    let establishment_id = reader.bytes16(MAX_MEMBERSHIP_ID_LENGTH)?.to_vec();
+    let actor_device_id = reader.bytes16(MAX_MEMBERSHIP_ID_LENGTH)?.to_vec();
+    let actor_sequence = reader.u64()?;
+    let previous_actor_event_id = match reader.u8()? {
+        0 => None,
+        1 => {
+            let mut value = [0u8; EVENT_ID_LENGTH];
+            value.copy_from_slice(reader.take(EVENT_ID_LENGTH)?);
+            Some(value)
+        }
+        _ => return Err(AbiError::InvalidInput),
+    };
+
+    let frontier_count = reader.u16()? as usize;
+    if frontier_count > MAX_MEMBERSHIP_FRONTIER_ENTRIES {
+        return Err(AbiError::InvalidInput);
+    }
+    let mut causal_frontier = Vec::with_capacity(frontier_count);
+    for _ in 0..frontier_count {
+        causal_frontier.push(MembershipFrontierEntry {
+            device_id: reader.bytes16(MAX_MEMBERSHIP_ID_LENGTH)?.to_vec(),
+            sequence: reader.u64()?,
+        });
+    }
+
+    let target_device_id = reader.bytes16(MAX_MEMBERSHIP_ID_LENGTH)?.to_vec();
+    let target_public_key = match reader.u8()? {
+        0 => None,
+        1 => {
+            let mut value = [0u8; MEMBERSHIP_PUBLIC_KEY_LENGTH];
+            value.copy_from_slice(reader.take(MEMBERSHIP_PUBLIC_KEY_LENGTH)?);
+            Some(value)
+        }
+        _ => return Err(AbiError::InvalidInput),
+    };
+    let recovery_public_key = match reader.u8()? {
+        0 => None,
+        1 => {
+            let mut value = [0u8; MEMBERSHIP_PUBLIC_KEY_LENGTH];
+            value.copy_from_slice(reader.take(MEMBERSHIP_PUBLIC_KEY_LENGTH)?);
+            Some(value)
+        }
+        _ => return Err(AbiError::InvalidInput),
+    };
+    let role = match reader.u8()? {
+        0 => None,
+        value @ 1..=3 => Some(
+            MembershipRole::try_from(value - 1).map_err(AbiError::InvalidEvent)?,
+        ),
+        _ => return Err(AbiError::InvalidInput),
+    };
+    let capabilities = reader.u64()?;
+    let pake_transcript_hash = match reader.u8()? {
+        0 => None,
+        1 => {
+            let mut value = [0u8; EVENT_ID_LENGTH];
+            value.copy_from_slice(reader.take(EVENT_ID_LENGTH)?);
+            Some(value)
+        }
+        _ => return Err(AbiError::InvalidInput),
+    };
+    let issued_at_ms = reader.u64()?;
+    let reason = reader
+        .bytes16_allow_empty(MAX_MEMBERSHIP_REASON_LENGTH)?
+        .to_vec();
+
+    let admin_count = reader.u16()? as usize;
+    if admin_count == 0 || admin_count > MAX_MEMBERSHIP_SIGNATURES {
+        return Err(AbiError::InvalidInput);
+    }
+    let mut admin_keys = Vec::with_capacity(admin_count);
+    for _ in 0..admin_count {
+        let device_id = reader.bytes16(MAX_MEMBERSHIP_ID_LENGTH)?.to_vec();
+        let mut public_key = [0u8; MEMBERSHIP_PUBLIC_KEY_LENGTH];
+        public_key.copy_from_slice(reader.take(MEMBERSHIP_PUBLIC_KEY_LENGTH)?);
+        admin_keys.push(TrustedMembershipKey { device_id, public_key });
+    }
+    if !admin_keys.iter().any(|key| key.device_id == actor_device_id) {
+        return Err(AbiError::InvalidEvent(MembershipError::UnknownSigner));
+    }
+    let admin_set_digest = membership_admin_set_digest(&admin_keys).map_err(AbiError::InvalidEvent)?;
+
+    let draft = MembershipEventDraft {
+        kind,
+        workspace_id,
+        establishment_id,
+        actor_device_id,
+        actor_sequence,
+        previous_actor_event_id,
+        causal_frontier,
+        admin_set_digest,
+        target_device_id,
+        target_public_key,
+        recovery_public_key,
+        role,
+        capabilities,
+        pake_transcript_hash,
+        issued_at_ms,
+        reason,
+    };
+    let mut event = MembershipEvent::from_draft(draft).map_err(AbiError::InvalidEvent)?;
+
+    if expected_mode == 2 {
+        let recovery_proof = match reader.u8()? {
+            0 => None,
+            1 => {
+                let mut value = [0u8; MEMBERSHIP_SIGNATURE_LENGTH];
+                value.copy_from_slice(reader.take(MEMBERSHIP_SIGNATURE_LENGTH)?);
+                Some(value)
+            }
+            _ => return Err(AbiError::InvalidInput),
+        };
+        if let Some(signature) = recovery_proof {
+            event = event
+                .with_recovery_proof(signature)
+                .map_err(AbiError::InvalidEvent)?;
+        }
+
+        let signature_count = reader.u16()? as usize;
+        if signature_count == 0 || signature_count > MAX_MEMBERSHIP_SIGNATURES {
+            return Err(AbiError::InvalidInput);
+        }
+        for _ in 0..signature_count {
+            let signer_device_id = reader.bytes16(MAX_MEMBERSHIP_ID_LENGTH)?.to_vec();
+            let mut signature = [0u8; MEMBERSHIP_SIGNATURE_LENGTH];
+            signature.copy_from_slice(reader.take(MEMBERSHIP_SIGNATURE_LENGTH)?);
+            event = event
+                .with_signature(signer_device_id, signature)
+                .map_err(AbiError::InvalidEvent)?;
+        }
+    }
+    if !reader.finished() {
+        return Err(AbiError::InvalidInput);
+    }
+    Ok((event, admin_keys))
+}
+
+fn event_build_error_response(error: AbiError) -> Vec<u8> {
+    let (code, detail) = match error {
+        AbiError::InvalidInput => (1, 0),
+        AbiError::UnsupportedVersion => (2, 0),
+        AbiError::InputTooLarge => (3, 0),
+        AbiError::InvalidAnchor => (4, 0),
+        AbiError::InvalidEvent(error) => (5, membership_error_code(error) as u16),
+        AbiError::NonCanonicalEvent => (6, 0),
+        AbiError::Evaluation(error) => (7, evaluation_error_detail(error)),
+        AbiError::OutputTooLarge => (8, 0),
+    };
+    let mut writer = Writer::new_event(1).expect("fixed event error response is bounded");
+    writer.u16(code).expect("fixed event error code is bounded");
+    writer.u16(detail).expect("fixed event error detail is bounded");
+    writer.bytes
+}
+
+/// Prepare exact canonical signing bytes from a typed draft.
+///
+/// The Rust core computes the administrator-set digest and validates all event
+/// shape/field constraints. It returns the exact bytes for platform key providers
+/// to sign, the stable event ID, the required administrator-signature count and
+/// a recovery proof challenge for Genesis/recovery rotation. No key material is
+/// accepted by or returned from this ABI.
+#[wasm_bindgen]
+pub fn prepare_membership_event(input: &[u8]) -> Vec<u8> {
+    let (event, admin_keys) = match parse_event_build_request(input, 1) {
+        Ok(value) => value,
+        Err(error) => return event_build_error_response(error),
+    };
+    let admin_count = if event.draft().kind == MembershipEventKind::RemoveAdmin {
+        match admin_keys.len().checked_sub(1) {
+            Some(value) => value,
+            None => return event_build_error_response(AbiError::InvalidEvent(MembershipError::InsufficientSignatures)),
+        }
+    } else {
+        admin_keys.len()
+    };
+    let required = match required_membership_signatures(event.draft().kind, admin_count) {
+        Ok(value) => value,
+        Err(error) => return event_build_error_response(AbiError::InvalidEvent(error)),
+    };
+    let signing_bytes = match event.signing_bytes() {
+        Ok(value) => value,
+        Err(error) => return event_build_error_response(AbiError::InvalidEvent(error)),
+    };
+    let recovery_challenge = if matches!(
+        event.draft().kind,
+        MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
+    ) {
+        event.recovery_proof_bytes()
+    } else {
+        Vec::new()
+    };
+    let mut writer = match Writer::new_event(0) {
+        Ok(value) => value,
+        Err(error) => return event_build_error_response(error),
+    };
+    if writer.u32(signing_bytes.len() as u32).is_err()
+        || writer.put(&signing_bytes).is_err()
+        || writer.put(event.event_id()).is_err()
+        || writer.u8(required as u8).is_err()
+        || writer.u16(recovery_challenge.len() as u16).is_err()
+        || writer.put(&recovery_challenge).is_err()
+    {
+        return event_build_error_response(AbiError::OutputTooLarge);
+    }
+    writer.bytes
+}
+
+/// Attach platform-produced signatures, verify them against the supplied active
+/// administrator key set, and encode the canonical immutable event envelope.
+/// This is not a trust grant: the historical evaluator must still accept the
+/// complete event history before the repository commits the event.
+#[wasm_bindgen]
+pub fn finalize_membership_event(input: &[u8]) -> Vec<u8> {
+    let (event, admin_keys) = match parse_event_build_request(input, 2) {
+        Ok(value) => value,
+        Err(error) => return event_build_error_response(error),
+    };
+    if let Err(error) = event.verify_signatures(&admin_keys) {
+        return event_build_error_response(AbiError::InvalidEvent(error));
+    }
+    let envelope = match event.encode() {
+        Ok(value) => value,
+        Err(error) => return event_build_error_response(AbiError::InvalidEvent(error)),
+    };
+    let mut writer = match Writer::new_event(0) {
+        Ok(value) => value,
+        Err(error) => return event_build_error_response(error),
+    };
+    if writer.u32(envelope.len() as u32).is_err() || writer.put(&envelope).is_err() {
+        return event_build_error_response(AbiError::OutputTooLarge);
     }
     writer.bytes
 }
