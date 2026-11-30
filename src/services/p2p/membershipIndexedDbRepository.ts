@@ -223,7 +223,7 @@ export class MembershipIndexedDbRepository {
     const stateRequest = stateStore.get(key);
     const eventsCountRequest = tx.objectStore('membershipEvents').count(range(workspaceId, establishmentId));
     const equivocationsCountRequest = tx.objectStore('membershipEventEquivocations').index('workspaceEvent')
-      .count(IDBKeyRange.bound([workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\\uffff']));
+      .count(IDBKeyRange.bound([workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\uffff']));
     let ready = 0;
     let existingAnchor: MembershipAnchorRecord | undefined;
     let existingState: MembershipEvaluationStateRecord | undefined;
