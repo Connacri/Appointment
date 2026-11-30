@@ -1346,7 +1346,6 @@ class IndexedDbStore {
       || batch.localMembershipDeviceId === batch.peerMembershipDeviceId
       || !Number.isSafeInteger(batch.membershipEpoch) || batch.membershipEpoch < 1
       || !/^[0-9a-f]{64}$/.test(batch.localPublicKeyFingerprint)
-      || !/^[0-9a-f]{64}$/.test(batch.localPublicKeyFingerprint)
       || !/^[0-9a-f]{64}$/.test(batch.peerPublicKeyFingerprint)
       || !Number.isSafeInteger(batch.expectedCursor) || batch.expectedCursor < 0
       || !Number.isSafeInteger(batch.nextCursor) || batch.nextCursor <= batch.expectedCursor
@@ -1486,6 +1485,7 @@ class IndexedDbStore {
       || batch.localMembershipDeviceId === batch.peerMembershipDeviceId
       || !Number.isSafeInteger(batch.membershipEpoch)
       || batch.membershipEpoch < 1
+      || !/^[0-9a-f]{64}$/.test(batch.localPublicKeyFingerprint)
       || !/^[0-9a-f]{64}$/.test(batch.peerPublicKeyFingerprint)
       || !Number.isSafeInteger(batch.expectedCursor)
       || !Number.isSafeInteger(batch.nextCursor)
