@@ -8,7 +8,7 @@ import type {
   MembershipEvaluationWire,
   MembershipEventMetadataWire,
 } from '../src/services/p2p/membershipWasmCodec';
-import { IndexedDbMembershipRepository } from '../src/db/indexedDbMembershipRepository';
+import { MembershipIndexedDbRepository } from '../src/services/p2p/membershipIndexedDbRepository';
 
 const encoder = new TextEncoder();
 const workspaceId = 'workspace-1';
