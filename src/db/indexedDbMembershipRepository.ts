@@ -254,7 +254,9 @@ export class IndexedDbMembershipRepository {
     const apply = () => {
       if (ready !== 4 || validationError) return;
       if (existingAnchor) {
-        if (!equalBytes(existingAnchor.ownerDeviceId, ownerDeviceId)
+        if (!equalBytes(existingAnchor.workspaceIdBytes, utf8(workspaceId))
+          || !equalBytes(existingAnchor.establishmentIdBytes, utf8(establishmentId))
+          || !equalBytes(existingAnchor.ownerDeviceId, ownerDeviceId)
           || !equalBytes(existingAnchor.ownerPublicKey, ownerPublicKey)) {
           abortWith(new Error('Trusted Genesis anchor already exists; authenticated recovery is required.'));
           return;
@@ -593,8 +595,8 @@ export class IndexedDbMembershipRepository {
     try {
       evaluation = await this.evaluate({
         anchor: {
-          workspaceId: utf8(snapshot.anchor.workspaceId),
-          establishmentId: utf8(snapshot.anchor.establishmentId),
+          workspaceId: snapshot.anchor.workspaceIdBytes,
+          establishmentId: snapshot.anchor.establishmentIdBytes,
           ownerDeviceId: snapshot.anchor.ownerDeviceId,
           ownerPublicKey: snapshot.anchor.ownerPublicKey,
         },
@@ -680,11 +682,7 @@ export class IndexedDbMembershipRepository {
         abortWith(new ConcurrentWriteError('Membership ledger changed during evaluation.'));
         return;
       }
-      if (!currentAnchor
-        || currentAnchor.workspaceId !== snapshot.anchor.workspaceId
-        || currentAnchor.establishmentId !== snapshot.anchor.establishmentId
-        || !equalBytes(currentAnchor.ownerDeviceId, snapshot.anchor.ownerDeviceId)
-        || !equalBytes(currentAnchor.ownerPublicKey, snapshot.anchor.ownerPublicKey)) {
+      if (!currentAnchor || !sameAnchorRecord(currentAnchor, snapshot.anchor)) {
         abortWith(new AnchorChangedError('Trusted membership anchor changed during evaluation.'));
         return;
       }
@@ -733,12 +731,6 @@ export class IndexedDbMembershipRepository {
     };
     anchorRequest.onerror = () => abortWith(anchorRequest.error ?? new Error('Membership anchor read failed.'));
     stateRequest.onerror = () => abortWith(stateRequest.error ?? new Error('Membership revision read failed.'));
-    anchorRequest.onsuccess = () => {
-      currentAnchor = anchorRequest.result as MembershipAnchorRecord | undefined;
-      ready += 1;
-      apply();
-    };
-    anchorRequest.onerror = () => abortWith(anchorRequest.error ?? new Error('Membership anchor read failed.'));
     if (cursorRequest) {
       cursorRequest.onsuccess = () => {
         currentCursor = (cursorRequest.result as { cursor?: number } | undefined)?.cursor ?? 0;

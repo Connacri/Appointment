@@ -112,7 +112,7 @@ function fixture(evaluationGate?: () => Promise<void>) {
   };
   const ready = openDatabase().then((opened) => {
     db = opened;
-    const repository = new MembershipIndexedDbRepository(
+    const repository = new IndexedDbMembershipRepository(
       async (names, mode) => mode === 'readwrite'
         ? db.transaction(names, mode, { durability: 'strict' })
         : db.transaction(names, mode),
@@ -231,8 +231,10 @@ test('same event ID with another canonical envelope retains equivocation and cle
   });
   assert.equal(result.disputedEvents, 1);
   assert.equal((await repository.listRegistry(workspaceId, establishmentId)).length, 0);
-  assert.equal((await repository.getSnapshot(workspaceId, establishmentId)).evaluationState.Array.from(frontierDigest),
-    new Array(32).fill(0));
+  assert.deepEqual(
+    Array.from((await repository.getSnapshot(workspaceId, establishmentId)).evaluationState.frontierDigest),
+    new Array(32).fill(0),
+  );
   assert.equal(await repository.getPeerCursor(workspaceId, establishmentId, 'peer-b'), 1);
 
   const tx = db.transaction('membershipEventEquivocations', 'readonly');
