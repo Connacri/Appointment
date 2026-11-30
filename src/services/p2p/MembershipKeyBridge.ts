@@ -5,6 +5,7 @@ export interface MembershipKeyPlugin {
     workspaceId: string;
     establishmentId: string;
     deviceId: string;
+    deviceId: string;
   }): Promise<{
     algorithm: 'P-256 ECDSA SHA-256';
     publicKeyBase64: string;
@@ -14,6 +15,7 @@ export interface MembershipKeyPlugin {
   getSigningPublicKey(options: {
     workspaceId: string;
     establishmentId: string;
+    deviceId: string;
   }): Promise<{
     algorithm: 'P-256 ECDSA SHA-256';
     publicKeyBase64: string;
@@ -23,6 +25,7 @@ export interface MembershipKeyPlugin {
   signMembershipBytes(options: {
     workspaceId: string;
     establishmentId: string;
+    deviceId: string;
     deviceId: string;
     /** Base64 of the canonical MembershipEvent::signing_bytes payload. */
     signingBytesBase64: string;
