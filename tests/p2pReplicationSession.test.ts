@@ -327,6 +327,8 @@ test('re-ACKs an exact previously committed page after the prior ACK was lost', 
   const repo = repository({
     getP2pPeerCursor: async () => 1,
     isP2pInboundBatchAlreadyApplied: async (batch) => {
+      assert.equal(batch.localPublicKeyFingerprint, session.localPublicKeyFingerprint);
+      assert.equal(batch.peerPublicKeyFingerprint, session.publicKeyFingerprint);
       assert.equal(batch.expectedCursor, 0);
       assert.equal(batch.nextCursor, 1);
       assert.deepEqual(batch.events, [replay]);
