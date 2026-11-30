@@ -765,9 +765,9 @@ Implemented on `feature/p2p-indexeddb-membership-v18`:
 
 This was the schema/ABI milestone. The repository operations and tests were implemented in the later
 section “2026-11-30 — IndexedDB membership repository and anchor-race hardening” below.
-The latest head `173e17d9b163138eeb1243f193ab3f3c92a19805` passed Quality Checks
-`46380240864`, Android Native `46380240770`, Windows Native `46380240751` and
-Neon Preview Branches `46380240896`.
+The latest head `890f0e4e112a67302d570a27003c8fef2f78e9a5` passed Quality Checks
+`46381155341`, Android Native `46381155350`, Windows Native `46381155331` and
+Neon Preview Branches `46381155398`.
 
 Still open: physical browser/WebView fault and storage-quota testing, platform key providers,
 Windows/Android repository parity, PAKE orchestration, authenticated transport, ACK/retry,
@@ -838,5 +838,5 @@ Implemented on `feature/p2p-indexeddb-membership-v18`:
 - The repository already performs explicit trusted-anchor provisioning, Rust-backed canonical inspection/evaluation, local signed append, bounded inbound page apply, equivocation retention, deterministic projection rebuild and atomic peer cursor advancement.
 - Hardened `commitPlan`: in the same strict readwrite transaction as the revision and peer-cursor checks, it now re-reads the trusted anchor and compares owner device/public-key bytes against the snapshot used by WASM evaluation. A changed or missing anchor aborts the entire commit.
 - Added a deterministic race test that blocks evaluation, mutates the trusted anchor before commit, then verifies the event is not persisted.
-- Existing repository tests cover replay idempotence, projection rebuild, cursor atomicity, equivocation fail-closed behavior, malformed pages, rejected local events and empty-page cursor handling.
-- CI for the hardening change is pending. Keep `SINGLE_DEVICE`; this repository slice does not implement PAKE orchestration, authenticated transport, ACK/retry/anti-entropy or business-event convergence.
+- Repository tests cover replay idempotence, projection rebuild, cursor atomicity, equivocation fail-closed behavior, malformed pages, rejected local events, empty-page cursor handling, local actor sequence/previous-event linkage, unanchored-event refusal and database close/reopen durability.
+- CI on head `890f0e4e112a67302d570a27003c8fef2f78e9a5` passed Quality Checks `46381155341`, Android Native `46381155350`, Windows Native `46381155331` and Neon Preview `46381155398`. Keep `SINGLE_DEVICE`; this repository slice does not implement PAKE orchestration, authenticated transport, ACK/retry/anti-entropy or business-event convergence.
