@@ -38,9 +38,9 @@ test('v18 creates the complete establishment-scoped membership ledger additively
     'membershipEvaluationState',
     'membershipEventEquivocations',
   ]) {
-    assert.match(
-      dbSource,
-      new RegExp(`!db\\.objectStoreNames\\.contains('${store}')`),
+    assert.ok(
+      dbSource.includes(`if (!db.objectStoreNames.contains('${store}'))`),
+      `missing additive creation guard for ${store}`,
     );
   }
   assert.ok(dbSource.includes("keyPath: ['workspaceId', 'establishmentId', 'eventId']"));
