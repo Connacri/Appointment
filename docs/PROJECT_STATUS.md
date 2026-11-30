@@ -6,7 +6,14 @@
 
 ## 1. Current verified repository snapshot
 
-**Verified 2026-11-30 against `main`; extraction and WASM target evidence are pinned below.**
+**Verified 2026-11-30 against `main` commit `814a49e5e0248b11d6ffd0d176aa5dd865f6c56d`; package version `1.2.76`.** The historical P2P notes below are not a substitute for checking current source and CI.
+
+- Android architecture audit: current Android is still Capacitor 8 / WebView. `MainActivity` extends `BridgeActivity`; Gradle includes `:capacitor-android`; `PakeCorePlugin` and `LanDiscoveryPlugin` are Capacitor plugins. There is no React Native runtime, CLI or Android target in the repository.
+- The owner selected **React Native + Hermes + native Android Views** as the Android target. The Web/PWA remains React DOM + Vite. The migration is documented in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md); it is an architecture decision, not an implemented migration.
+- **Blocking migration risk:** Android business data currently resides in WebView IndexedDB (`OmniBook_ObjectBox_Store`, schema v17). A React Native runtime cannot use `window.indexedDB`. Native storage choice and lossless in-place migration must be proven before replacing the current Android app. Preserve `com.planning.oran` and the production signing identity.
+- The existing Rust PAKE JNI library is reusable, but its current Java wrapper is a Capacitor plugin. It still needs a React Native native-module adapter. LAN discovery also needs a native-module adapter. Neither PAKE nor discovery proves signed membership or authenticated transport.
+- The canonical UI skill at `.agents/skills/ui-ux-design-master/SKILL.md`, required by `AGENTS.md` before UI work, was not found at the audited path. Make it available before porting or redesigning screens.
+- No production P2P activation is part of this migration. Keep `SINGLE_DEVICE` and preserve the existing offline/critical-operation safeguards.
 
 - Latest verified source implementation: `86cedf8793acea5fb65ba91f93c64f04c70edc98` — added the bounded, versioned `appointment-membership-wasm` ABI on top of the extracted `no_std` evaluator. The generated dependency lockfile was committed at `ae89b0f59c50b34f77c2eb5dfe5c710d6e7b5a62`. The latest published release remains Appointment PMS v1.2.70; this P2P work is source-only, not a new release.
 - Latest published release: [Appointment PMS v1.2.70 — Build #1101](https://github.com/Connacri/Appointment/releases/tag/v1.2.70).
@@ -478,3 +485,14 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - Documentation commits: `68d20c0`, `f713810`, `224b7c4`, `3d866c3`. Quality Checks and Web Deploy for the latest documentation-only commit were queued at the last inspection; do not claim those documentation runs passed until checked.
 - Exact next implementation step: determine and validate a minimal reviewed WASM boundary for the existing Rust membership evaluator, then implement the IndexedDB repository in issue #33. Do not implement a duplicate TypeScript authorization evaluator or enable `MULTI_DEVICE`.
 
+
+
+### 2026-11-30 — React Native Android migration decision
+
+- Verified the default branch at `814a49e5e0248b11d6ffd0d176aa5dd865f6c56d` (release version bump to package version `1.2.76`).
+- Confirmed the current Android target is still Capacitor 8: `BridgeActivity`, Capacitor Gradle dependency, and Capacitor PAKE/LAN plugins. The repository has no React Native app or dependency yet.
+- The owner selected React Native. Added [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md) and updated [ARCHITECTURE.md](ARCHITECTURE.md) with the target split: Web React DOM remains independent; Android will use React Native/Hermes/native Views; Rust cores and platform-neutral TypeScript contracts may be shared.
+- Identified the cutover blocker: Android's existing PMS data is in Capacitor WebView IndexedDB (`OmniBook_ObjectBox_Store`, schema v17). The Android native persistence adapter and an automatic, lossless, resumable in-place migration are not yet designed or implemented. Do not replace the current Android runtime until this is proven.
+- Existing Android application ID `com.planning.oran` and production signing identity remain unchanged. No app code, data schema, native runtime, package dependencies or release workflow has been changed in this documentation-only step.
+- Immediate next action: inventory browser/Capacitor dependencies and verify WebView IndexedDB origin/storage on a physical Android installation; then decide native storage and prove migration. The UI port is gated until the repository's required UI skill is available.
+- Verification: source inspection only; no build or test was run for this documentation update.
