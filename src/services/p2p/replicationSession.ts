@@ -75,7 +75,10 @@ export interface P2pReplicationRepository {
   getP2pPeerCursor(workspaceId: string, peerId: string): Promise<number>;
   applyReceivedP2pBatch(batch: {
     workspaceId: string;
+    establishmentId: string;
     peerId: string;
+    membershipEpoch: number;
+    peerPublicKeyFingerprint: string;
     expectedCursor: number;
     nextCursor: number;
     events: P2pEvent[];
@@ -199,8 +202,11 @@ export async function replicateP2pSession(
   validateSession(session);
   validateLimits(pageSize, maxPages);
 
-  const authorization = await authorizePeer(session);
-  assertPeerAuthorization(session, authorization);
+  const assertCurrentAuthorization = async (): Promise<void> => {
+    const authorization = await authorizePeer(session);
+    assertPeerAuthorization(session, authorization);
+  };
+  await assertCurrentAuthorization();
 
   const report: P2pReplicationSessionReport = {
     peerId: session.peerId,
@@ -217,6 +223,7 @@ export async function replicateP2pSession(
   };
 
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+    await assertCurrentAuthorization();
     const page = await repository.getP2pOutboundPage(session.workspaceId, session.peerId, pageSize);
     if (page.workspaceId !== session.workspaceId || page.peerId !== session.peerId
       || !validateP2pCursorAdvance(page.expectedCursor, page.nextCursor, page.events.length)) {
@@ -247,6 +254,7 @@ export async function replicateP2pSession(
 
   let inboundCursor = await repository.getP2pPeerCursor(session.workspaceId, session.peerId);
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+    await assertCurrentAuthorization();
     const page = await transport.receiveEvents(session, inboundCursor, pageSize);
     assertPageScope(page, session);
 
@@ -260,7 +268,10 @@ export async function replicateP2pSession(
       }
       const applyReport = await repository.applyReceivedP2pBatch({
         workspaceId: session.workspaceId,
+        establishmentId: session.establishmentId,
         peerId: session.peerId,
+        membershipEpoch: session.membershipEpoch,
+        peerPublicKeyFingerprint: session.publicKeyFingerprint,
         expectedCursor: page.expectedCursor,
         nextCursor: page.nextCursor,
         events: [...page.events],
