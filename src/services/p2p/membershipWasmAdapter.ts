@@ -1,7 +1,12 @@
-import { decodeMembershipEvaluationResponse, encodeMembershipEvaluationRequest } from './membershipWasmCodec';
+import {
+  decodeMembershipEvaluationResponse,
+  decodeMembershipEventMetadataResponse,
+  encodeMembershipEvaluationRequest,
+} from './membershipWasmCodec';
 import type {
   MembershipEvaluationRequestWire,
   MembershipEvaluationWire,
+  MembershipEventMetadataWire,
 } from './membershipWasmCodec';
 import { loadMembershipWasm } from './membershipWasm';
 
@@ -18,4 +23,20 @@ export async function evaluateMembershipHistoryWithWasm(
   const wasm = await loadMembershipWasm();
   const encodedResponse = wasm.evaluate_membership(encodedRequest);
   return decodeMembershipEvaluationResponse(encodedResponse);
+}
+
+/**
+ * Extracts immutable event identity and actor-chain metadata using the Rust
+ * canonical decoder. This does not authorize the event or its signer.
+ */
+export async function inspectCanonicalMembershipEventWithWasm(
+  canonicalEnvelope: Uint8Array,
+): Promise<MembershipEventMetadataWire> {
+  if (canonicalEnvelope.length === 0 || canonicalEnvelope.length > 32 * 1024) {
+    throw new Error('Canonical membership event must contain 1–32768 bytes');
+  }
+  const wasm = await loadMembershipWasm();
+  return decodeMembershipEventMetadataResponse(
+    wasm.inspect_membership_event(canonicalEnvelope),
+  );
 }
