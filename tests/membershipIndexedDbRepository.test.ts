@@ -17,16 +17,16 @@ const establishmentId = 'building-1';
 const ownerDeviceId = encoder.encode('owner-device');
 const ownerPublicKey = new Uint8Array(65).fill(7);
 
-function envelope(id: number, variant = 0): Uint8Array {
-  return encoder.encode(JSON.stringify({ id, variant }));
+function envelope(id: number, variant = 0, sequence = 1, previousId?: number): Uint8Array {
+  return encoder.encode(JSON.stringify({ id, variant, sequence, ...(previousId === undefined ? {} : { previousId }) }));
 }
-function parseEnvelope(bytes: Uint8Array): { id: number; variant: number } {
+function parseEnvelope(bytes: Uint8Array): { id: number; variant: number; sequence?: number; previousId?: number } {
   return JSON.parse(new TextDecoder().decode(bytes)) as { id: number; variant: number };
 }
 function eventId(id: number): Uint8Array { return new Uint8Array(32).fill(id); }
 
-async function openDatabase(): Promise<IDBDatabase> {
-  const name = 'membership-ledger-test-' + Date.now() + '-' + Math.random();
+async function openDatabase(existingName?: string): Promise<IDBDatabase> {
+  const name = existingName ?? ('membership-ledger-test-' + Date.now() + '-' + Math.random());
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(name, 1);
     request.onupgradeneeded = () => {
@@ -78,7 +78,8 @@ function fixture(evaluationGate?: () => Promise<void>) {
       workspaceId: encoder.encode(workspaceId),
       establishmentId: encoder.encode(establishmentId),
       actorDeviceId: ownerDeviceId,
-      actorSequence: 1n,
+      actorSequence: BigInt(value.sequence ?? 1),
+      ...(value.previousId === undefined ? {} : { previousActorEventId: eventId(value.previousId) }),
     };
   };
   const evaluate = async (request: MembershipEvaluationRequestWire): Promise<MembershipEvaluationWire> => {
@@ -111,16 +112,25 @@ function fixture(evaluationGate?: () => Promise<void>) {
       frontierDigest: new Uint8Array(32).fill(9),
     };
   };
+  const createRepository = (database: IDBDatabase) => new MembershipIndexedDbRepository(
+    async (names, mode) => mode === 'readwrite'
+      ? database.transaction(names, mode, { durability: 'strict' })
+      : database.transaction(names, mode),
+    evaluate,
+    inspect,
+  );
   const ready = openDatabase().then((opened) => {
     db = opened;
-    const repository = new MembershipIndexedDbRepository(
-      async (names, mode) => mode === 'readwrite'
-        ? db.transaction(names, mode, { durability: 'strict' })
-        : db.transaction(names, mode),
-      evaluate,
-      inspect,
-    );
-    return { db, repository };
+    return {
+      db,
+      repository: createRepository(db),
+      reopen: async () => {
+        const name = db.name;
+        db.close();
+        const reopenedDb = await openDatabase(name);
+        return { db: reopenedDb, repository: createRepository(reopenedDb) };
+      },
+    };
   });
   return ready;
 }
@@ -305,4 +315,70 @@ test('empty inbound page validates the stored cursor and never skips remote even
   assert.deepEqual(accepted, {
     appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0,
   });
+});
+
+
+test('local append enforces the next actor sequence and previous-event link', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+
+  assert.equal((await repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(10, 0, 1),
+  )).appendedEvents, 1);
+
+  await assert.rejects(repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(11, 0, 1),
+  ), /actor sequence and previous-event chain/i);
+
+  assert.equal((await repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(11, 0, 2, 10),
+  )).appendedEvents, 1);
+
+  await assert.rejects(repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(12, 0, 3, 99),
+  ), /actor sequence and previous-event chain/i);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 2);
+});
+
+test('trusted anchor provisioning refuses to adopt orphan membership events', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+
+  const tx = db.transaction('membershipEvents', 'readwrite');
+  const completed = waitForTransactionCompletion(tx, 'seedUnanchoredMembershipEvent');
+  tx.objectStore('membershipEvents').put({
+    workspaceId,
+    establishmentId,
+    eventId: Array.from(eventId(13), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    actorDeviceId: Array.from(ownerDeviceId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    actorSequence: '00000000000000000001',
+    previousActorEventId: null,
+    eventKind: 1,
+    canonicalEnvelope: envelope(13),
+    evaluationStatus: 'pending',
+    receivedFromPeer: 'untrusted-peer',
+    receivedAt: new Date().toISOString(),
+  });
+  await completed;
+
+  await assert.rejects(provision(repository), /unanchored membership event\/equivocation data/i);
+  await assert.rejects(repository.getSnapshot(workspaceId, establishmentId), /snapshot is incomplete/i);
+});
+
+test('membership log and projection survive database close/reopen', async (t) => {
+  const { db, repository, reopen } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+  await repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(14),
+  );
+
+  const reopened = await reopen();
+  t.after(() => reopened.db.close());
+  assert.equal(await reopened.repository.countEvents(workspaceId, establishmentId), 1);
+  assert.equal((await reopened.repository.listRegistry(workspaceId, establishmentId)).length, 1);
+  const rebuilt = await reopened.repository.rebuildProjection(workspaceId, establishmentId);
+  assert.equal(rebuilt.acceptedEvents, 1);
+  assert.equal((await reopened.repository.listRegistry(workspaceId, establishmentId)).length, 1);
 });
