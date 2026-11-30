@@ -574,7 +574,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCancelInvite<
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
         let invite = match registry.remove(&invite_handle) {
-            Some(NativeHandle::Invite(invite)) => invite,
+            Some(NativeHandle::Invite { invite, .. }) => invite,
             Some(other) => {
                 registry.insert(invite_handle, other);
                 return Err(map_bridge_error(env, BridgeError::WrongHandleType));
@@ -621,13 +621,16 @@ mod tests {
         let pin = b"0123456789";
         let context =
             PakeContext::generate(b"joining-device", b"inviting-device", b"workspace-1").unwrap();
-        let (_, session) = PakeJoinerSession::start(pin, &context).unwrap();
+        let context_wire = context.encode().unwrap();
+        let (share_p, session) = PakeJoinerSession::start(pin, &context).unwrap();
         let mut registry = HashMap::new();
         registry.insert(
             11,
             NativeHandle::Joiner {
                 session,
                 expires_at: Instant::now() - Duration::from_secs(1),
+                context_wire,
+                share_p,
             },
         );
 
@@ -665,18 +668,29 @@ mod tests {
         let pin = b"0123456789";
         let context =
             PakeContext::generate(b"joining-device", b"inviting-device", b"workspace-1").unwrap();
-        let joiner_context = PakeContext::decode(&context.encode().unwrap()).unwrap();
+        let context_wire = context.encode().unwrap();
+        let joiner_context = PakeContext::decode(&context_wire).unwrap();
         let invite = PakeInvite::create(pin, context).unwrap();
         let (share_p, _joiner) = PakeJoinerSession::start(pin, &joiner_context).unwrap();
-        let (_, _, verifier) = invite.start(&share_p).unwrap();
+        let (share_v, confirm_v, verifier) = invite.start(&share_p).unwrap();
 
         let mut registry = HashMap::new();
-        registry.insert(11, NativeHandle::Invite(invite));
+        registry.insert(
+            11,
+            NativeHandle::Invite {
+                invite,
+                context_wire: context_wire.clone(),
+            },
+        );
         registry.insert(
             12,
             NativeHandle::Verifier {
                 session: verifier,
                 invite_handle: 11,
+                context_wire,
+                share_p,
+                share_v,
+                confirm_v,
             },
         );
 
