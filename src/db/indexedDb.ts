@@ -1536,9 +1536,9 @@ class IndexedDbStore {
     await membershipReadDone;
     const [membershipSnapshot, localMembershipSnapshot, peerMembershipSnapshot] = readResult;
     if (!membershipSnapshot || membershipSnapshot.revision !== batch.membershipEpoch
-      || localMembershipSnapshot?.deviceId !== batch.localMembershipDeviceId
+      || !localMembershipSnapshot || localMembershipSnapshot.deviceId !== batch.localMembershipDeviceId
       || localMembershipSnapshot.status !== 'active'
-      || peerMembershipSnapshot?.deviceId !== batch.peerMembershipDeviceId
+      || !peerMembershipSnapshot || peerMembershipSnapshot.deviceId !== batch.peerMembershipDeviceId
       || peerMembershipSnapshot.status !== 'active'
       || !peerMembershipSnapshot.publicKey
       || await p2pMembershipKeyFingerprint(peerMembershipSnapshot.publicKey) !== batch.peerPublicKeyFingerprint) {
