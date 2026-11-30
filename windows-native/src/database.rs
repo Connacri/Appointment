@@ -755,7 +755,6 @@ impl PmsDatabase {
             || authenticated.local_device_id.is_empty()
             || authenticated.peer_device_id.is_empty()
             || authenticated.local_device_id == authenticated.peer_device_id
-            || authenticated.peer_device_id != batch.peer_id.as_bytes()
         {
             return Err("invalid authenticated P2P membership identity".into());
         }
