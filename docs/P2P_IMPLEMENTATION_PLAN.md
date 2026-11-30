@@ -921,7 +921,9 @@ Implemented on `feat/p2p-replication-session-engine`:
 - Added `src/services/p2p/replicationSession.ts`, a transport-independent, bounded bidirectional replication engine for an already authenticated peer session.
 - The engine checks the live session claims against an injected membership authorization result: peer/device ID, workspace, establishment, membership epoch, active/revoked status and signing-key fingerprint must match exactly.
 - Outbound pages are offered through the existing durable IndexedDB queue. The local outbound cursor advances only after the transport returns an ACK for the exact workspace, peer and offered cursor.
-- Inbound pages are scope-checked and passed to the existing atomic IndexedDB apply path. The transport ACK is emitted only after the event log, projections, conflict state and inbound cursor transaction completes.
+- Inbound pages are scope-checked and passed to the existing atomic IndexedDB apply path. The same strict transaction now rechecks the workspace/building device registry, exact membership epoch, local-device active state, remote-peer active state and pinned peer-key fingerprint before committing any event, projection, conflict state or inbound cursor.
+- Membership is revalidated before every bounded page as an early rejection; the transaction-level registry check closes the race between session validation and inbound persistence.
+- The transport ACK is emitted only after the event log, projections, conflict state and inbound cursor transaction completes.
 - Added bounded page count/size limits so a long backlog cannot monopolize the application thread.
 - Added durable inbound cursor inspection and exact-page replay verification. If the receiver committed a page but its ACK was lost, it can verify the exact immutable events at the already committed cursor and re-ACK without applying the page twice.
 - Added unit tests for revoked/stale membership, identity and epoch mismatch, exact outbound ACK, commit-before-ACK ordering, lost-ACK replay, replay tampering and storage failure.
