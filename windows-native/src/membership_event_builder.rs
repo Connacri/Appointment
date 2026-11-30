@@ -103,7 +103,7 @@ pub fn build_local_membership_event(
     event
         .verify_signatures(administrator_keys)
         .map_err(|error| format!("{error:?}"))?;
-    event.encode().map_err(|error| error.to_string())
+    event.encode().map_err(|error| format!("{error:?}"))
 }
 
 #[cfg(test)]
