@@ -763,11 +763,15 @@ Implemented on `feature/p2p-indexeddb-membership-v18`:
 - Rust and TypeScript unit tests cover canonical signed metadata, unsigned-envelope rejection, malformed responses, invalid event kinds and presence flags.
 - Added `membershipProjection.ts`, a pure deterministic mapper for Rust-produced event statuses, registry rows, conflict records, causal frontier and recovery key. Unknown event IDs default to pending; the mapper contains no authorization logic. Unit tests cover stable ordering and copied byte buffers.
 
-Not yet verified:
-- CI has not returned runs for the latest commits; local Rust/TypeScript test execution was not available in this workflow.
-- IndexedDB repository operations are still missing: trusted-anchor provisioning, local signed append, inbound page transaction, durable equivocation evidence, deterministic projection rebuild, optimistic revision checks and browser transaction tests.
+This was the schema/ABI milestone. The repository operations and tests were implemented in the later
+section “2026-11-30 — IndexedDB membership repository and anchor-race hardening” below.
+The latest head `173e17d9b163138eeb1243f193ab3f3c92a19805` passed Quality Checks
+`46380240864`, Android Native `46380240770`, Windows Native `46380240751` and
+Neon Preview Branches `46380240896`.
 
-Next step: implement those repository operations. Because WASM evaluation is asynchronous, evaluate outside IndexedDB transactions and commit only after a strict readwrite transaction confirms the captured membership revision and peer cursor have not changed. Keep `SINGLE_DEVICE`.
+Still open: physical browser/WebView fault and storage-quota testing, platform key providers,
+Windows/Android repository parity, PAKE orchestration, authenticated transport, ACK/retry,
+anti-entropy and business-event convergence. Keep `SINGLE_DEVICE`.
 
 
 ## 2026-11-29 — verified membership persistence delta and next engineering sequence
