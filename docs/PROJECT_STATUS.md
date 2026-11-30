@@ -531,3 +531,28 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - Windows Native run [46384743931](https://github.com/Connacri/Appointment/actions/runs/46384743931) passed Rust format, 128+ native tests (including CNG membership signer), Clippy, release executable and installer build.
 - Android Native run [46384743920](https://github.com/Connacri/Appointment/actions/runs/46384743920) passed Android unit tests and debug APK compilation/upload.
 - No physical Android Keystore test, cross-platform live signature vector, signed Genesis/admission flow, recovery drill or transport test has been completed. Keep `SINGLE_DEVICE`.
+
+
+## 1.4 Revalidation against current main — 2026-11-30 14:02 UTC
+
+This addendum supersedes any earlier snapshot in this file where the recorded branch, release, PR state or membership-schema location differs.
+
+- Current `main` release automation commit: `c309ec9b2f3ea76c40af6f33b445aed1af6846ac` (`chore(release): v1.2.77`). Its parent is merge commit `c20731ca26f003700e51ec0f5ada909b6db76579`, which merged PR #40.
+- PR [#40](https://github.com/Connacri/Appointment/pull/40) is **merged and closed**, not open. The transactional IndexedDB membership repository and additive schema v18 are therefore on `main`; do not describe them as an unmerged branch-only implementation.
+- Web Deploy for merge commit `c20731c` completed successfully: [workflow run 46433977028](https://github.com/Connacri/Appointment/actions/runs/46433977028). This proves the Web Deploy workflow only; it is not evidence of physical-device P2P interoperability or all native CI gates.
+- Published package version is `1.2.77`. The earlier v1.2.76 release statement is historical.
+- Issues #33 and #34 remain open. Their scope now concerns remaining runtime/fault/conformance evidence and browser/WebView WASM execution, not the already merged membership repository or the already extracted no_std/WASM core.
+- Production topology remains `SINGLE_DEVICE`. There is still no verified end-to-end inviter/joiner PAKE admission, authenticated encrypted peer transport, durable replication ACK/retry, anti-entropy/range repair, or cross-platform business-event convergence. No multi-device production enablement is permitted.
+- Android production remains Capacitor 8/WebView. React Native migration issues #35–#39 remain open; no production cutover is authorized. Keep existing IndexedDB data intact until a tested export/import and native SQLite contract are proven.
+- CardLock/proUSB hardware acceptance remains separate: encoder read-back is not physical-lock acceptance. Building/Floor scope, Emergency persistent-unlock behavior and hotel recommissioning require physical validation.
+
+### Revalidated next engineering sequence
+
+1. Complete P2P runtime conformance for the merged membership repository: real browser/WebView WASM harness, crash/reopen/concurrency/fault injection, cross-scope tests and parity against Windows SQLite using shared canonical fixtures.
+2. Wire trusted Genesis bootstrap and platform signing builders into actual Windows and Android application flows; complete PAKE admission with transcript and target-key binding, durable admission on both peers, expiry/lockout/restart behavior and revocation.
+3. Implement reviewed authenticated encrypted transport with explicit protocol negotiation, bounded framing, mutual peer identity, replay protection, cancellation/backpressure and session teardown. Discovery remains presence-only.
+4. Implement durable event-page exchange, exact-cursor ACK, retry/idempotency, missing-range repair and anti-entropy; then connect atomic business-event mutation/projection/outbox boundaries and conflict resolution.
+5. Prove Windows↔Windows, Windows↔Android, Android↔Android and multi-peer convergence under partitions, reordering, duplication, process death and restart. Keep production `SINGLE_DEVICE` until every gate passes.
+6. Progress Android migration #35–#39 independently without replacing the shipping runtime or touching production data before migration acceptance.
+
+Status changes require a source diff, named test result and CI/device evidence. A passing compile or closed PR is not an end-to-end acceptance result.
