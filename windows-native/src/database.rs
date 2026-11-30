@@ -752,8 +752,11 @@ impl PmsDatabase {
     ) -> Result<P2pApplyReport, String> {
         let batch = authenticated.batch;
         if authenticated.establishment_id.trim().is_empty()
+            || authenticated.establishment_id.len() > 256
             || authenticated.local_device_id.is_empty()
+            || authenticated.local_device_id.len() > 256
             || authenticated.peer_device_id.is_empty()
+            || authenticated.peer_device_id.len() > 256
             || authenticated.local_device_id == authenticated.peer_device_id
         {
             return Err("invalid authenticated P2P membership identity".into());
@@ -803,6 +806,19 @@ impl PmsDatabase {
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         ensure_workspace_exists(&tx, batch.workspace_id)?;
         if let Some(auth) = authenticated {
+            let has_trusted_anchor: bool = tx
+                .query_row(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM membership_anchors
+                       WHERE workspace_id=?1 AND establishment_id=?2
+                     )",
+                    params![batch.workspace_id, auth.establishment_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if !has_trusted_anchor {
+                return Err("P2P membership trust anchor is missing; refusing inbound apply".into());
+            }
             let stored_frontier: Option<Vec<u8>> = tx
                 .query_row(
                     "SELECT frontier_digest FROM membership_evaluation_state
