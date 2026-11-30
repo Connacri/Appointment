@@ -10,7 +10,6 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.security.KeyPairGenerator;
@@ -46,7 +45,12 @@ public final class MembershipKeyPlugin extends Plugin {
             throw new IllegalStateException("Android Keystore membership certificate is missing or invalid");
         }
         ECPublicKey publicKey = (ECPublicKey) certificate.getPublicKey();
-        if (publicKey.getParams() == null || publicKey.getParams().getCurve().getField().getFieldSize() != 256) {
+        if (publicKey.getParams() == null
+            || publicKey.getParams().getCurve().getField().getFieldSize() != 256
+            || publicKey.getParams().getCofactor() != 1
+            || !publicKey.getParams().getOrder().equals(new java.math.BigInteger(
+                "FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551", 16
+            ))) {
             throw new IllegalStateException("Stored membership key is not P-256");
         }
         return publicKey;
