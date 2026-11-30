@@ -313,7 +313,15 @@ export class MembershipIndexedDbRepository {
       await this.validateStoredRows(snapshot);
       const id = toHex(metadata.eventId);
       const existing = snapshot.events.find((row) => row.eventId === id);
-      if (existing && equalBytes(existing.canonicalEnvelope, canonicalEnvelope)) return reportZero();
+      if (existing && equalBytes(existing.canonicalEnvelope, canonicalEnvelope)) {
+        if (existing.evaluationStatus !== 'accepted') {
+          throw new Error(
+            'Existing local membership event is not accepted by Rust historical authorization; '
+            + `stored status is ${existing.evaluationStatus}.`,
+          );
+        }
+        return reportZero();
+      }
       if (!existing) this.assertNextLocalActorEvent(snapshot.events, localDeviceId, metadata);
 
       const newEvents: MembershipEventRecord[] = [];
