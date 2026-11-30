@@ -4,7 +4,7 @@
 
 ## 1. Runtime shape
 
-Appointment PMS is a **single-page React 19 application** built by **Vite 8** and wrapped for Android with **Capacitor 8**. There is no application server: the web build is static, local data lives in IndexedDB, and remote data (when enabled) goes through Supabase.
+Appointment PMS currently ships a **React 19 + Vite 8 Web/PWA** and an **Android Capacitor 8 shell**. The Android target has been selected for migration to a separate **React Native + Hermes** application; that migration is not implemented yet. There is no application server: the web build is static, local data lives in IndexedDB, and remote data (when enabled) goes through Supabase.
 
 ```text
 index.html
@@ -35,6 +35,21 @@ Every comparison over `bookings`, `resourceGroups` or stock items therefore goes
 `normalizeBookingText` (`src/utils/bookingText.ts`) instead of calling `.toLowerCase()`
 directly: an exception thrown during render is what turned a confirmed booking into a blank
 page.
+
+### Android React Native migration — selected target, not yet implemented
+
+The current Android project remains Capacitor: `MainActivity` extends `BridgeActivity`, and the
+PAKE/LAN plugins are Capacitor plugins. The selected target is a separate React Native
+application using native Android Views and Hermes. The Web/PWA remains React DOM + Vite.
+Only platform-independent TypeScript domain/application contracts and Rust protocol cores
+are shared; DOM components and CSS are not Android UI.
+
+The migration is staged under [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md).
+The existing `com.planning.oran` application ID and signing identity must be preserved.
+The current Android IndexedDB is stored inside the Capacitor WebView; native persistence
+and a lossless in-place data migration are blocking decisions before cutover. Do not
+replace the production Android entry point or remove Capacitor until those gates pass.
+
 
 ## 2. Source layout
 
@@ -115,7 +130,7 @@ The signed membership ledger is separate from the workspace-scoped business P2P 
 
 Windows Native has a partial SQLite repository in `windows-native/src/database_membership.rs`: migrations 11/12 persist anchors, immutable canonical envelopes, same-ID/different-envelope equivocation evidence, rebuildable registry/conflict/evaluation projections and per-peer membership cursors. Local signed append and inbound-page application are transactional and covered by the current Windows Native CI tests.
 
-Web and Android WebView now have a shared Rust/WASM evaluator ABI and a lazy browser loader/build path, but still have no IndexedDB membership repository or browser/WebView lazy-loader invocation. The existing IndexedDB P2P event log and `deviceTopology` registry are not signed membership. Do not create a TypeScript shadow authorization evaluator. Keep `SINGLE_DEVICE` production-gated until IndexedDB parity, platform signing-key providers, PAKE admission orchestration and authenticated transport are complete. See [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md) and [issue #33](https://github.com/Connacri/Appointment/issues/33).
+The Web/PWA uses the shared Rust/WASM evaluator ABI and lazy browser loader/build path. Android currently remains Capacitor; the selected React Native target must call the Rust evaluator through a bounded JNI bridge rather than WebView/WASM. Neither platform has a complete IndexedDB membership repository and browser runtime validation remains a separate Web gate. The existing IndexedDB P2P event log and `deviceTopology` registry are not signed membership. Do not create a TypeScript shadow authorization evaluator. Keep `SINGLE_DEVICE` production-gated until IndexedDB parity, platform signing-key providers, PAKE admission orchestration and authenticated transport are complete. See [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md) and [issue #33](https://github.com/Connacri/Appointment/issues/33).
 
 - Native inbound batches use one SQLite transaction for event append, causal-frontier
   calculation, projection application, **per-record causal-frontier** persistence,
