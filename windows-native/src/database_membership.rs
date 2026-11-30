@@ -1310,6 +1310,45 @@ mod repository_tests {
         db
     }
 
+    fn pending_admission(owner: &SigningKey, genesis_wire: &[u8]) -> Vec<u8> {
+        let genesis_event = MembershipEvent::decode(genesis_wire).unwrap();
+        let owner_public = public_key(owner);
+        let target_public = public_key(&key(33));
+        let administrators = [TrustedMembershipKey {
+            device_id: b"owner-device".to_vec(),
+            public_key: owner_public,
+        }];
+        let draft = MembershipEventDraft {
+            kind: appointment_pake_core::MembershipEventKind::AdmitDevice,
+            workspace_id: b"workspace-1".to_vec(),
+            establishment_id: b"hotel-1".to_vec(),
+            actor_device_id: b"owner-device".to_vec(),
+            actor_sequence: 2,
+            previous_actor_event_id: Some(*genesis_event.event_id()),
+            causal_frontier: vec![MembershipFrontierEntry {
+                device_id: b"missing-device".to_vec(),
+                sequence: 1,
+            }],
+            admin_set_digest: membership_admin_set_digest(&administrators).unwrap(),
+            target_device_id: b"joining-device".to_vec(),
+            target_public_key: Some(target_public),
+            recovery_public_key: None,
+            role: Some(MembershipRole::Operator),
+            capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
+            pake_transcript_hash: Some([0x55; 32]),
+            issued_at_ms: 1_795_000_000_001,
+            reason: b"pending dependency fixture".to_vec(),
+        };
+        let event = MembershipEvent::from_draft(draft).unwrap();
+        let signature: p256::ecdsa::Signature = owner.sign(&event.signing_bytes().unwrap());
+        event
+            .with_signature(b"owner-device".to_vec(), signature.to_bytes().into())
+            .unwrap()
+            .encode()
+            .unwrap()
+    }
+
+
     #[test]
     fn local_membership_genesis_append_is_atomic_and_idempotent() {
         let mut db = database();
@@ -1345,6 +1384,100 @@ mod repository_tests {
         assert_eq!(replay, MembershipApplyReport::default());
         assert_eq!(
             db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn local_membership_append_rolls_back_pending_event_instead_of_retaining_it() {
+        let mut db = database();
+        let (anchor, genesis_wire, owner) = genesis();
+        db.store_membership_anchor(
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
+        db.append_local_membership_event(
+            "workspace-1",
+            "hotel-1",
+            b"owner-device",
+            &genesis_wire,
+        )
+        .unwrap();
+
+        let pending_wire = pending_admission(&owner, &genesis_wire);
+        let error = db
+            .append_local_membership_event(
+                "workspace-1",
+                "hotel-1",
+                b"owner-device",
+                &pending_wire,
+            )
+            .unwrap_err();
+        assert!(error.contains("must be accepted by historical authorization"));
+        assert!(error.contains("received pending"));
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1").unwrap(),
+            1
+        );
+        assert_eq!(
+            db.list_membership_registry("workspace-1", "hotel-1")
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn idempotent_local_replay_rejects_an_existing_pending_event() {
+        let mut db = database();
+        let (anchor, genesis_wire, owner) = genesis();
+        db.store_membership_anchor(
+            "workspace-1",
+            "hotel-1",
+            &anchor,
+            MembershipAnchorSource::LocalCreation,
+        )
+        .unwrap();
+        db.append_local_membership_event(
+            "workspace-1",
+            "hotel-1",
+            b"owner-device",
+            &genesis_wire,
+        )
+        .unwrap();
+
+        let pending_wire = pending_admission(&owner, &genesis_wire);
+        let inbound = db
+            .apply_membership_inbound_batch(MembershipInboundBatch {
+                workspace_id: "workspace-1",
+                establishment_id: "hotel-1",
+                peer_id: "peer-pending",
+                expected_cursor: 0,
+                next_cursor: 1,
+                events: std::slice::from_ref(&pending_wire),
+            })
+            .unwrap();
+        assert_eq!(inbound.pending_events, 1);
+
+        let error = db
+            .append_local_membership_event(
+                "workspace-1",
+                "hotel-1",
+                b"owner-device",
+                &pending_wire,
+            )
+            .unwrap_err();
+        assert!(error.contains("stored status is pending"));
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1").unwrap(),
+            2
+        );
+        assert_eq!(
+            db.get_membership_peer_cursor("workspace-1", "hotel-1", "peer-pending")
                 .unwrap(),
             1
         );
