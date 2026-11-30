@@ -873,6 +873,218 @@ mod tests {
         request
     }
 
+    fn encode_event_builder_request(
+        mode: u8,
+        draft: &MembershipEventDraft,
+        administrators: &[TrustedMembershipKey],
+        recovery_proof: Option<[u8; 64]>,
+        signatures: &[(Vec<u8>, [u8; 64])],
+    ) -> Vec<u8> {
+        let mut request = Vec::new();
+        request.extend_from_slice(EVENT_BUILD_REQUEST_MAGIC);
+        request.extend_from_slice(&ABI_VERSION.to_be_bytes());
+        request.push(mode);
+        request.push(draft.kind as u8);
+        for value in [&draft.workspace_id, &draft.establishment_id, &draft.actor_device_id] {
+            request.extend_from_slice(&(value.len() as u16).to_be_bytes());
+            request.extend_from_slice(value);
+        }
+        request.extend_from_slice(&draft.actor_sequence.to_be_bytes());
+        match draft.previous_actor_event_id {
+            Some(value) => {
+                request.push(1);
+                request.extend_from_slice(&value);
+            }
+            None => request.push(0),
+        }
+        request.extend_from_slice(&(draft.causal_frontier.len() as u16).to_be_bytes());
+        for entry in &draft.causal_frontier {
+            request.extend_from_slice(&(entry.device_id.len() as u16).to_be_bytes());
+            request.extend_from_slice(&entry.device_id);
+            request.extend_from_slice(&entry.sequence.to_be_bytes());
+        }
+        request.extend_from_slice(&(draft.target_device_id.len() as u16).to_be_bytes());
+        request.extend_from_slice(&draft.target_device_id);
+        for value in [draft.target_public_key.as_ref(), draft.recovery_public_key.as_ref()] {
+            match value {
+                Some(bytes) => {
+                    request.push(1);
+                    request.extend_from_slice(bytes);
+                }
+                None => request.push(0),
+            }
+        }
+        request.push(draft.role.map_or(0, |role| role as u8 + 1));
+        request.extend_from_slice(&draft.capabilities.to_be_bytes());
+        match draft.pake_transcript_hash {
+            Some(value) => {
+                request.push(1);
+                request.extend_from_slice(&value);
+            }
+            None => request.push(0),
+        }
+        request.extend_from_slice(&draft.issued_at_ms.to_be_bytes());
+        request.extend_from_slice(&(draft.reason.len() as u16).to_be_bytes());
+        request.extend_from_slice(&draft.reason);
+        request.extend_from_slice(&(administrators.len() as u16).to_be_bytes());
+        for admin in administrators {
+            request.extend_from_slice(&(admin.device_id.len() as u16).to_be_bytes());
+            request.extend_from_slice(&admin.device_id);
+            request.extend_from_slice(&admin.public_key);
+        }
+        if mode == 2 {
+            match recovery_proof {
+                Some(signature) => {
+                    request.push(1);
+                    request.extend_from_slice(&signature);
+                }
+                None => request.push(0),
+            }
+            request.extend_from_slice(&(signatures.len() as u16).to_be_bytes());
+            for (signer, signature) in signatures {
+                request.extend_from_slice(&(signer.len() as u16).to_be_bytes());
+                request.extend_from_slice(signer);
+                request.extend_from_slice(signature);
+            }
+        }
+        request
+    }
+
+    fn genesis_builder_fixture() -> (
+        MembershipEventDraft,
+        Vec<TrustedMembershipKey>,
+        SigningKey,
+        SigningKey,
+        Vec<u8>,
+    ) {
+        let owner = signing_key(31);
+        let recovery = signing_key(32);
+        let owner_public_key = public_key(&owner);
+        let recovery_public_key = public_key(&recovery);
+        let owner_device_id = b"owner-builder".to_vec();
+        let administrators = vec![TrustedMembershipKey {
+            device_id: owner_device_id.clone(),
+            public_key: owner_public_key,
+        }];
+        let admin_set_digest = membership_admin_set_digest(&administrators).unwrap();
+        let draft = MembershipEventDraft {
+            kind: MembershipEventKind::Genesis,
+            workspace_id: b"workspace-builder".to_vec(),
+            establishment_id: b"building-builder".to_vec(),
+            actor_device_id: owner_device_id.clone(),
+            actor_sequence: 1,
+            previous_actor_event_id: None,
+            causal_frontier: Vec::new(),
+            admin_set_digest,
+            target_device_id: owner_device_id,
+            target_public_key: Some(owner_public_key),
+            recovery_public_key: Some(recovery_public_key),
+            role: Some(MembershipRole::Administrator),
+            capabilities: MEMBERSHIP_CAPABILITY_P2P_EVENTS,
+            pake_transcript_hash: None,
+            issued_at_ms: 1_795_000_000_123,
+            reason: b"created by event builder".to_vec(),
+        };
+        (
+            draft,
+            administrators,
+            owner,
+            recovery,
+            b"owner-builder".to_vec(),
+        )
+    }
+
+    #[test]
+    fn rust_event_builder_prepares_signs_finalizes_and_verifies_genesis() {
+        let (draft, administrators, owner, recovery, owner_device_id) = genesis_builder_fixture();
+        let prepare_request = encode_event_builder_request(1, &draft, &administrators, None, &[]);
+        let prepared = prepare_membership_event(&prepare_request);
+        assert_eq!(&prepared[..8], EVENT_BUILD_RESPONSE_MAGIC);
+        assert_eq!(prepared[10], 0);
+        let signing_length = u32::from_be_bytes(prepared[11..15].try_into().unwrap()) as usize;
+        let signing_start = 15;
+        let signing_end = signing_start + signing_length;
+        let signing_bytes = &prepared[signing_start..signing_end];
+        let event_id = &prepared[signing_end..signing_end + EVENT_ID_LENGTH];
+        let required = prepared[signing_end + EVENT_ID_LENGTH];
+        assert_eq!(required, 1);
+        let proof_length_offset = signing_end + EVENT_ID_LENGTH + 1;
+        let proof_length = u16::from_be_bytes([
+            prepared[proof_length_offset],
+            prepared[proof_length_offset + 1],
+        ]) as usize;
+        assert_eq!(proof_length, b"APPMEMB1-RECOVERY-PROOF".len() + EVENT_ID_LENGTH);
+        let proof_start = proof_length_offset + 2;
+        let proof = &prepared[proof_start..proof_start + proof_length];
+        assert_eq!(proof.len(), proof_length);
+
+        let owner_signature = signature_bytes(owner.sign(signing_bytes));
+        let recovery_signature = signature_bytes(recovery.sign(proof));
+        let finalize_request = encode_event_builder_request(
+            2,
+            &draft,
+            &administrators,
+            Some(recovery_signature),
+            &[(owner_device_id, owner_signature)],
+        );
+        let finalized = finalize_membership_event(&finalize_request);
+        assert_eq!(&finalized[..8], EVENT_BUILD_RESPONSE_MAGIC);
+        assert_eq!(finalized[10], 0);
+        let envelope_length = u32::from_be_bytes(finalized[11..15].try_into().unwrap()) as usize;
+        let envelope = &finalized[15..15 + envelope_length];
+        assert_eq!(15 + envelope_length, finalized.len());
+
+        let event = MembershipEvent::decode(envelope).unwrap();
+        assert_eq!(event.event_id().as_slice(), event_id);
+        let anchor = TrustedGenesisAnchor::new(
+            draft.workspace_id.clone(),
+            draft.establishment_id.clone(),
+            draft.actor_device_id.clone(),
+            draft.target_public_key.unwrap(),
+        ).unwrap();
+        assert_eq!(event.verify_trusted_genesis(&anchor).unwrap(), 1);
+    }
+
+    #[test]
+    fn rust_event_builder_rejects_invalid_platform_signatures_and_actor_scope() {
+        let (draft, administrators, owner, recovery, owner_device_id) = genesis_builder_fixture();
+        let prepare_request = encode_event_builder_request(1, &draft, &administrators, None, &[]);
+        let prepared = prepare_membership_event(&prepare_request);
+        let signing_length = u32::from_be_bytes(prepared[11..15].try_into().unwrap()) as usize;
+        let signing_bytes = &prepared[15..15 + signing_length];
+        let proof_offset = 15 + signing_length + EVENT_ID_LENGTH + 1;
+        let proof_length = u16::from_be_bytes([
+            prepared[proof_offset],
+            prepared[proof_offset + 1],
+        ]) as usize;
+        let proof = &prepared[proof_offset + 2..proof_offset + 2 + proof_length];
+        let invalid_owner_signature = [0u8; 64];
+        let recovery_signature = signature_bytes(recovery.sign(proof));
+        let finalize_request = encode_event_builder_request(
+            2,
+            &draft,
+            &administrators,
+            Some(recovery_signature),
+            &[(owner_device_id, invalid_owner_signature)],
+        );
+        let rejected = finalize_membership_event(&finalize_request);
+        assert_eq!(rejected[10], 1);
+        assert_eq!(u16::from_be_bytes([rejected[11], rejected[12]]), 5);
+
+        let mut wrong_actor = draft;
+        wrong_actor.actor_device_id = b"not-an-admin".to_vec();
+        let wrong_actor_request = encode_event_builder_request(
+            1,
+            &wrong_actor,
+            &administrators,
+            None,
+            &[],
+        );
+        let rejected = prepare_membership_event(&wrong_actor_request);
+        assert_eq!(rejected[10], 1);
+        assert_eq!(u16::from_be_bytes([rejected[11], rejected[12]]), 5);
+    }
+
     #[test]
     fn evaluates_a_canonical_genesis_request_deterministically() {
         let request = genesis_request();
