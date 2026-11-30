@@ -3134,6 +3134,73 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_inbound_page_rejects_key_or_frontier_substitution_atomically() {
+        let local_key = [9u8; 65];
+        let peer_key = [10u8; 65];
+        let frontier = [11u8; 32];
+        let wrong_local_key = [12u8; 65];
+        let wrong_peer_key = [13u8; 65];
+        let wrong_frontier = [14u8; 32];
+
+        for (local_pin, peer_pin, frontier_pin) in [
+            (&wrong_local_key, &peer_key, &frontier),
+            (&local_key, &wrong_peer_key, &frontier),
+            (&local_key, &peer_key, &wrong_frontier),
+        ] {
+            let mut db = database();
+            seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
+            let event = remote_event(
+                "node-b",
+                1,
+                &[("node-b", 1)],
+                "booking",
+                "substituted-booking",
+                P2pOperation::Upsert,
+                Some(serde_json::to_value(booking("substituted-booking")).unwrap()),
+            );
+            let result = db.apply_authenticated_p2p_batch(AuthenticatedP2pInboundBatch {
+                batch: P2pInboundBatch {
+                    workspace_id: "w-1",
+                    peer_id: "node-b",
+                    expected_cursor: 0,
+                    next_cursor: 1,
+                    events: std::slice::from_ref(&event),
+                },
+                establishment_id: "hotel",
+                local_device_id: b"local-device",
+                peer_device_id: b"node-b",
+                local_public_key: local_pin,
+                peer_public_key: peer_pin,
+                membership_frontier_digest: frontier_pin,
+            });
+            assert!(result.is_err());
+
+            let event_count: i64 = db
+                .connection
+                .query_row(
+                    "SELECT COUNT(*) FROM p2p_events
+                     WHERE workspace_id='w-1' AND event_id='node-b:1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(event_count, 0);
+            let cursor_exists: bool = db
+                .connection
+                .query_row(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM p2p_peer_cursors
+                       WHERE workspace_id='w-1' AND peer_id='node-b'
+                     )",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!cursor_exists);
+        }
+    }
+
+    #[test]
     fn inbound_cross_booking_overlap_is_durable_across_database_reopen() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("appointment-conflicts.sqlite3");
