@@ -934,3 +934,32 @@ Validation boundary:
 - Windows SQLite already has corresponding durable outbound page/ACK and atomic inbound-batch primitives, but this TypeScript engine currently targets the IndexedDB runtime (Android Capacitor/WebView). A native Windows session adapter and cross-platform conformance run remain required.
 - The code does not yet wire the PAKE enrollment flow to the signed admission event and authenticated channel. It does not activate `MULTI_DEVICE` or change the production topology.
 - `SINGLE_DEVICE` remains the only production-enabled mode until the platform transport, admission workflow, native adapter, business conflict policies and physical Windows↔Android acceptance gates pass.
+
+
+## 2026-11-30 — release-gate audit before multi-device activation
+
+This is an evidence-based gate review, not a readiness declaration. The result is **BLOCKED**; production remains `SINGLE_DEVICE`.
+
+| Gate | Result | Evidence / missing proof |
+|---|---|---|
+| Mutual cryptographic transport authentication | NOT IMPLEMENTED | The replication engine accepts an injected transport and caller-supplied `authorizePeer`. No production transport adapter or Noise/TLS handshake is wired. LAN discovery is presence-only. |
+| PAKE admission bound to durable membership | PARTIAL / NOT ACCEPTANCE-READY | Native PAKE and transcript-binding primitives exist. The app does not yet execute a complete inviter/joiner flow that verifies both confirmations, signs the admission event with the transcript hash and durably commits the same grant on both endpoints. |
+| Revocation and identity fence | PARTIAL / NOT TRUST-ROOT VERIFIED | The IndexedDB inbound transaction now rechecks the local `DeviceRegistry`, epoch, active local/remote IDs and peer fingerprint. That registry is a local topology record, separate from the Rust-evaluated signed `membershipRegistry`; the replication engine is not yet wired to an authenticated channel adapter or an atomic check against the authoritative signed membership projection. This fence is defense-in-depth, not proof of cryptographic authorization. |
+| Durable ACK, idempotence and bounded pages | PARTIAL / CODE PATH ONLY | IndexedDB has bounded pages, exact ACK matching, commit-before-ACK orchestration and exact last-page replay receipts. The network transport is not implemented, Windows has no session adapter, and physical crash/reconnect behavior is not proven. |
+| Anti-entropy and missing-range repair | NOT IMPLEMENTED | No complete peer range reconciliation, checkpoint exchange, gap repair or tombstone-retention policy has been acceptance-tested. |
+| Business convergence and critical invariants | PARTIAL | Vector-clock event handling and booking conflict detection exist. There is no complete cross-platform conformance proof for all business entities, authorization-sensitive mutations, cancellation/resolution, room inventory or finance. Global exclusivity cannot be promised during a partition without preallocated rights or coordination. |
+| Offline multi-device behavior | NOT READY | Multi-device mutation availability fails closed without authenticated coordination. No signed/preallocated offline rights model exists for globally exclusive reservations or stock allocation. |
+| Windows ↔ Android parity | PARTIAL | Windows SQLite and IndexedDB have durable primitives, but only the IndexedDB runtime has the new session orchestrator. No shared conformance suite has been run across both implementations. |
+| Runtime, fault-injection and physical acceptance | NOT VALIDATED | Unit/mocked tests and CI do not substitute for real browser/WebView runtime tests, crash/restart, packet loss/reordering, revocation races, database corruption recovery, or physical Windows↔Android sessions. |
+| Production activation | BLOCKED | The UI explicitly presents multi-device as unavailable; no deployment-mode transition is exposed. Keep `SINGLE_DEVICE`. |
+
+### Immediate engineering work
+
+1. Keep the replication PR in draft until current-head TypeScript, regression, production and Android checks pass.
+2. Replace the unsigned local topology record as the security authority with a channel-bound identity verified against the Rust-evaluated signed membership ledger. Make revocation/epoch validation atomic with inbound business commits.
+3. Implement and independently review the platform transport and full PAKE-to-signed-admission workflow before connecting a real network adapter.
+4. Implement Windows session orchestration and shared IndexedDB/SQLite conformance and fault-injection tests.
+5. Add anti-entropy/range repair and explicit offline rights for exclusive business operations.
+6. Complete physical Windows ↔ Android acceptance and independent security review.
+
+No CI result, mock transport test, LAN discovery result or successful Web deployment may be described as proof of production multi-device readiness.
