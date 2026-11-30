@@ -239,6 +239,22 @@ fn map_bridge_error(env: &mut Env<'_>, error: BridgeError) -> JniError {
     bridge_error(env, error)
 }
 
+fn validate_expected_join_context(
+    context_wire: &[u8],
+    expected_joining_device_id: &[u8],
+    expected_inviter_device_id: &[u8],
+    expected_binding_context: &[u8],
+) -> Result<PakeContext, PakeCoreError> {
+    let context = PakeContext::decode(context_wire)?;
+    if context.id_prover() != expected_joining_device_id
+        || context.id_verifier() != expected_inviter_device_id
+        || context.binding_context() != expected_binding_context
+    {
+        return Err(PakeCoreError::InvalidContext);
+    }
+    Ok(context)
+}
+
 fn require_array_len(
     env: &mut Env<'_>,
     array: &JByteArray<'_>,
@@ -335,14 +351,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
         let id_prover = env.convert_byte_array(&id_prover_array)?;
         let id_verifier = env.convert_byte_array(&id_verifier_array)?;
         let binding_context = env.convert_byte_array(&binding_context_array)?;
-        let context =
-            PakeContext::decode(&context_wire).map_err(|error| map_core_error(env, error))?;
-        if context.id_prover() != id_prover.as_slice()
-            || context.id_verifier() != id_verifier.as_slice()
-            || context.binding_context() != binding_context.as_slice()
-        {
-            return Err(map_core_error(env, PakeCoreError::InvalidContext));
-        }
+        let context = validate_expected_join_context(
+            &context_wire,
+            &id_prover,
+            &id_verifier,
+            &binding_context,
+        )
+        .map_err(|error| map_core_error(env, error))?;
         let pin = Zeroizing::new(env.convert_byte_array(&pin_array)?);
         let (share_p, joiner) =
             PakeJoinerSession::start(&pin, &context).map_err(|error| map_core_error(env, error))?;
@@ -644,6 +659,55 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_join_context_validation_binds_both_device_ids_and_frontier() {
+        let binding = b"APPBIND1-workspace-establishment-frontier";
+        let context = PakeContext::generate(b"joining-device", b"inviting-device", binding).unwrap();
+        let wire = context.encode().unwrap();
+
+        assert!(validate_expected_join_context(
+            &wire,
+            b"joining-device",
+            b"inviting-device",
+            binding,
+        )
+        .is_ok());
+        assert_eq!(
+            validate_expected_join_context(
+                &wire,
+                b"other-joining-device",
+                b"inviting-device",
+                binding,
+            )
+            .err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+        assert_eq!(
+            validate_expected_join_context(
+                &wire,
+                b"joining-device",
+                b"other-inviter",
+                binding,
+            )
+            .err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+        assert_eq!(
+            validate_expected_join_context(
+                &wire,
+                b"joining-device",
+                b"inviting-device",
+                b"other-frontier",
+            )
+            .err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+        assert_eq!(
+            PakeContext::generate(b"same-device", b"same-device", binding).err(),
+            Some(PakeCoreError::InvalidContext)
+        );
+    }
 
     #[test]
     fn expired_joiner_handles_are_pruned() {
