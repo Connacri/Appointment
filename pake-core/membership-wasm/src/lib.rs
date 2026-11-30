@@ -414,6 +414,51 @@ fn encode_success(evaluation: &MembershipEvaluation) -> Result<Vec<u8>, AbiError
     Ok(writer.bytes)
 }
 
+/// Inspect canonical event identity and causal metadata without making authorization decisions.
+///
+/// Input is one complete canonical signed MembershipEvent envelope. The Rust core
+/// decodes it, validates its event ID and canonical envelope encoding, then returns
+/// the immutable fields required for persistence indexes. Signature authorization
+/// remains the responsibility of evaluate_membership.
+#[wasm_bindgen]
+pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
+    let event = match MembershipEvent::decode(input) {
+        Ok(event) => event,
+        Err(error) => {
+            let mut response = Writer::new(1).expect("fixed response header is bounded");
+            response.u16(5).expect("fixed error code is bounded");
+            response.u16(membership_error_code(error) as u16).expect("fixed error detail is bounded");
+            return response.bytes;
+        }
+    };
+    let canonical = match event.canonical_envelope_bytes() {
+        Ok(bytes) if bytes.as_slice() == input => bytes,
+        _ => {
+            let mut response = Writer::new(1).expect("fixed response header is bounded");
+            response.u16(6).expect("fixed error code is bounded");
+            response.u16(0).expect("fixed error detail is bounded");
+            return response.bytes;
+        }
+    };
+    let _ = canonical;
+    let draft = event.draft();
+    let mut writer = Writer::new(0).expect("fixed response header is bounded");
+    writer.put(&event.event_id()[..]).expect("event ID is bounded");
+    writer.u8(draft.kind as u8).expect("event kind is bounded");
+    writer.bytes16(&draft.workspace_id).expect("validated workspace ID is bounded");
+    writer.bytes16(&draft.establishment_id).expect("validated establishment ID is bounded");
+    writer.bytes16(&draft.actor_device_id).expect("validated actor ID is bounded");
+    writer.u64(draft.actor_sequence).expect("actor sequence is bounded");
+    match draft.previous_actor_event_id {
+        Some(previous) => {
+            writer.u8(1).expect("presence flag is bounded");
+            writer.put(&previous).expect("previous event ID is bounded");
+        }
+        None => writer.u8(0).expect("presence flag is bounded"),
+    }
+    writer.bytes
+}
+
 /// Return the version of the membership WASM ABI.
 #[wasm_bindgen]
 pub fn membership_abi_version() -> u32 {
