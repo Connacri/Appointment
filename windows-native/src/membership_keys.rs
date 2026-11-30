@@ -1,4 +1,4 @@
-//! Non-exportable, establishment-scoped P-256 membership signing keys for Windows.
+//! Non-exportable, device-scoped P-256 membership signing keys for Windows.
 //!
 //! Private keys are persisted by the Microsoft Software Key Storage Provider.
 //! Only the public SEC1 point and fixed-width signatures leave CNG.
@@ -118,13 +118,16 @@ fn open_provider() -> Result<Provider, String> {
     Ok(Provider(provider))
 }
 
-fn scope_key_name(workspace_id: &str, establishment_id: &str) -> Result<String, String> {
+fn scope_key_name(workspace_id: &str, establishment_id: &str, device_id: &str) -> Result<String, String> {
     let workspace = workspace_id.as_bytes();
     let establishment = establishment_id.as_bytes();
+    let device = device_id.as_bytes();
     if workspace.is_empty()
         || workspace.len() > MAX_SCOPE_ID_BYTES
         || establishment.is_empty()
         || establishment.len() > MAX_SCOPE_ID_BYTES
+        || device.is_empty()
+        || device.len() > MAX_SCOPE_ID_BYTES
     {
         return Err("Membership scope identifiers must contain 1..256 UTF-8 bytes.".into());
     }
@@ -134,6 +137,8 @@ fn scope_key_name(workspace_id: &str, establishment_id: &str) -> Result<String, 
     digest.update(workspace);
     digest.update((establishment.len() as u16).to_be_bytes());
     digest.update(establishment);
+    digest.update((device.len() as u16).to_be_bytes());
+    digest.update(device);
     let digest = digest.finalize();
     let mut name = String::from("Appointment.Membership.v1.");
     for byte in digest {
@@ -258,13 +263,14 @@ fn public_point(key: &Key) -> Result<[u8; 65], String> {
     Ok(point)
 }
 
-/// Provision an establishment-scoped CNG key and return its public SEC1 point.
-/// Calling this repeatedly returns the same persisted key.
+/// Provision a device-scoped CNG key and return its public SEC1 point.
+/// Calling this repeatedly for the same workspace, establishment and device returns the same key.
 pub fn get_or_create_membership_public_key(
     workspace_id: &str,
     establishment_id: &str,
+    device_id: &str,
 ) -> Result<[u8; 65], String> {
-    let key_name = scope_key_name(workspace_id, establishment_id)?;
+    let key_name = scope_key_name(workspace_id, establishment_id, device_id)?;
     let provider = open_provider()?;
     let key = open_or_create_key(&provider, &key_name)?;
     public_point(&key)
@@ -274,13 +280,14 @@ pub fn get_or_create_membership_public_key(
 pub fn sign_membership_bytes(
     workspace_id: &str,
     establishment_id: &str,
+    device_id: &str,
     signing_bytes: &[u8],
 ) -> Result<[u8; 64], String> {
     if signing_bytes.is_empty() || signing_bytes.len() > MAX_SIGNING_BYTES {
         return Err("Membership signing payload must contain 1..32768 bytes.".into());
     }
 
-    let key_name = scope_key_name(workspace_id, establishment_id)?;
+    let key_name = scope_key_name(workspace_id, establishment_id, device_id)?;
     let provider = open_provider()?;
     let key = open_or_create_key(&provider, &key_name)?;
     let hash = Sha256::digest(signing_bytes);
@@ -326,11 +333,11 @@ mod tests {
     #[test]
     fn cng_key_is_stable_scoped_and_signatures_verify_as_membership_p256() {
         let scope = format!("membership-provider-test-{}", uuid::Uuid::new_v4());
-        let public_key = get_or_create_membership_public_key("workspace", &scope).unwrap();
-        let reopened = get_or_create_membership_public_key("workspace", &scope).unwrap();
+        let public_key = get_or_create_membership_public_key("workspace", &scope, "device-A").unwrap();
+        let reopened = get_or_create_membership_public_key("workspace", &scope, "device-A").unwrap();
         assert_eq!(public_key, reopened);
 
-        let signature = sign_membership_bytes("workspace", &scope, b"appointment-membership-vector-v1")
+        let signature = sign_membership_bytes("workspace", &scope, "device-A", b"appointment-membership-vector-v1")
             .unwrap();
         let verifying_key = VerifyingKey::from_sec1_bytes(&public_key).unwrap();
         let parsed = Signature::from_slice(&signature).unwrap();
@@ -341,17 +348,21 @@ mod tests {
 
         let other_scope = format!("{scope}-other");
         let other_public_key =
-            get_or_create_membership_public_key("workspace", &other_scope).unwrap();
+            get_or_create_membership_public_key("workspace", &other_scope, "device-A").unwrap();
         assert_ne!(public_key, other_public_key);
+        let other_device_key = get_or_create_membership_public_key("workspace", &scope, "device-B").unwrap();
+        assert_ne!(public_key, other_device_key);
     }
 
     #[test]
     fn invalid_scope_and_oversized_signing_payload_fail_closed() {
-        assert!(get_or_create_membership_public_key("", "hotel").is_err());
-        assert!(sign_membership_bytes("workspace", "hotel", &[]).is_err());
+        assert!(get_or_create_membership_public_key("", "hotel", "device").is_err());
+        assert!(get_or_create_membership_public_key("workspace", "hotel", "").is_err());
+        assert!(sign_membership_bytes("workspace", "hotel", "device", &[]).is_err());
         assert!(sign_membership_bytes(
             "workspace",
             "hotel",
+            "device",
             &vec![0u8; MAX_SIGNING_BYTES + 1]
         )
         .is_err());
