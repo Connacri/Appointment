@@ -171,9 +171,12 @@ test('encodes finalize signatures and rejects malformed event-builder input', ()
     new Uint8Array(64).fill(8),
   );
   assert.deepEqual(
-    Array.from(request.slice(-2 - 1 - 64 - 2 - 1 - 64)),
+    Array.from(request.slice(-(1 + 64 + 2 + 2 + 1 + 64))),
     [
-      ...u16(1), 0x6f, ...new Array(64).fill(7),
+      1, ...new Array(64).fill(8),
+      ...u16(1),
+      ...bytes16([0x6f]),
+      ...new Array(64).fill(7),
     ],
   );
 
