@@ -1287,14 +1287,14 @@ class IndexedDbStore {
     const tx = this.idb.transaction(['p2pPeerCursors'], 'readonly');
     const completion = waitForTransactionCompletion(tx, 'getP2pPeerCursor');
     const request = tx.objectStore('p2pPeerCursors').get([workspaceId, peerId]);
-    const cursor = await new Promise<number>((resolve, reject) => {
+    const cursorPromise = new Promise<number>((resolve, reject) => {
       request.onsuccess = () => {
         const row = request.result as { cursor?: number } | undefined;
         resolve(row?.cursor ?? 0);
       };
       request.onerror = () => reject(request.error ?? new Error('Could not read P2P inbound cursor.'));
     });
-    await completion;
+    const [cursor] = await Promise.all([cursorPromise, completion]);
     if (!Number.isSafeInteger(cursor) || cursor < 0) {
       throw new Error('Stored P2P inbound cursor is invalid.');
     }
