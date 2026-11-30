@@ -50,6 +50,17 @@ This is a source-search inventory, not yet a file-by-file exhaustive audit:
 - The browser membership WASM loader references `document.baseURI`; React Native must call the same Rust membership core through JNI and must not load the browser WASM artifact.
 - The IndexedDB implementation is a substantial persistence adapter (4,260 source lines at the audited baseline), not a thin key/value wrapper. Its transaction boundaries and query semantics must be represented explicitly in the native storage contract.
 
+At the audited schema v17 baseline, the adapter creates 20 object stores:
+`bookings`, `invoices`, `resources`, `outbox`, `tombstones`,
+`workspaceEntities`, `bookingArchiveRecords`, `bookingArchiveManifests`,
+`localBusinessEntities`, `issuedCards`, `resourceGroups`, `eventLogs`,
+`p2pEvents`, `p2pClock`, `p2pMeta`, `p2pPeerCursors`,
+`p2pRecordFrontiers`, `p2pTransportQueue`, `p2pPeerAcks` and
+`p2pBookingConflicts`. The adapter defines compound keys/indexes and transaction-level
+atomicity; a migration that copies only visible PMS entities would lose sync/P2P state.
+The signed membership-ledger anchor/event/equivocation stores are not part of this
+IndexedDB schema at this baseline.
+
 Before implementation, extend this inventory by tracing every imported helper from the Android screen graph, native permissions, background/resume behavior, file exports/imports, notifications and all data-store methods. Search results alone do not establish that an API is unused.
 
 ## 3. Target platform architecture
