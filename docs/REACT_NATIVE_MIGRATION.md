@@ -1,0 +1,177 @@
+# React Native Android Migration — Appointment PMS
+
+**Status: architecture decision selected; implementation not started.**  
+**Decision date:** 2026-11-30  
+**Target:** replace the Android Capacitor/WebView UI with a real React Native application. Keep the Web/PWA application as React DOM + Vite.
+
+## 1. Decision and non-goals
+
+The Android application will use React Native with Hermes and native Android Views. The existing React DOM application remains the Web/PWA product. React DOM components, CSS and browser-only APIs are not reused as Android UI.
+
+The migration is additive and staged. The current Capacitor application remains buildable until the React Native application reaches feature parity, passes data migration and device acceptance, and is ready for a controlled release. Do not delete the current `android/` project or Capacitor dependencies during the initial phases.
+
+Preserve:
+- Android application ID `com.planning.oran` and the existing production signing identity.
+- Existing user data, hotel/establishment hierarchy, resource IDs, workspace scope, Outbox, P2P event history, tombstones and booking archives.
+- Offline-first behavior and the rule that local success is not global confirmation.
+- French, English and Arabic, including Arabic RTL.
+- Existing Rust PAKE and membership policy implementations; do not create a TypeScript authorization engine.
+
+Out of scope:
+- Replacing Web React/Vite.
+- Replacing IndexedDB or SQLite globally with a new database product.
+- Enabling production multi-device P2P during the UI migration.
+- Changing the Android application ID, signing key or business schema as a shortcut.
+
+## 2. Verified baseline
+
+At repository commit [814a49e5e0248b11d6ffd0d176aa5dd865f6c56d](https://github.com/Connacri/Appointment/commit/814a49e5e0248b11d6ffd0d176aa5dd865f6c56d):
+- Root `src/main.tsx` mounts the application with `react-dom/client` and `createRoot`.
+- `package.json` contains React/React DOM, Vite and Capacitor 8; it contains no React Native runtime or CLI.
+- `android/app/src/main/java/com/planning/oran/MainActivity.java` extends `BridgeActivity`.
+- `android/app/build.gradle` depends on `:capacitor-android` and applies `capacitor.build.gradle`.
+- `PakeCorePlugin.java` and `LanDiscoveryPlugin.java` are Capacitor plugins registered by `MainActivity`.
+- Rust PAKE is already compiled for Android through `pake-android-jni`; this is a reusable native core, not a React Native bridge.
+- The local PMS store is currently browser IndexedDB. `src/db/indexedDb.ts` opens database `OmniBook_ObjectBox_Store`, schema version 17, and contains the existing persistence, migration, Outbox and P2P transaction logic.
+- The current proUSB transport contract is browser-oriented. The Android USB Host implementation and real-device protocol verification are separate native tasks.
+
+These facts describe the current build, not the target architecture.
+
+## 3. Target platform architecture
+
+```text
+Web / PWA
+  React 19 + React DOM + Vite
+  Browser UI, CSS, Web APIs
+  IndexedDB adapter
+  Rust membership evaluator via WASM
+            |
+            +---- shared TypeScript domain / application contracts ----+
+                                                                       |
+Android                                                              |
+  React Native + Hermes + native Android Views                       |
+  Android platform adapters                                          |
+  SQLite/other durable store: DECISION PENDING -----------------------+
+  Rust PAKE + membership core through JNI
+  Android Keystore, LAN discovery, USB Host, camera/QR
+                                                                       |
+Windows                                                              |
+  Native Rust + SQLite                                               |
+  Native device identity and P2P adapters                            |
+  Shared business and event contracts -------------------------------+
+```
+
+Only platform-independent TypeScript domain rules, DTOs, validation, use cases and interfaces may be shared. Do not attempt to share React DOM components with React Native. Do not introduce a second implementation of signed membership authorization.
+
+Suggested project boundary: `apps/android-native/` for the React Native application. This avoids colliding with the existing root `android/` Capacitor project while both builds coexist. A workspace/Metro configuration must resolve shared packages without duplicating React or React Native runtimes.
+
+## 4. Blocking design gate: existing Android data migration
+
+A direct replacement of the WebView UI is not a safe data migration. Existing Android installations persist business data in WebView IndexedDB. A React Native runtime cannot access that database through `window.indexedDB`.
+
+Before changing the production Android entry point, decide and prove:
+1. Which durable native storage adapter React Native will use. SQLite is a candidate, not an approved decision yet.
+2. How the existing installed Capacitor app's IndexedDB is exported on the same device and imported into the new store.
+3. How the import preserves every store, key, index meaning, schema version, workspace/establishment scope, Outbox status, retry metadata, P2P event/cursor/frontier, tombstone, archive manifest and unknown forward-compatible fields.
+4. How the importer validates record counts, relationships, checksums and referential integrity, and how it resumes or retries idempotently after process death or low storage.
+5. How the original data remains recoverable until the new store has passed verification and a backup/restore drill.
+
+The migration must be automatic or explicitly guided during the first upgrade; it must not depend on users having manually exported data before installing the new APK. A hidden/temporary WebView migration harness is one possible mechanism, but it is **not selected** and must not become the product UI. First verify the actual Capacitor WebView origin, asset loading and IndexedDB location on a device.
+
+Do not reset the database, silently create a new hotel/workspace, or remove the legacy WebView data after a partial import. Read and update `docs/DATA_CONTRACT.md` as part of the eventual storage implementation; schema parity and migration tests are mandatory.
+
+## 5. Native capability ports
+
+Replace Capacitor-specific TypeScript imports with platform-neutral contracts and platform-specific implementations.
+
+| Capability | Current Android implementation | React Native target |
+|---|---|---|
+| PAKE | Rust JNI behind Capacitor `PakeCorePlugin` | Kotlin RN Native Module/TurboModule wrapping the same JNI API; keep secrets and session keys native |
+| LAN discovery | Kotlin `LanDiscoveryPlugin` behind Capacitor | RN native module preserving the current bounded discovery protocol, lifecycle and permission behavior |
+| Device identity | Android app-private storage in current plugin | Android Keystore for signing keys; separate installation identity and migration policy |
+| proUSB | WebHID-oriented application transport; no verified RN USB adapter | Kotlin USB Host adapter using `UsbManager`; choose HID/bulk/other I/O only after inspecting real descriptors and protocol captures |
+| QR/camera | Browser/WebView APIs | Native camera permission and scanning adapter |
+| Secure secrets | Platform-specific / incomplete | Android Keystore; never expose private keys or PAKE session keys to JavaScript |
+
+The PAKE JNI wrapper currently provides PAKE operations only. It does not authorize membership or enable business mutations. The membership evaluator must be integrated through the reviewed Rust core and a bounded JNI API; do not treat PAKE success as admission.
+
+For proUSB, preserve the existing TypeScript codec, command framing and `LockTransport` business contract where possible. Native code should perform device I/O only. Confirm VID/PID, interfaces, endpoint types, report IDs, transfer sizes, permissions, timeouts and read-after-write verification against the actual encoder before choosing a library or protocol mode.
+
+## 6. UI and performance migration
+
+Port screens incrementally; do not translate the entire DOM tree in one pass.
+
+- Keep the current Web shell and screen routing untouched while the Android target is developed.
+- Extract pure domain rules and application use cases before moving screen logic.
+- Use native React Native primitives and platform navigation. Do not carry over DOM elements, CSS selectors, Tailwind DOM classes or browser layout assumptions.
+- Preserve route/screen-level lazy loading. Use virtualized lists (`FlatList` initially; evaluate alternatives only with measured evidence) for bookings, rooms, staff, tasks and logs. Avoid mapping large collections into eagerly mounted component trees.
+- Preserve loading, empty, error, offline, pending and provisional states.
+- Preserve FR/EN/AR translation key parity and test Arabic RTL on real Android devices.
+- Translate existing semantic design tokens into a small shared token contract; do not create a second unrelated design system.
+- Do not port WebHID, DOM print, `window`, `document`, CSS or browser storage calls into shared modules.
+
+The canonical UI skill referenced by `AGENTS.md` at `.agents/skills/ui-ux-design-master/SKILL.md` was not present at the audited repository path. It must be made available before UI implementation, as required by the repository contract.
+
+## 7. Delivery phases and gates
+
+### Phase 0 — architecture and compatibility audit
+- [x] Confirm React DOM + Capacitor baseline and native plugin boundaries.
+- [x] Select React Native as the Android target.
+- [x] Record the data-migration blocker and preserve the current production target.
+- [ ] Inventory all browser globals, Capacitor imports, WebHID usage, camera/QR, file access, printing, notifications and lifecycle dependencies.
+- [ ] Inspect the actual Android WebView IndexedDB origin/storage on a physical device.
+- [ ] Decide the native persistence adapter and prove a lossless migration plan.
+
+### Phase 1 — isolated React Native application
+- [ ] Create `apps/android-native/` using a pinned, currently supported React Native toolchain.
+- [ ] Preserve `com.planning.oran`, package signing identity, versioning and Android permission semantics.
+- [ ] Add a CI debug build independent from the existing Capacitor build.
+- [ ] Add a minimal native startup/health screen; do not wire production data mutations yet.
+
+### Phase 2 — shared core and storage
+- [ ] Extract platform-neutral models, validators and application use cases incrementally.
+- [ ] Define repository/platform ports and implement the Android durable adapter.
+- [ ] Implement versioned, checksummed, resumable, idempotent IndexedDB-to-native migration.
+- [ ] Test upgrades from real prior schema fixtures, interruption, retry, disk-full and restore.
+- [ ] Prove the same business invariants on Web, Android and Windows.
+
+### Phase 3 — native capabilities
+- [ ] Port LAN discovery to a React Native native module.
+- [ ] Port the existing PAKE JNI API to a React Native native module.
+- [ ] Add Android Keystore signing identity and the Rust membership evaluator JNI boundary.
+- [ ] Implement USB Host I/O after hardware descriptor/protocol verification.
+- [ ] Test permission denial, detach/reattach, backgrounding and process death.
+
+### Phase 4 — UI parity
+- [ ] Port shell, authentication/workspace selection and offline startup.
+- [ ] Port planning, bookings and room/resource workflows.
+- [ ] Port remaining modules screen by screen with virtualized lists and lazy loading.
+- [ ] Validate accessibility, touch targets, keyboard behavior, FR/EN/AR and RTL.
+- [ ] Verify every critical command still awaits durable local commit before reporting success.
+
+### Phase 5 — cutover and retirement
+- [ ] Run the old Capacitor and new React Native builds in parallel until acceptance gates pass.
+- [ ] Test in-place upgrade from the latest production APK using the real production signing identity in CI.
+- [ ] Verify no data loss, duplicate records, changed hotel identity or reset P2P history.
+- [ ] Verify offline operation and restore before/after migration.
+- [ ] Verify PAKE, discovery and USB on physical devices.
+- [ ] Switch the release workflow to React Native only after explicit acceptance.
+- [ ] Remove Capacitor Android dependencies/project only after the rollback and data-retention window is closed.
+
+## 8. Release acceptance criteria
+
+The migration is complete only when all of the following are evidenced:
+- Existing Play Store installations upgrade in place with the same package ID and signing identity.
+- Every existing user's local data is migrated and verified; no manual pre-export is required.
+- Offline launch and all critical local business commands work without a network.
+- Booking availability checks, inventory movement rules, invoice/payment states and P2P mutation guards remain fail-closed and unchanged.
+- LAN discovery remains presence-only until authenticated membership and transport are complete.
+- PAKE secrets and signing private keys never leave native secure boundaries.
+- USB read/write/read-back passes on supported physical encoder hardware.
+- All screens, languages and RTL pass functional acceptance.
+- Android CI, shared tests, Web CI and Windows native CI pass; production signing and release artifacts are verified by GitHub Actions.
+- Production multi-device P2P remains `SINGLE_DEVICE` until its independent release gates pass.
+
+## 9. Immediate next action
+
+Complete the browser/Capacitor API inventory and physical-device storage-origin audit. Then produce a concrete Android persistence decision and migration proof before creating the React Native production app shell. This ordering avoids building a new UI on top of an unproven data path.
