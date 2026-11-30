@@ -339,7 +339,7 @@ test('P2P membership fence is scoped to the atomic inbound apply transaction', (
     'public async applyReceivedP2pBatch(',
     'public async resolveP2pBookingConflict(',
   );
-  assert.match(apply, /const validateMembershipAndCursor = (): void =>/);
+  assert.match(apply, /const validateMembershipAndCursor = \(\): void =>/);
   assert.match(apply, /registryRequest\.onsuccess[\s\S]*?validateMembershipAndCursor\(\)/);
   assert.match(apply, /const cursorRequest = tx\.objectStore\('p2pPeerCursors'\)/);
   assert.ok(apply.indexOf('validateMembershipAndCursor') < apply.indexOf('const cursorRequest'));
