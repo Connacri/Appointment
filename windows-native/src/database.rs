@@ -817,7 +817,9 @@ impl PmsDatabase {
                 )
                 .map_err(|error| error.to_string())?;
             if !has_trusted_anchor {
-                return Err("P2P membership trust anchor is missing; refusing inbound apply".into());
+                return Err(
+                    "P2P membership trust anchor is missing; refusing inbound apply".into(),
+                );
             }
             let stored_frontier: Option<Vec<u8>> = tx
                 .query_row(
@@ -832,23 +834,26 @@ impl PmsDatabase {
                 return Err("P2P membership frontier changed; refusing inbound apply".into());
             }
 
-            let endpoint_is_active = |device_id: &[u8], public_key: &[u8; 65]| -> Result<bool, String> {
-                let stored: Option<(Vec<u8>, String)> = tx
-                    .query_row(
-                        "SELECT public_key,status FROM membership_registry
-                         WHERE workspace_id=?1 AND establishment_id=?2 AND device_id=?3",
-                        params![batch.workspace_id, auth.establishment_id, device_id],
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .optional()
-                    .map_err(|error| error.to_string())?;
-                Ok(matches!(stored, Some((key, status))
-                    if status == "active" && key.as_slice() == public_key.as_slice()))
-            };
+            let endpoint_is_active =
+                |device_id: &[u8], public_key: &[u8; 65]| -> Result<bool, String> {
+                    let stored: Option<(Vec<u8>, String)> = tx
+                        .query_row(
+                            "SELECT public_key,status FROM membership_registry
+                             WHERE workspace_id=?1 AND establishment_id=?2 AND device_id=?3",
+                            params![batch.workspace_id, auth.establishment_id, device_id],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .optional()
+                        .map_err(|error| error.to_string())?;
+                    Ok(matches!(stored, Some((key, status))
+                        if status == "active" && key.as_slice() == public_key.as_slice()))
+                };
             if !endpoint_is_active(auth.local_device_id, auth.local_public_key)?
                 || !endpoint_is_active(auth.peer_device_id, auth.peer_public_key)?
             {
-                return Err("P2P endpoint is not an active member with the pinned signing key".into());
+                return Err(
+                    "P2P endpoint is not an active member with the pinned signing key".into(),
+                );
             }
         } else if !cfg!(test) {
             return Err("unauthenticated P2P inbound apply is disabled".into());
@@ -2992,30 +2997,40 @@ mod tests {
         peer_key: &[u8; 65],
         frontier: &[u8; 32],
     ) {
-        db.connection.execute(
-            "INSERT INTO membership_anchors(
-               workspace_id,establishment_id,owner_device_id,owner_public_key,anchor_source
-             ) VALUES ('w-1','hotel',?1,?2,'local_creation')",
-            params![b"local-device".as_slice(), local_key.as_slice()],
-        ).unwrap();
-        db.connection.execute(
-            "INSERT INTO membership_registry(
-               workspace_id,establishment_id,device_id,public_key,role,capabilities,status,
-               admission_event_id,revocation_event_id
-             ) VALUES
-               ('w-1','hotel',?1,?2,0,0,'active',?3,NULL),
-               ('w-1','hotel',?4,?5,0,0,'active',?6,NULL)",
-            params![
-                b"local-device".as_slice(), local_key.as_slice(), [1u8; 32].as_slice(),
-                b"node-b".as_slice(), peer_key.as_slice(), [2u8; 32].as_slice()
-            ],
-        ).unwrap();
-        db.connection.execute(
-            "INSERT INTO membership_evaluation_state(
-               workspace_id,establishment_id,frontier_digest,recovery_public_key
-             ) VALUES ('w-1','hotel',?1,NULL)",
-            params![frontier.as_slice()],
-        ).unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO membership_anchors(
+                   workspace_id,establishment_id,owner_device_id,owner_public_key,anchor_source
+                 ) VALUES ('w-1','hotel',?1,?2,'local_creation')",
+                params![b"local-device".as_slice(), local_key.as_slice()],
+            )
+            .unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO membership_registry(
+                   workspace_id,establishment_id,device_id,public_key,role,capabilities,status,
+                   admission_event_id,revocation_event_id
+                 ) VALUES
+                   ('w-1','hotel',?1,?2,0,0,'active',?3,NULL),
+                   ('w-1','hotel',?4,?5,0,0,'active',?6,NULL)",
+                params![
+                    b"local-device".as_slice(),
+                    local_key.as_slice(),
+                    [1u8; 32].as_slice(),
+                    b"node-b".as_slice(),
+                    peer_key.as_slice(),
+                    [2u8; 32].as_slice()
+                ],
+            )
+            .unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO membership_evaluation_state(
+                   workspace_id,establishment_id,frontier_digest,recovery_public_key
+                 ) VALUES ('w-1','hotel',?1,NULL)",
+                params![frontier.as_slice()],
+            )
+            .unwrap();
     }
 
     #[test]
@@ -3026,26 +3041,40 @@ mod tests {
         let frontier = [5u8; 32];
         seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
         let event = remote_event(
-            "node-b", 1, &[("node-b", 1)], "booking", "secure-booking",
-            P2pOperation::Upsert, Some(serde_json::to_value(booking("secure-booking")).unwrap()),
+            "node-b",
+            1,
+            &[("node-b", 1)],
+            "booking",
+            "secure-booking",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("secure-booking")).unwrap()),
         );
-        let result = db.apply_authenticated_p2p_batch(AuthenticatedP2pInboundBatch {
-            batch: P2pInboundBatch {
-                workspace_id: "w-1", peer_id: "node-b", expected_cursor: 0, next_cursor: 1,
-                events: std::slice::from_ref(&event),
-            },
-            establishment_id: "hotel",
-            local_device_id: b"local-device",
-            peer_device_id: b"node-b",
-            local_public_key: &local_key,
-            peer_public_key: &peer_key,
-            membership_frontier_digest: &frontier,
-        }).unwrap();
+        let result = db
+            .apply_authenticated_p2p_batch(AuthenticatedP2pInboundBatch {
+                batch: P2pInboundBatch {
+                    workspace_id: "w-1",
+                    peer_id: "node-b",
+                    expected_cursor: 0,
+                    next_cursor: 1,
+                    events: std::slice::from_ref(&event),
+                },
+                establishment_id: "hotel",
+                local_device_id: b"local-device",
+                peer_device_id: b"node-b",
+                local_public_key: &local_key,
+                peer_public_key: &peer_key,
+                membership_frontier_digest: &frontier,
+            })
+            .unwrap();
         assert_eq!(result.appended_events, 1);
-        let cursor: i64 = db.connection.query_row(
-            "SELECT cursor FROM p2p_peer_cursors WHERE workspace_id='w-1' AND peer_id='node-b'",
-            [], |row| row.get(0),
-        ).unwrap();
+        let cursor: i64 = db
+            .connection
+            .query_row(
+                "SELECT cursor FROM p2p_peer_cursors WHERE workspace_id='w-1' AND peer_id='node-b'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(cursor, 1);
     }
 
@@ -3056,18 +3085,28 @@ mod tests {
         let peer_key = [7u8; 65];
         let frontier = [8u8; 32];
         seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
-        db.connection.execute(
-            "UPDATE membership_registry SET status='revoked'
-             WHERE workspace_id='w-1' AND establishment_id='hotel' AND device_id=?1",
-            params![b"node-b".as_slice()],
-        ).unwrap();
+        db.connection
+            .execute(
+                "UPDATE membership_registry SET status='revoked'
+                 WHERE workspace_id='w-1' AND establishment_id='hotel' AND device_id=?1",
+                params![b"node-b".as_slice()],
+            )
+            .unwrap();
         let event = remote_event(
-            "node-b", 1, &[("node-b", 1)], "booking", "revoked-booking",
-            P2pOperation::Upsert, Some(serde_json::to_value(booking("revoked-booking")).unwrap()),
+            "node-b",
+            1,
+            &[("node-b", 1)],
+            "booking",
+            "revoked-booking",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("revoked-booking")).unwrap()),
         );
         let result = db.apply_authenticated_p2p_batch(AuthenticatedP2pInboundBatch {
             batch: P2pInboundBatch {
-                workspace_id: "w-1", peer_id: "node-b", expected_cursor: 0, next_cursor: 1,
+                workspace_id: "w-1",
+                peer_id: "node-b",
+                expected_cursor: 0,
+                next_cursor: 1,
                 events: std::slice::from_ref(&event),
             },
             establishment_id: "hotel",
@@ -3078,10 +3117,14 @@ mod tests {
             membership_frontier_digest: &frontier,
         });
         assert!(result.unwrap_err().contains("active member"));
-        let event_count: i64 = db.connection.query_row(
-            "SELECT COUNT(*) FROM p2p_events WHERE workspace_id='w-1' AND event_id='node-b:1'",
-            [], |row| row.get(0),
-        ).unwrap();
+        let event_count: i64 = db
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM p2p_events WHERE workspace_id='w-1' AND event_id='node-b:1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(event_count, 0);
         let cursor_exists: bool = db.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM p2p_peer_cursors WHERE workspace_id='w-1' AND peer_id='node-b')",
