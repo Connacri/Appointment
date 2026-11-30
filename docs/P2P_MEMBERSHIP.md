@@ -47,9 +47,9 @@ Use P-256 ECDSA/SHA-256 for the interoperable v1 device-signing profile:
 
 Platform private-key providers:
 
-- Windows: CNG/DPAPI-backed non-exportable or user-protected key material.
-- Android: Android Keystore P-256 signing key.
-- Web: non-extractable WebCrypto P-256 key persisted as a structured-clone CryptoKey in IndexedDB, subject to browser capability checks.
+- Windows: CNG/DPAPI-backed non-exportable or user-protected key material (not implemented yet).
+- Android: Android Keystore P-256 signing key. The Capacitor `MembershipKey` plugin now creates one non-exportable P-256 signing identity per workspace/establishment scope and returns only the uncompressed SEC1 public key or a fixed-width low-S IEEE-P1363 signature. Keystore hardware backing is device-dependent and is not asserted by this implementation.
+- Web: non-extractable WebCrypto P-256 key persisted as a structured-clone CryptoKey in IndexedDB, subject to browser capability checks (not implemented yet).
 
 The establishment genesis event also pins a separate recovery public key. The recovery private key is generated once and exported only as an explicit owner-controlled offline backup. It is not stored in IndexedDB, SQLite, Supabase or the replicated event log. Recovery can rotate the admin set if all admin devices are lost. If both all admin keys and the recovery credential are lost, new admission is intentionally impossible; local business data remains intact.
 
@@ -134,3 +134,17 @@ A stale peer must not be allowed to re-enroll using an old PIN, old grant, old a
 - Independent cryptographic review and a documented recovery drill.
 
 Until all required gates pass, `MULTI_DEVICE` business mutations and production P2P replication remain fail-closed.
+
+
+### Android provider implementation boundary
+
+The current Android implementation is a native Capacitor plugin, not a TypeScript key store:
+
+- Key aliases are derived from SHA-256 over length-prefixed workspace and establishment IDs; raw scope identifiers are not embedded in aliases.
+- Keys use `secp256r1` / P-256, `PURPOSE_SIGN`, and SHA-256. The private key is generated and retained by Android Keystore; it is never returned to JavaScript.
+- Public keys are exported as the 65-byte uncompressed SEC1 point required by membership v1.
+- Android's DER ECDSA result is strictly decoded and normalized to low-S 64-byte IEEE-P1363 before crossing the bridge.
+- The bridge accepts bounded canonical signing bytes (maximum 32 KiB). It does not accept or expose private-key bytes, PAKE PINs or session keys.
+- Keystore key material is installation/device-bound. App uninstall, device reset or Keystore invalidation can make the key unavailable; restoration must use the separate authenticated recovery procedure, never silent key regeneration under an existing membership identity.
+
+This is a provider primitive only. The admission UI/orchestration, recovery-key lifecycle, Windows CNG provider, WebCrypto provider, shared platform signature vectors and independent security review remain release gates.
