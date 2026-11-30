@@ -846,7 +846,7 @@ Implemented on `feature/p2p-indexeddb-membership-v18`:
 
 Implemented on `feature/p2p-indexeddb-membership-v18`:
 - Added the native Capacitor `MembershipKey` plugin and TypeScript bridge. A scoped key alias is derived from SHA-256 of length-prefixed workspace/establishment identifiers.
-- The plugin provisions one P-256 `secp256r1` signing key per establishment scope in Android Keystore, validates the stored key parameters, and returns only the uncompressed 65-byte SEC1 public key.
+- The plugin provisions one P-256 `secp256r1` signing key per workspace/establishment/device scope in Android Keystore, validates the stored key parameters, and returns only the uncompressed 65-byte SEC1 public key.
 - Signing accepts only bounded canonical event bytes (1..32 KiB). Android DER ECDSA output is strictly parsed, range-checked, converted to 64-byte IEEE-P1363 and normalized to low-S to match the Rust membership envelope format.
 - Private-key bytes are never exported to JavaScript. The bridge separates explicit key creation from read-only public-key lookup; signing never regenerates a missing key. Android Keystore hardware backing is device-dependent and is not claimed.
 - Added unit tests for scope-separated aliases, SEC1 encoding, DER canonicality, scalar range and low-S conversion. Android CI now runs `testDebugUnitTest` before compiling the debug APK.
