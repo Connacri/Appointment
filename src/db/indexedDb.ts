@@ -1370,8 +1370,17 @@ class IndexedDbStore {
     };
     const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
     cursorRequest.onsuccess = () => {
-      const stored = cursorRequest.result as { cursor?: number } | undefined;
-      if ((stored?.cursor ?? 0) !== batch.nextCursor) {
+      const stored = cursorRequest.result as {
+        cursor?: number;
+        lastPage?: { expectedCursor?: number; nextCursor?: number; eventIds?: string[] };
+      } | undefined;
+      const committedIds = stored?.lastPage?.eventIds;
+      if ((stored?.cursor ?? 0) !== batch.nextCursor
+        || stored?.lastPage?.expectedCursor !== batch.expectedCursor
+        || stored?.lastPage?.nextCursor !== batch.nextCursor
+        || !Array.isArray(committedIds)
+        || committedIds.length !== batch.events.length
+        || committedIds.some((eventId, index) => eventId !== batch.events[index].eventId)) {
         finish(false);
         return;
       }
@@ -1399,8 +1408,13 @@ class IndexedDbStore {
       || !validateP2pCursorAdvance(batch.expectedCursor, batch.nextCursor, batch.events.length)
     ) throw new Error('Invalid P2P inbound batch identity, cursor or page size.');
     let batchBytes = 0;
+    const seenEventIds = new Set<string>();
     for (const event of batch.events) {
       validateP2pEvent(event);
+      if (seenEventIds.has(event.eventId)) {
+        throw new Error('P2P inbound batch contains a duplicate event ID.');
+      }
+      seenEventIds.add(event.eventId);
       if (event.workspaceId !== batch.workspaceId) {
         throw new Error('P2P inbound batch contains an event from another workspace.');
       }
@@ -1683,6 +1697,11 @@ class IndexedDbStore {
                                     workspaceId: batch.workspaceId,
                                     peerId: batch.peerId,
                                     cursor: batch.nextCursor,
+                                    lastPage: {
+                                      expectedCursor: batch.expectedCursor,
+                                      nextCursor: batch.nextCursor,
+                                      eventIds: batch.events.map((event) => event.eventId),
+                                    },
                                     updatedAt: new Date().toISOString(),
                                   });
                                   return;
