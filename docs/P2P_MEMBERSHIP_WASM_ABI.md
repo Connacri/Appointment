@@ -116,7 +116,8 @@ the source of truth in persistence adapters.
 
 `inspect_membership_event` accepts exactly one complete canonical signed event
 envelope as input (maximum 32 KiB). It decodes the envelope in Rust and requires
-`canonical_envelope_bytes()` to match the input byte-for-byte. The successful
+`encode()` to succeed (including the actor signature and required recovery proof) and
+requires the resulting canonical signed envelope to match the input byte-for-byte. The successful
 body uses the same response header and magic (`APPMWRO1`, ABI 1, status 0), followed by:
 
 1. Event ID: 32 bytes.
