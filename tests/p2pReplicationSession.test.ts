@@ -389,8 +389,65 @@ test('revalidates membership before every outbound and inbound page', async () =
       return authorization;
     },
   });
-  assert.equal(authorizationCalls, 3);
+  assert.equal(authorizationCalls, 5);
   assert.equal(inboundRequested, true);
+});
+
+
+test('does not persist an outbound ACK when membership is revoked while send is in flight', async () => {
+  let authorizationCalls = 0;
+  let ackPersisted = false;
+  const repo = repository({
+    getP2pOutboundPage: async () => ({
+      workspaceId: session.workspaceId, peerId: session.peerId,
+      expectedCursor: 0, nextCursor: 1, events: [event()], hasMore: false,
+    }),
+    acknowledgeP2pOutboundPage: async () => { ackPersisted = true; },
+  });
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repo,
+    transport: transport(),
+    authorizePeer: async () => {
+      authorizationCalls += 1;
+      return authorizationCalls === 3
+        ? { ...authorization, authorization: 'revoked' }
+        : authorization;
+    },
+  }), /not authorized/);
+  assert.equal(ackPersisted, false);
+});
+
+test('does not apply or ACK an inbound page when membership is revoked during receive', async () => {
+  let authorizationCalls = 0;
+  let applied = false;
+  let ackCount = 0;
+  const repo = repository({
+    applyReceivedP2pBatch: async () => {
+      applied = true;
+      return { appendedEvents: 1, appliedRecords: 1, conflicts: 0, blockedByPendingLocal: 0 };
+    },
+  });
+  const wire = transport({
+    receiveEvents: async () => ({
+      workspaceId: session.workspaceId, peerId: session.peerId,
+      expectedCursor: 0, nextCursor: 1, events: [event()], hasMore: false,
+    }),
+    acknowledgeEvents: async () => { ackCount += 1; },
+  });
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repo,
+    transport: wire,
+    authorizePeer: async () => {
+      authorizationCalls += 1;
+      return authorizationCalls === 4
+        ? { ...authorization, authorization: 'revoked' }
+        : authorization;
+    },
+  }), /not authorized/);
+  assert.equal(applied, false);
+  assert.equal(ackCount, 0);
 });
 
 test('stops before receiving a page when membership is revoked mid-session', async () => {
