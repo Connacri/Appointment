@@ -29,4 +29,7 @@
 # JNI symbol names are bound to this class and must not be obfuscated.
 -keep class com.planning.oran.PakeCoreNative { *; }
 -keep class com.planning.oran.PakeCorePlugin { *; }
-\n# Membership key plugin is discovered by Capacitor and must remain available.\n-keep class com.planning.oran.MembershipKeyPlugin { *; }\n-keep class com.planning.oran.MembershipKeyCodec { *; }\n
+
+# Membership key plugin is discovered by Capacitor and must remain available.
+-keep class com.planning.oran.MembershipKeyPlugin { *; }
+-keep class com.planning.oran.MembershipKeyCodec { *; }
