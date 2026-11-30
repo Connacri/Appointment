@@ -319,7 +319,7 @@ test('lost-ACK replay requires the exact last committed cursor range and ordered
 });
 
 
-test('P2P inbound commits are fenced by the current multi-device registry inside the same transaction', () => {
+test('P2P inbound commits are fenced by signed membership and local topology inside the same transaction', () => {
   const body = methodBody(
     'public async applyReceivedP2pBatch(',
     'public async resolveP2pBookingConflict(',
@@ -328,10 +328,15 @@ test('P2P inbound commits are fenced by the current multi-device registry inside
   assert.match(body, /deviceRegistry:\$\{batch\.workspaceId\}:\$\{batch\.establishmentId\}/);
   assert.match(body, /deviceRegistryInitialized:\$\{batch\.workspaceId\}:\$\{batch\.establishmentId\}/);
   assert.match(body, /storedRegistry\.deploymentMode !== 'MULTI_DEVICE'/);
-  assert.match(body, /storedRegistry\.epoch !== batch\.membershipEpoch/);
+  assert.match(body, /membershipState\.revision !== batch\.membershipEpoch/);
+  assert.match(body, /localMembership\.status !== 'active'/);
+  assert.match(body, /peerMembership\.status !== 'active'/);
+  assert.match(body, /peerMembershipDeviceId/);
   assert.match(body, /localDevice\.authorization !== 'active'/);
   assert.match(body, /peer\.authorization !== 'active'/);
-  assert.match(body, /peer\.publicKeyFingerprint !== batch\.peerPublicKeyFingerprint/);
+  assert.match(body, /membershipEvaluationState/);
+  assert.match(body, /membershipRegistry/);
+  assert.match(body, /p2pMembershipKeyFingerprint\(peerMembershipSnapshot\.publicKey\)/);
 });
 
 test('P2P membership fence is scoped to the atomic inbound apply transaction', () => {
@@ -343,7 +348,9 @@ test('P2P membership fence is scoped to the atomic inbound apply transaction', (
   assert.match(apply, /registryRequest\.onsuccess[\s\S]*?validateMembershipAndCursor\(\)/);
   assert.match(apply, /const cursorRequest = tx\.objectStore\('p2pPeerCursors'\)/);
   assert.ok(apply.indexOf('validateMembershipAndCursor') < apply.indexOf('const cursorRequest'));
-  assert.match(apply, /peer\.publicKeyFingerprint !== batch\.peerPublicKeyFingerprint/);
+  assert.match(apply, /membershipState\.revision !== batch\.membershipEpoch/);
+  assert.match(apply, /localMembershipDeviceId/);
+  assert.match(apply, /peerMembershipDeviceId/);
 });
 
 test('lost-ACK replay verification rechecks the same current membership identity', () => {
@@ -354,7 +361,9 @@ test('lost-ACK replay verification rechecks the same current membership identity
   assert.match(replay, /establishmentId: string/);
   assert.match(replay, /membershipEpoch: number/);
   assert.match(replay, /peerPublicKeyFingerprint: string/);
-  assert.match(replay, /\['p2pPeerCursors', 'p2pEvents', 'p2pMeta'\]/);
-  assert.match(replay, /registry\.epoch !== batch\.membershipEpoch/);
-  assert.match(replay, /peer\.publicKeyFingerprint !== batch\.peerPublicKeyFingerprint/);
+  assert.match(replay, /membershipEvaluationState/);
+  assert.match(replay, /membershipRegistry/);
+  assert.match(replay, /membershipState\.revision !== batch\.membershipEpoch/);
+  assert.match(replay, /peerMembership\.status !== 'active'/);
+  assert.match(replay, /p2pMembershipKeyFingerprint\(peerMembership\.publicKey\)/);
 });
