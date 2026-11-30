@@ -887,3 +887,28 @@ Keep `SINGLE_DEVICE`; no production multi-device business writes are enabled.
 - Windows Native [46384743931](https://github.com/Connacri/Appointment/actions/runs/46384743931): passed Rust formatting, native tests (including CNG key provision/reopen/signature verification), Clippy, release executable build, installer build and browser-independence check.
 - Android Native [46384743920](https://github.com/Connacri/Appointment/actions/runs/46384743920): passed Android JVM unit tests for key alias/wire-format handling and compiled/uploaded the debug APK.
 - These are build/test validations only. They do not establish physical device interoperability, secure recovery, complete signed admission or production P2P readiness.
+
+
+## Current-main reconciliation — 2026-11-30 14:02 UTC
+
+The earlier implementation notes above are historical snapshots. Revalidation against current `main` establishes:
+
+- Current release automation commit: `c309ec9b2f3ea76c40af6f33b445aed1af6846ac`, package version `1.2.77`.
+- PR [#40](https://github.com/Connacri/Appointment/pull/40) was merged into `main` by `c20731ca26f003700e51ec0f5ada909b6db76579`. The additive IndexedDB v18 membership stores, Rust/WASM evaluator integration, strict membership repository and builder slices are now mainline code, not an open PR.
+- Web Deploy for `c20731c` passed in [run 46433977028](https://github.com/Connacri/Appointment/actions/runs/46433977028). This is not proof of P2P runtime or hardware acceptance. No latest full native/quality result is asserted in this reconciliation.
+- Issues [#33](https://github.com/Connacri/Appointment/issues/33) and [#34](https://github.com/Connacri/Appointment/issues/34) remain open for remaining acceptance evidence. In particular: actual browser/WebView execution and fault injection, Windows SQLite ↔ IndexedDB semantic parity, shared cross-platform signature fixtures, and real device interoperability.
+- The mainline code still has no complete authenticated peer transport or end-to-end P2P replication path. LAN discovery is presence-only. PAKE invite primitives are not the complete inviter/joiner admission workflow. Durable ACK/retry, anti-entropy, range repair, and business-event convergence remain unimplemented or unverified.
+- Keep `SINGLE_DEVICE` as the only production-enabled topology. Do not infer readiness from membership repository merge, CI compilation, or Web deployment.
+- Android remains Capacitor 8/WebView. React Native issues #35–#39 remain open and the legacy data migration/native SQLite gates must pass before production cutover.
+
+### Execution order from this baseline
+
+1. Run the generated membership WASM module in a real browser and Android WebView harness; test lazy loading, malformed/oversized input, worker/runtime failure and deterministic output against native Rust fixtures.
+2. Build a cross-platform conformance suite for canonical event bytes, signatures, Genesis anchors, actor sequence/previous-event links, equivocation, missing dependencies, epoch changes, revocation and scope isolation. Run it against Rust core, Windows SQLite and Web IndexedDB.
+3. Wire trusted Genesis provisioning and platform event builders into real app bootstrap and persistence flows. Implement PAKE inviter/joiner orchestration with secrets retained in native Rust memory, binding transcript hash + target public key + workspace/establishment + protocol version into the signed admission grant. Both sides must durably accept the same grant before activation.
+4. Select and integrate a reviewed authenticated transport profile. Require mutual identity proof, forward secrecy, integrity, replay protection, protocol negotiation, workspace/establishment scope binding, bounded framing, timeout, cancellation, backpressure and revocation checks. Do not hand-roll cryptographic primitives.
+5. Add durable page/outbox/cursor exchange: persist offered cursor before send; receiver commits event batch + projections/conflicts + durable cursor in one transaction; ACK only after commit and only for exact offered cursor; retry safely after lost ACK. Add missing-range repair and anti-entropy.
+6. Connect business mutations to immutable events atomically. Enforce domain invariants on local and inbound paths; preserve concurrent maxima and explicit conflict resolution; keep exclusivity-sensitive offline operations provisional unless rights are preallocated.
+7. Validate the topology/fault matrix on physical Windows and Android devices. Do not enable multi-device until all release gates and independent security review pass.
+
+A task is DONE only with code evidence, regression tests, successful relevant CI and (where platform/network behavior is involved) reproducible physical-device evidence. Unavailable physical hardware is a release blocker, not a reason to weaken acceptance criteria.
