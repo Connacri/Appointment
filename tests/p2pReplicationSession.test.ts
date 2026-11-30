@@ -135,6 +135,27 @@ test('rejects a channel whose cryptographic binding differs from the session bef
   assert.equal(storageTouched, false);
 });
 
+test('rejects a live channel with a different TLS transcript than the issued session', async () => {
+  const wire = transport({
+    verifyAuthenticatedChannel: async (currentSession) => ({
+      sessionId: currentSession.sessionId,
+      peerId: currentSession.peerId,
+      localMembershipDeviceId: currentSession.localMembershipDeviceId,
+      peerMembershipDeviceId: currentSession.peerMembershipDeviceId,
+      workspaceId: currentSession.workspaceId,
+      establishmentId: currentSession.establishmentId,
+      protocolVersion: currentSession.protocolVersion,
+      membershipEpoch: currentSession.membershipEpoch,
+      localPublicKeyFingerprint: currentSession.localPublicKeyFingerprint,
+      peerPublicKeyFingerprint: currentSession.publicKeyFingerprint,
+      transcriptHash: 'd'.repeat(64),
+    }),
+  });
+  await assert.rejects(replicateP2pSession({
+    session, repository: repository(), transport: wire, authorizePeer,
+  }), /live channel binding/);
+});
+
 test('revalidates the live cryptographic channel before every replication page', async () => {
   let bindingChecks = 0;
   const wire = transport({
