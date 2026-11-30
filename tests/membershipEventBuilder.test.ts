@@ -128,6 +128,43 @@ test('rejects missing or mismatched recovery-key proof signer', async () => {
   }, value), /does not match the recovery public key/);
 });
 
+test('fails closed when Rust omits a required recovery challenge or changes the event kind', async () => {
+  const { value: missingRecoveryChallenge } = runtime({
+    prepare: async () => ({
+      signingBytes: Uint8Array.of(1, 2, 3),
+      eventId: new Uint8Array(32).fill(9),
+      requiredSignatureCount: 1,
+    }),
+  });
+  await assert.rejects(buildSignedMembershipEvent({
+    draft: draft(),
+    administratorSigners: [{
+      deviceId: ownerId,
+      identity: identity(ownerPublicKey, new Uint8Array(64).fill(5)),
+    }],
+    recoverySigner: identity(recoveryPublicKey, new Uint8Array(64).fill(6)),
+  }, missingRecoveryChallenge), /invalid recovery-proof requirement/);
+
+  const { value: wrongKind } = runtime({
+    inspect: async () => ({
+      eventId: new Uint8Array(32).fill(9),
+      kind: 2,
+      workspaceId,
+      establishmentId,
+      actorDeviceId: ownerId,
+      actorSequence: 1n,
+    }),
+  });
+  await assert.rejects(buildSignedMembershipEvent({
+    draft: draft(),
+    administratorSigners: [{
+      deviceId: ownerId,
+      identity: identity(ownerPublicKey, new Uint8Array(64).fill(5)),
+    }],
+    recoverySigner: identity(recoveryPublicKey, new Uint8Array(64).fill(6)),
+  }, wrongKind), /does not match its prepared event identity or scope/);
+});
+
 test('rejects finalized envelopes whose inspected scope differs from the prepared draft', async () => {
   const { value } = runtime({
     inspect: async () => ({
