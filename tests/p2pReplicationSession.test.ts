@@ -271,3 +271,90 @@ test('rejects pages that claim another workspace or peer identity', async () => 
     session, repository: repository(), transport: wire, authorizePeer,
   }), /invalid page scope/);
 });
+
+
+test('revalidates membership before every outbound and inbound page', async () => {
+  let authorizationCalls = 0;
+  let inboundRequested = false;
+  const repo = repository({
+    getP2pOutboundPage: async () => ({
+      workspaceId: session.workspaceId,
+      peerId: session.peerId,
+      expectedCursor: 0,
+      nextCursor: 1,
+      events: [event()],
+      hasMore: false,
+    }),
+  });
+  const wire = transport({
+    receiveEvents: async (_session, afterCursor) => {
+      inboundRequested = true;
+      return emptyPage(afterCursor);
+    },
+  });
+  await replicateP2pSession({
+    session,
+    repository: repo,
+    transport: wire,
+    authorizePeer: async () => {
+      authorizationCalls += 1;
+      return authorization;
+    },
+  });
+  assert.equal(authorizationCalls, 3);
+  assert.equal(inboundRequested, true);
+});
+
+test('stops before receiving a page when membership is revoked mid-session', async () => {
+  let authorizationCalls = 0;
+  let inboundRequested = false;
+  const repo = repository();
+  const wire = transport({
+    receiveEvents: async (_session, afterCursor) => {
+      inboundRequested = true;
+      return emptyPage(afterCursor);
+    },
+  });
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repo,
+    transport: wire,
+    authorizePeer: async () => {
+      authorizationCalls += 1;
+      return authorizationCalls >= 3
+        ? { ...authorization, authorization: 'revoked' }
+        : authorization;
+    },
+  }), /not authorized/);
+  assert.equal(authorizationCalls, 3);
+  assert.equal(inboundRequested, false);
+});
+
+test('passes the authenticated membership epoch and key fingerprint into the atomic inbound commit', async () => {
+  const inbound = event();
+  let received: Record<string, unknown> | undefined;
+  const repo = repository({
+    applyReceivedP2pBatch: async (batch) => {
+      received = batch as unknown as Record<string, unknown>;
+      return { appendedEvents: 1, appliedRecords: 1, conflicts: 0, blockedByPendingLocal: 0 };
+    },
+  });
+  const wire = transport({
+    receiveEvents: async (_session, afterCursor) => afterCursor === 0
+      ? {
+        workspaceId: session.workspaceId,
+        peerId: session.peerId,
+        expectedCursor: 0,
+        nextCursor: 1,
+        events: [inbound],
+        hasMore: false,
+      }
+      : emptyPage(afterCursor),
+  });
+  await replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  });
+  assert.equal(received?.establishmentId, session.establishmentId);
+  assert.equal(received?.membershipEpoch, session.membershipEpoch);
+  assert.equal(received?.peerPublicKeyFingerprint, session.publicKeyFingerprint);
+});
