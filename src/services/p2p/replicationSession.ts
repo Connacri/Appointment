@@ -127,6 +127,7 @@ export interface P2pReplicationRepository {
     localMembershipDeviceId: string;
     peerMembershipDeviceId: string;
     membershipEpoch: number;
+    localPublicKeyFingerprint: string;
     peerPublicKeyFingerprint: string;
     expectedCursor: number;
     nextCursor: number;
