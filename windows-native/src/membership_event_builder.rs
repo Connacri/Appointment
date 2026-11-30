@@ -94,8 +94,12 @@ pub fn build_local_membership_event(
             return Err("Recovery CNG public key does not match the event draft.".into());
         }
         let challenge = event.recovery_proof_bytes();
-        let recovery_signature =
-            sign_membership_bytes(workspace_id, establishment_id, recovery_key_id, &challenge)?;
+        let recovery_signature = sign_membership_bytes(
+            &workspace_id,
+            &establishment_id,
+            recovery_key_id,
+            &challenge,
+        )?;
         event = event
             .with_recovery_proof(recovery_signature)
             .map_err(|error| format!("{error:?}"))?;
