@@ -9,6 +9,7 @@ import type { PakeCorePlugin } from './PakeCoreBridge';
 type PakeRuntime = Pick<
   PakeCorePlugin,
   'createInvite' | 'startJoin' | 'startVerifier' | 'finishJoin' | 'finishVerifier'
+  | 'cancelInvite' | 'releaseHandle'
 >;
 
 const defaultRuntime: PakeRuntime = PakeCoreBridge;
@@ -84,12 +85,21 @@ export async function createBoundPakeInvite(
     verifierDeviceId: input.inviterDeviceId,
     bindingContext,
   });
-  const contextWire = decodeBase64(result.contextWire, 'invite context');
-  assertPakeContextMatches(contextWire, {
-    joiningDeviceId: input.joiningDeviceId,
-    inviterDeviceId: input.inviterDeviceId,
-    binding: input.binding,
-  });
+  try {
+    const contextWire = decodeBase64(result.contextWire, 'invite context');
+    assertPakeContextMatches(contextWire, {
+      joiningDeviceId: input.joiningDeviceId,
+      inviterDeviceId: input.inviterDeviceId,
+      binding: input.binding,
+    });
+  } catch (error) {
+    try {
+      await runtime.cancelInvite({ inviteHandle: result.inviteHandle });
+    } catch {
+      // Preserve the validation error; native invite state also has a bounded TTL.
+    }
+    throw error;
+  }
   return { inviteHandle: result.inviteHandle, contextWireBase64: result.contextWire };
 }
 
@@ -130,11 +140,22 @@ export async function finishBoundPakeJoin(
     shareV: input.shareVBase64,
     confirmV: input.confirmVBase64,
   });
-  return {
-    sessionKeyHandle: result.sessionKeyHandle,
-    confirmPBase64: result.confirmP,
-    transcriptHash: decodeBase64(result.transcriptHash, 'transcript hash'),
-  };
+  try {
+    const transcriptHash = decodeBase64(result.transcriptHash, 'transcript hash');
+    if (transcriptHash.length !== 32) throw new Error('Native PAKE transcript hash must contain 32 bytes.');
+    return {
+      sessionKeyHandle: result.sessionKeyHandle,
+      confirmPBase64: result.confirmP,
+      transcriptHash,
+    };
+  } catch (error) {
+    try {
+      await runtime.releaseHandle({ handle: result.sessionKeyHandle });
+    } catch {
+      // Preserve the malformed-result error; the native handle has a bounded TTL.
+    }
+    throw error;
+  }
 }
 
 export async function finishBoundPakeVerifier(
@@ -145,10 +166,21 @@ export async function finishBoundPakeVerifier(
     verifierHandle: input.verifierHandle,
     confirmP: input.confirmPBase64,
   });
-  return {
-    sessionKeyHandle: result.sessionKeyHandle,
-    transcriptHash: decodeBase64(result.transcriptHash, 'transcript hash'),
-  };
+  try {
+    const transcriptHash = decodeBase64(result.transcriptHash, 'transcript hash');
+    if (transcriptHash.length !== 32) throw new Error('Native PAKE transcript hash must contain 32 bytes.');
+    return {
+      sessionKeyHandle: result.sessionKeyHandle,
+      transcriptHash,
+    };
+  } catch (error) {
+    try {
+      await runtime.releaseHandle({ handle: result.sessionKeyHandle });
+    } catch {
+      // Preserve the malformed-result error; the native handle has a bounded TTL.
+    }
+    throw error;
+  }
 }
 
 /** Compare the locally confirmed PAKE transcript with the signed admission event. */
