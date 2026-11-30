@@ -38,11 +38,15 @@ pub fn build_local_membership_event(
     let local_admin = administrator_keys
         .iter()
         .find(|key| key.device_id == draft.actor_device_id)
-        .ok_or_else(|| "Local event actor is not in the active administrator key set.".to_string())?;
+        .ok_or_else(|| {
+            "Local event actor is not in the active administrator key set.".to_string()
+        })?;
     let local_public_key =
         get_membership_public_key(workspace_id, establishment_id, local_device_key_id)?;
     if local_public_key != local_admin.public_key {
-        return Err("Local CNG public key does not match the trusted administrator snapshot.".into());
+        return Err(
+            "Local CNG public key does not match the trusted administrator snapshot.".into(),
+        );
     }
 
     draft.admin_set_digest =
@@ -52,7 +56,9 @@ pub fn build_local_membership_event(
         MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
     );
     if requires_recovery_key != recovery_key_id.is_some() {
-        return Err("Recovery key identity must be supplied exactly for Genesis/recovery rotation.".into());
+        return Err(
+            "Recovery key identity must be supplied exactly for Genesis/recovery rotation.".into(),
+        );
     }
 
     let recovery_public_key = draft.recovery_public_key;
@@ -72,10 +78,7 @@ pub fn build_local_membership_event(
 
     for signature in additional_signatures {
         event = event
-            .with_signature(
-                signature.signer_device_id.clone(),
-                signature.signature,
-            )
+            .with_signature(signature.signer_device_id.clone(), signature.signature)
             .map_err(|error| format!("{error:?}"))?;
     }
 
@@ -89,12 +92,8 @@ pub fn build_local_membership_event(
             return Err("Recovery CNG public key does not match the event draft.".into());
         }
         let challenge = event.recovery_proof_bytes();
-        let recovery_signature = sign_membership_bytes(
-            workspace_id,
-            establishment_id,
-            recovery_key_id,
-            &challenge,
-        )?;
+        let recovery_signature =
+            sign_membership_bytes(workspace_id, establishment_id, recovery_key_id, &challenge)?;
         event = event
             .with_recovery_proof(recovery_signature)
             .map_err(|error| format!("{error:?}"))?;
@@ -109,11 +108,11 @@ pub fn build_local_membership_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::membership_keys::provision_membership_key;
     use appointment_pake_core::{
         MembershipRole, TrustedGenesisAnchor, MEMBERSHIP_CAPABILITY_P2P_EVENTS,
         MEMBERSHIP_PUBLIC_KEY_LENGTH,
     };
-    use crate::membership_keys::provision_membership_key;
 
     #[test]
     fn cng_builds_and_verifies_a_canonical_genesis_with_separate_recovery_key() {
@@ -212,16 +211,14 @@ mod tests {
 
     #[test]
     fn cng_builder_rejects_mismatched_recovery_public_key() {
-        let establishment_id = format!("membership-event-builder-recovery-{}", uuid::Uuid::new_v4());
+        let establishment_id =
+            format!("membership-event-builder-recovery-{}", uuid::Uuid::new_v4());
         let owner_key = provision_membership_key("workspace", &establishment_id, "owner").unwrap();
         let recovery_key =
             provision_membership_key("workspace", &establishment_id, "recovery:owner").unwrap();
-        let wrong_recovery_key = provision_membership_key(
-            "workspace",
-            &establishment_id,
-            "wrong-recovery:owner",
-        )
-        .unwrap();
+        let wrong_recovery_key =
+            provision_membership_key("workspace", &establishment_id, "wrong-recovery:owner")
+                .unwrap();
         let administrator_keys = vec![TrustedMembershipKey {
             device_id: b"owner".to_vec(),
             public_key: owner_key,
