@@ -21,6 +21,14 @@ Migration failure must abort atomically without deleting or resetting existing d
 Regression coverage: `tests/indexedDbUpgradeGuards.test.ts` checks that archive and
 P2P queue index lookups are guarded and that newly created stores receive those indexes.
 
+The v18 signed-membership migration follows the same additive rule. Its seven stores
+are scoped by workspace and establishment; event actor/sequence indexes remain
+non-unique to preserve fork evidence, while equivocation evidence is keyed by the
+observed-envelope digest so retries are idempotent. The migration guard test also
+checks all seven store-creation guards, composite key paths, and the non-auto-increment
+equivocation identity. Schema creation does not imply that the membership repository
+or authorization path is implemented.
+
 ## Accepted consistency policy
 
 **Offline with protection of critical operations and strict business rules.**
