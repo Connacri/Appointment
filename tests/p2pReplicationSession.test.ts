@@ -148,6 +148,7 @@ test('revalidates the live cryptographic channel before every replication page',
         establishmentId: currentSession.establishmentId,
         protocolVersion: currentSession.protocolVersion,
         membershipEpoch: currentSession.membershipEpoch,
+        localPublicKeyFingerprint: currentSession.localPublicKeyFingerprint,
         peerPublicKeyFingerprint: currentSession.publicKeyFingerprint,
         transcriptHash: 'b'.repeat(64),
       };
