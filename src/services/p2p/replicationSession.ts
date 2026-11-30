@@ -18,11 +18,13 @@ export interface AuthenticatedP2pSession {
   establishmentId: string;
   protocolVersion: 1;
   membershipEpoch: number;
+  localPublicKeyFingerprint: string;
   publicKeyFingerprint: string;
 }
 
 export interface P2pPeerAuthorization {
   localDeviceId: string;
+  localPublicKeyFingerprint: string;
   localAuthorization: 'active' | 'revoked';
   deviceId: string;
   workspaceId: string;
@@ -53,6 +55,7 @@ export interface P2pAuthenticatedChannelBinding {
   establishmentId: string;
   protocolVersion: 1;
   membershipEpoch: number;
+  localPublicKeyFingerprint: string;
   peerPublicKeyFingerprint: string;
   transcriptHash: string;
 }
@@ -163,6 +166,7 @@ function validateSession(session: AuthenticatedP2pSession): void {
     || !session.establishmentId.trim() || session.establishmentId.length > 256
     || session.protocolVersion !== 1
     || !Number.isSafeInteger(session.membershipEpoch) || session.membershipEpoch < 1
+    || !/^[0-9a-f]{64}$/.test(session.localPublicKeyFingerprint)
     || !/^[0-9a-f]{64}$/.test(session.publicKeyFingerprint)) {
     throw new Error('P2P authenticated session metadata is invalid or unsupported.');
   }
@@ -180,6 +184,7 @@ function assertChannelBinding(
     || binding.establishmentId !== session.establishmentId
     || binding.protocolVersion !== session.protocolVersion
     || binding.membershipEpoch !== session.membershipEpoch
+    || binding.localPublicKeyFingerprint !== session.localPublicKeyFingerprint
     || binding.peerPublicKeyFingerprint !== session.publicKeyFingerprint
     || !/^[0-9a-f]{64}$/.test(binding.transcriptHash)) {
     throw new Error('P2P live channel binding does not match the authenticated session and membership identity.');
@@ -193,6 +198,7 @@ function assertPeerAuthorization(
   if (authorization.authorization !== 'active'
     || authorization.localAuthorization !== 'active'
     || authorization.localDeviceId !== session.localMembershipDeviceId
+    || authorization.localPublicKeyFingerprint !== session.localPublicKeyFingerprint
     || authorization.deviceId !== session.peerMembershipDeviceId
     || authorization.workspaceId !== session.workspaceId
     || authorization.establishmentId !== session.establishmentId
