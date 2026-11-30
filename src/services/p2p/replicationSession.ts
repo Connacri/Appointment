@@ -1,4 +1,3 @@
-import { membershipIndexedDbRepository } from './membershipIndexedDbRepository';
 import {
   validateP2pCursorAdvance,
   validateP2pEvent,
@@ -45,7 +44,28 @@ export interface P2pRemotePage extends P2pReplicationAck {
   hasMore: boolean;
 }
 
+export interface P2pAuthenticatedChannelBinding {
+  sessionId: string;
+  peerId: string;
+  localMembershipDeviceId: string;
+  peerMembershipDeviceId: string;
+  workspaceId: string;
+  establishmentId: string;
+  protocolVersion: 1;
+  membershipEpoch: number;
+  peerPublicKeyFingerprint: string;
+  transcriptHash: string;
+}
+
 export interface P2pReplicationTransport {
+  /**
+   * Must inspect the live native channel, not trust caller-supplied session
+   * metadata. The result must be derived from the completed authenticated
+   * handshake and bound to the peer signing identity.
+   */
+  verifyAuthenticatedChannel(
+    session: AuthenticatedP2pSession,
+  ): Promise<P2pAuthenticatedChannelBinding>;
   /** Resolve only after the remote has durably committed this exact page. */
   sendEvents(session: AuthenticatedP2pSession, page: P2pRemotePage): Promise<P2pReplicationAck>;
   /** Fetch the remote's next page after the caller's durable inbound cursor. */
@@ -113,8 +133,8 @@ export interface P2pReplicationSessionOptions {
   session: AuthenticatedP2pSession;
   repository: P2pReplicationRepository;
   transport: P2pReplicationTransport;
-  /** Must validate the live channel binding and current signed membership state. */
-  authorizePeer?: (session: AuthenticatedP2pSession) => Promise<P2pPeerAuthorization>;
+  /** Must validate the current authoritative signed membership state. */
+  authorizePeer: (session: AuthenticatedP2pSession) => Promise<P2pPeerAuthorization>;
   pageSize?: number;
   maxPagesPerDirection?: number;
 }
@@ -145,6 +165,24 @@ function validateSession(session: AuthenticatedP2pSession): void {
     || !Number.isSafeInteger(session.membershipEpoch) || session.membershipEpoch < 1
     || !/^[0-9a-f]{64}$/.test(session.publicKeyFingerprint)) {
     throw new Error('P2P authenticated session metadata is invalid or unsupported.');
+  }
+}
+
+function assertChannelBinding(
+  session: AuthenticatedP2pSession,
+  binding: P2pAuthenticatedChannelBinding,
+): void {
+  if (binding.sessionId !== session.sessionId
+    || binding.peerId !== session.peerId
+    || binding.localMembershipDeviceId !== session.localMembershipDeviceId
+    || binding.peerMembershipDeviceId !== session.peerMembershipDeviceId
+    || binding.workspaceId !== session.workspaceId
+    || binding.establishmentId !== session.establishmentId
+    || binding.protocolVersion !== session.protocolVersion
+    || binding.membershipEpoch !== session.membershipEpoch
+    || binding.peerPublicKeyFingerprint !== session.publicKeyFingerprint
+    || !/^[0-9a-f]{64}$/.test(binding.transcriptHash)) {
+    throw new Error('P2P live channel binding does not match the authenticated session and membership identity.');
   }
 }
 
@@ -208,25 +246,24 @@ function validateLimits(pageSize: number, maxPages: number): void {
  * The receiver's cursor/event transaction commits before ACK. A lost ACK is
  * recovered by verifying the exact previously committed page and re-ACKing it.
  * This function does not create a cryptographic channel; the platform transport
- * and authorizePeer callback are mandatory trust boundaries.
+ * and both live-channel verification and signed-membership authorization are mandatory trust boundaries.
  */
 export async function replicateP2pSession(
   options: P2pReplicationSessionOptions,
 ): Promise<P2pReplicationSessionReport> {
   const { session, repository, transport } = options;
-  const authorizePeer = options.authorizePeer ?? (async (current: AuthenticatedP2pSession) =>
-    membershipIndexedDbRepository.getPeerAuthorization(
-      current.workspaceId,
-      current.establishmentId,
-      current.localMembershipDeviceId,
-      current.peerMembershipDeviceId,
-    ));
+  const { authorizePeer } = options;
+  if (typeof authorizePeer !== 'function') {
+    throw new Error('P2P replication requires an authoritative signed-membership authorizer.');
+  }
   const pageSize = options.pageSize ?? 100;
   const maxPages = options.maxPagesPerDirection ?? 4;
   validateSession(session);
   validateLimits(pageSize, maxPages);
 
   const assertCurrentAuthorization = async (): Promise<void> => {
+    const binding = await transport.verifyAuthenticatedChannel(session);
+    assertChannelBinding(session, binding);
     const authorization = await authorizePeer(session);
     assertPeerAuthorization(session, authorization);
   };
