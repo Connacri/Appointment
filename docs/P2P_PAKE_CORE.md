@@ -366,3 +366,18 @@ one authority key for v1, signed admission and revocation events, monotonic
 epoch/frontier checks, recovery/rotation and deterministic handling of stale or
 concurrent membership state. The initial local `SINGLE_DEVICE` registry is
 owner-gated and CAS-protected but is not a signed membership authority.
+
+
+## 16. Current-main reconciliation — 2026-11-30
+
+The earlier sections are dated implementation snapshots. Revalidation against current `main` confirms the following later changes:
+
+- Windows native now depends directly on `appointment-pake-core` and contains the native PAKE enrollment service in `windows-native/src/pake_enrollment.rs`. It does not need a C ABI because the host is Rust. The remaining gap is application/UI/LAN orchestration and consumption of the opaque single-use PSK handle by an authenticated transport.
+- Android has the Rust JNI PAKE bridge and Capacitor plugin, including bounded opaque handles, expiry/attempt lifecycle and panic/input hardening. Android also has a separate non-exportable P-256 Keystore membership signing provider. These are native primitives, not a completed signed-admission workflow.
+- Windows CNG and Android Keystore membership signing providers and the signed-event builder slices exist. The IndexedDB v18 membership repository and Rust/WASM evaluator are merged into `main` by PR #40. The repository commits only Rust-evaluated `accepted` local events and applies bounded inbound pages with atomic event/projection/cursor persistence.
+- The PAKE-derived Noise PSK remains a key-schedule input only. No Noise handshake or authenticated encrypted transport is implemented. LAN discovery remains presence-only. Do not expose the PAKE shared secret or derived PSK through JNI, JavaScript, logs or persistence.
+- Signed Genesis bootstrap, inviter/joiner application workflow, PAKE transcript + target-public-key binding in the admission event, two-sided durable admission, revocation/recovery orchestration, browser WebCrypto identity policy, authenticated transport, durable business ACK/retry, anti-entropy and business-event convergence remain open.
+- Current shipping Android remains Capacitor/WebView. React Native + Hermes is the selected migration direction, but native SQLite and lossless IndexedDB migration remain gated by issues #35 and #36. Do not silently treat the current WebView plugins as completed React Native modules.
+- Production remains `SINGLE_DEVICE`. No pairing UI or multi-device mutation should be represented as production-ready until all protocol, cross-platform, physical-device and independent cryptographic review gates pass.
+
+The latest package version is `1.2.77`; PR #40 merged at `c20731ca26f003700e51ec0f5ada909b6db76579`. Web Deploy for that merge passed in run [46433977028](https://github.com/Connacri/Appointment/actions/runs/46433977028). This is deployment evidence only, not end-to-end P2P acceptance.
