@@ -140,7 +140,7 @@ Until all required gates pass, `MULTI_DEVICE` business mutations and production 
 
 The current Windows and Android implementations are native platform providers, not TypeScript key stores. Android is a native Capacitor plugin; Windows is a direct Rust CNG module:
 
-- Windows CNG key container names are derived from SHA-256 over length-prefixed workspace, establishment and device IDs. Android aliases are derived from SHA-256 over length-prefixed workspace and establishment IDs and remain isolated by the app's per-device Android Keystore. Raw identifiers are not embedded in names.
+- Windows CNG key container names are derived from SHA-256 over length-prefixed workspace, establishment and device IDs. Android aliases are derived from SHA-256 over length-prefixed workspace, establishment and device IDs. Raw identifiers are not embedded in names.
 - Keys use `secp256r1` / P-256 and SHA-256. Android uses `PURPOSE_SIGN`; Windows CNG uses `ECDSA_P256` with private-key export explicitly disabled. Private keys remain in their platform provider and are never returned to JavaScript or the Windows UI.
 - Public keys are exported as the 65-byte uncompressed SEC1 point required by membership v1.
 - Android's DER ECDSA result and Windows CNG's fixed-width result are normalized to low-S 64-byte IEEE-P1363 before leaving the native provider.
