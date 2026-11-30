@@ -129,6 +129,7 @@ interface Plan {
 }
 class ConcurrentWriteError extends Error {}
 class CursorMismatchError extends Error {}
+class AnchorChangedError extends Error {}
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -637,11 +638,15 @@ export class MembershipIndexedDbRepository {
     const completion = waitForTransactionCompletion(tx, 'commitMembershipLedgerPage');
     const stateStore = tx.objectStore('membershipEvaluationState');
     const stateRequest = stateStore.get([snapshot.anchor.workspaceId, snapshot.anchor.establishmentId]);
+    const anchorRequest = tx.objectStore('membershipAnchors').get([
+      snapshot.anchor.workspaceId, snapshot.anchor.establishmentId,
+    ]);
     const cursorRequest = cursorUpdate ? tx.objectStore('membershipPeerCursors').get([
       snapshot.anchor.workspaceId, snapshot.anchor.establishmentId, cursorUpdate.peerId,
     ]) : undefined;
     let ready = 0;
     let currentState: MembershipEvaluationStateRecord | undefined;
+    let currentAnchor: MembershipAnchorRecord | undefined;
     let currentCursor = 0;
     let validationError: Error | undefined;
     const abortWith = (error: Error) => {
@@ -650,10 +655,18 @@ export class MembershipIndexedDbRepository {
       try { tx.abort(); } catch {}
     };
     const apply = () => {
-      if (ready !== (cursorRequest ? 2 : 1) || validationError) return;
+      if (ready !== (cursorRequest ? 3 : 2) || validationError) return;
       if (!currentState) { abortWith(new Error('Membership evaluation state disappeared during commit.')); return; }
       if (currentState.revision !== snapshot.state.revision) {
         abortWith(new ConcurrentWriteError('Membership ledger changed during evaluation.'));
+        return;
+      }
+      if (!currentAnchor
+        || currentAnchor.workspaceId !== snapshot.anchor.workspaceId
+        || currentAnchor.establishmentId !== snapshot.anchor.establishmentId
+        || !equalBytes(currentAnchor.ownerDeviceId, snapshot.anchor.ownerDeviceId)
+        || !equalBytes(currentAnchor.ownerPublicKey, snapshot.anchor.ownerPublicKey)) {
+        abortWith(new AnchorChangedError('Trusted membership anchor changed during evaluation.'));
         return;
       }
       if (cursorUpdate && currentCursor !== cursorUpdate.expectedCursor) {
@@ -695,6 +708,12 @@ export class MembershipIndexedDbRepository {
       apply();
     };
     stateRequest.onerror = () => abortWith(stateRequest.error ?? new Error('Membership revision read failed.'));
+    anchorRequest.onsuccess = () => {
+      currentAnchor = anchorRequest.result as MembershipAnchorRecord | undefined;
+      ready += 1;
+      apply();
+    };
+    anchorRequest.onerror = () => abortWith(anchorRequest.error ?? new Error('Membership anchor read failed.'));
     if (cursorRequest) {
       cursorRequest.onsuccess = () => {
         currentCursor = (cursorRequest.result as { cursor?: number } | undefined)?.cursor ?? 0;
