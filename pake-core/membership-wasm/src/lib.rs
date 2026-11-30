@@ -583,9 +583,7 @@ fn parse_event_build_request(
     };
     let role = match reader.u8()? {
         0 => None,
-        value @ 1..=3 => Some(
-            MembershipRole::try_from(value - 1).map_err(AbiError::InvalidEvent)?,
-        ),
+        value @ 1..=3 => Some(MembershipRole::try_from(value - 1).map_err(AbiError::InvalidEvent)?),
         _ => return Err(AbiError::InvalidInput),
     };
     let capabilities = reader.u64()?;
@@ -612,12 +610,19 @@ fn parse_event_build_request(
         let device_id = reader.bytes16(MAX_MEMBERSHIP_ID_LENGTH)?.to_vec();
         let mut public_key = [0u8; MEMBERSHIP_PUBLIC_KEY_LENGTH];
         public_key.copy_from_slice(reader.take(MEMBERSHIP_PUBLIC_KEY_LENGTH)?);
-        admin_keys.push(TrustedMembershipKey { device_id, public_key });
+        admin_keys.push(TrustedMembershipKey {
+            device_id,
+            public_key,
+        });
     }
-    if !admin_keys.iter().any(|key| key.device_id == actor_device_id) {
+    if !admin_keys
+        .iter()
+        .any(|key| key.device_id == actor_device_id)
+    {
         return Err(AbiError::InvalidEvent(MembershipError::UnknownSigner));
     }
-    let admin_set_digest = membership_admin_set_digest(&admin_keys).map_err(AbiError::InvalidEvent)?;
+    let admin_set_digest =
+        membership_admin_set_digest(&admin_keys).map_err(AbiError::InvalidEvent)?;
 
     let draft = MembershipEventDraft {
         kind,
@@ -687,7 +692,9 @@ fn event_build_error_response(error: AbiError) -> Vec<u8> {
     };
     let mut writer = Writer::new_event(1).expect("fixed event error response is bounded");
     writer.u16(code).expect("fixed event error code is bounded");
-    writer.u16(detail).expect("fixed event error detail is bounded");
+    writer
+        .u16(detail)
+        .expect("fixed event error detail is bounded");
     writer.bytes
 }
 
@@ -707,7 +714,11 @@ pub fn prepare_membership_event(input: &[u8]) -> Vec<u8> {
     let admin_count = if event.draft().kind == MembershipEventKind::RemoveAdmin {
         match admin_keys.len().checked_sub(1) {
             Some(value) => value,
-            None => return event_build_error_response(AbiError::InvalidEvent(MembershipError::InsufficientSignatures)),
+            None => {
+                return event_build_error_response(AbiError::InvalidEvent(
+                    MembershipError::InsufficientSignatures,
+                ))
+            }
         }
     } else {
         admin_keys.len()
@@ -885,7 +896,11 @@ mod tests {
         request.extend_from_slice(&ABI_VERSION.to_be_bytes());
         request.push(mode);
         request.push(draft.kind as u8);
-        for value in [&draft.workspace_id, &draft.establishment_id, &draft.actor_device_id] {
+        for value in [
+            &draft.workspace_id,
+            &draft.establishment_id,
+            &draft.actor_device_id,
+        ] {
             request.extend_from_slice(&(value.len() as u16).to_be_bytes());
             request.extend_from_slice(value);
         }
@@ -905,7 +920,10 @@ mod tests {
         }
         request.extend_from_slice(&(draft.target_device_id.len() as u16).to_be_bytes());
         request.extend_from_slice(&draft.target_device_id);
-        for value in [draft.target_public_key.as_ref(), draft.recovery_public_key.as_ref()] {
+        for value in [
+            draft.target_public_key.as_ref(),
+            draft.recovery_public_key.as_ref(),
+        ] {
             match value {
                 Some(bytes) => {
                     request.push(1);
@@ -1013,7 +1031,10 @@ mod tests {
             prepared[proof_length_offset],
             prepared[proof_length_offset + 1],
         ]) as usize;
-        assert_eq!(proof_length, b"APPMEMB1-RECOVERY-PROOF".len() + EVENT_ID_LENGTH);
+        assert_eq!(
+            proof_length,
+            b"APPMEMB1-RECOVERY-PROOF".len() + EVENT_ID_LENGTH
+        );
         let proof_start = proof_length_offset + 2;
         let proof = &prepared[proof_start..proof_start + proof_length];
         assert_eq!(proof.len(), proof_length);
@@ -1041,7 +1062,8 @@ mod tests {
             draft.establishment_id.clone(),
             draft.actor_device_id.clone(),
             draft.target_public_key.unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(event.verify_trusted_genesis(&anchor).unwrap(), 1);
     }
 
@@ -1053,10 +1075,8 @@ mod tests {
         let signing_length = u32::from_be_bytes(prepared[11..15].try_into().unwrap()) as usize;
         let signing_bytes = &prepared[15..15 + signing_length];
         let proof_offset = 15 + signing_length + EVENT_ID_LENGTH + 1;
-        let proof_length = u16::from_be_bytes([
-            prepared[proof_offset],
-            prepared[proof_offset + 1],
-        ]) as usize;
+        let proof_length =
+            u16::from_be_bytes([prepared[proof_offset], prepared[proof_offset + 1]]) as usize;
         let proof = &prepared[proof_offset + 2..proof_offset + 2 + proof_length];
         let invalid_owner_signature = [0u8; 64];
         let recovery_signature = signature_bytes(recovery.sign(proof));
@@ -1073,13 +1093,8 @@ mod tests {
 
         let mut wrong_actor = draft;
         wrong_actor.actor_device_id = b"not-an-admin".to_vec();
-        let wrong_actor_request = encode_event_builder_request(
-            1,
-            &wrong_actor,
-            &administrators,
-            None,
-            &[],
-        );
+        let wrong_actor_request =
+            encode_event_builder_request(1, &wrong_actor, &administrators, None, &[]);
         let rejected = prepare_membership_event(&wrong_actor_request);
         assert_eq!(rejected[10], 1);
         assert_eq!(u16::from_be_bytes([rejected[11], rejected[12]]), 5);
