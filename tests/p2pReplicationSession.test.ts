@@ -1,0 +1,273 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createP2pEvent, type P2pEvent } from '../src/services/p2p/protocol';
+import {
+  replicateP2pSession,
+  type AuthenticatedP2pSession,
+  type P2pPeerAuthorization,
+  type P2pReplicationRepository,
+  type P2pReplicationTransport,
+  type P2pRemotePage,
+} from '../src/services/p2p/replicationSession';
+
+const session: AuthenticatedP2pSession = {
+  sessionId: 'tls-session-1',
+  peerId: 'peer-a',
+  workspaceId: 'workspace-a',
+  establishmentId: 'hotel-a',
+  protocolVersion: 1,
+  membershipEpoch: 4,
+  publicKeyFingerprint: 'a'.repeat(64),
+};
+
+const authorization: P2pPeerAuthorization = {
+  deviceId: session.peerId,
+  workspaceId: session.workspaceId,
+  establishmentId: session.establishmentId,
+  membershipEpoch: session.membershipEpoch,
+  publicKeyFingerprint: session.publicKeyFingerprint,
+  authorization: 'active',
+};
+
+function event(sequence = 1): P2pEvent {
+  return createP2pEvent({
+    nodeId: session.peerId,
+    workspaceId: session.workspaceId,
+    entity: 'booking',
+    entityId: `booking-${sequence}`,
+    operation: 'upsert',
+    payload: { id: `booking-${sequence}`, guestName: 'Guest' },
+    createdAt: '2026-11-30T10:00:00.000Z',
+    observedClock: sequence === 1 ? {} : { [session.peerId]: sequence - 1 },
+  });
+}
+
+function emptyPage(afterCursor: number): P2pRemotePage {
+  return {
+    workspaceId: session.workspaceId,
+    peerId: session.peerId,
+    expectedCursor: afterCursor,
+    nextCursor: afterCursor,
+    events: [],
+    hasMore: false,
+  };
+}
+
+function repository(overrides: Partial<P2pReplicationRepository> = {}): P2pReplicationRepository {
+  return {
+    getP2pOutboundPage: async (workspaceId, peerId) => ({
+      workspaceId, peerId, expectedCursor: 0, nextCursor: 0, events: [], hasMore: false,
+    }),
+    acknowledgeP2pOutboundPage: async () => undefined,
+    getP2pPeerCursor: async () => 0,
+    applyReceivedP2pBatch: async () => ({
+      appendedEvents: 0, appliedRecords: 0, conflicts: 0, blockedByPendingLocal: 0,
+    }),
+    isP2pInboundBatchAlreadyApplied: async () => false,
+    ...overrides,
+  };
+}
+
+function transport(overrides: Partial<P2pReplicationTransport> = {}): P2pReplicationTransport {
+  return {
+    sendEvents: async (currentSession, page) => ({
+      workspaceId: currentSession.workspaceId,
+      peerId: currentSession.peerId,
+      expectedCursor: page.expectedCursor,
+      nextCursor: page.nextCursor,
+    }),
+    receiveEvents: async (_session, afterCursor) => emptyPage(afterCursor),
+    acknowledgeEvents: async () => undefined,
+    ...overrides,
+  };
+}
+
+const authorizePeer = async (): Promise<P2pPeerAuthorization> => authorization;
+
+test('rejects a revoked or mismatched peer before touching replication storage', async () => {
+  let storageTouched = false;
+  const repo = repository({
+    getP2pOutboundPage: async () => {
+      storageTouched = true;
+      throw new Error('should not read the queue');
+    },
+  });
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repo,
+    transport: transport(),
+    authorizePeer: async () => ({ ...authorization, authorization: 'revoked' }),
+  }), /not authorized/);
+  assert.equal(storageTouched, false);
+});
+
+test('requires membership authorization to match the authenticated channel identity and epoch', async () => {
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repository(),
+    transport: transport(),
+    authorizePeer: async () => ({ ...authorization, membershipEpoch: 3 }),
+  }), /not authorized/);
+});
+
+test('does not persist an outbound ACK unless it exactly matches the offered page', async () => {
+  let ackPersisted = false;
+  const repo = repository({
+    getP2pOutboundPage: async () => ({
+      workspaceId: session.workspaceId,
+      peerId: session.peerId,
+      expectedCursor: 0,
+      nextCursor: 7,
+      events: [event()],
+      hasMore: false,
+    }),
+    acknowledgeP2pOutboundPage: async () => { ackPersisted = true; },
+  });
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repo,
+    transport: transport({
+      sendEvents: async () => ({
+        workspaceId: session.workspaceId,
+        peerId: session.peerId,
+        expectedCursor: 0,
+        nextCursor: 8,
+      }),
+    }),
+    authorizePeer,
+  }), /does not match/);
+  assert.equal(ackPersisted, false);
+});
+
+test('commits an inbound page before acknowledging it to the peer', async () => {
+  const order: string[] = [];
+  const inbound = event();
+  const repo = repository({
+    applyReceivedP2pBatch: async (batch) => {
+      assert.equal(batch.expectedCursor, 0);
+      assert.equal(batch.nextCursor, 1);
+      assert.deepEqual(batch.events, [inbound]);
+      order.push('durable-commit');
+      return { appendedEvents: 1, appliedRecords: 1, conflicts: 1, blockedByPendingLocal: 0 };
+    },
+  });
+  const wire = transport({
+    receiveEvents: async (_session, afterCursor) => afterCursor === 0
+      ? {
+        workspaceId: session.workspaceId,
+        peerId: session.peerId,
+        expectedCursor: 0,
+        nextCursor: 1,
+        events: [inbound],
+        hasMore: false,
+      }
+      : emptyPage(afterCursor),
+    acknowledgeEvents: async () => { order.push('ack'); },
+  });
+
+  const report = await replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  });
+  assert.deepEqual(order, ['durable-commit', 'ack']);
+  assert.equal(report.inboundEvents, 1);
+  assert.equal(report.conflicts, 1);
+});
+
+test('re-ACKs an exact previously committed page after the prior ACK was lost', async () => {
+  const replay = event();
+  let applied = false;
+  let ackCount = 0;
+  const repo = repository({
+    getP2pPeerCursor: async () => 1,
+    isP2pInboundBatchAlreadyApplied: async (batch) => {
+      assert.equal(batch.expectedCursor, 0);
+      assert.equal(batch.nextCursor, 1);
+      assert.deepEqual(batch.events, [replay]);
+      return true;
+    },
+    applyReceivedP2pBatch: async () => {
+      applied = true;
+      throw new Error('already committed page must not be applied twice');
+    },
+  });
+  const wire = transport({
+    receiveEvents: async () => ({
+      workspaceId: session.workspaceId,
+      peerId: session.peerId,
+      expectedCursor: 0,
+      nextCursor: 1,
+      events: [replay],
+      hasMore: false,
+    }),
+    acknowledgeEvents: async () => { ackCount += 1; },
+  });
+
+  const report = await replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  });
+  assert.equal(applied, false);
+  assert.equal(ackCount, 1);
+  assert.equal(report.duplicateInboundPagesAcknowledged, 1);
+  assert.equal(report.inboundEvents, 0);
+});
+
+test('refuses to ACK a stale replay whose exact event bytes are not committed', async () => {
+  let ackCount = 0;
+  const repo = repository({
+    getP2pPeerCursor: async () => 1,
+    isP2pInboundBatchAlreadyApplied: async () => false,
+  });
+  const wire = transport({
+    receiveEvents: async () => ({
+      workspaceId: session.workspaceId,
+      peerId: session.peerId,
+      expectedCursor: 0,
+      nextCursor: 1,
+      events: [event()],
+      hasMore: false,
+    }),
+    acknowledgeEvents: async () => { ackCount += 1; },
+  });
+  await assert.rejects(replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  }), /does not match the exact inbound page/);
+  assert.equal(ackCount, 0);
+});
+
+test('does not ACK if the inbound durable transaction fails', async () => {
+  let ackCount = 0;
+  const repo = repository({
+    applyReceivedP2pBatch: async () => { throw new Error('disk full'); },
+  });
+  const wire = transport({
+    receiveEvents: async () => ({
+      workspaceId: session.workspaceId,
+      peerId: session.peerId,
+      expectedCursor: 0,
+      nextCursor: 1,
+      events: [event()],
+      hasMore: false,
+    }),
+    acknowledgeEvents: async () => { ackCount += 1; },
+  });
+  await assert.rejects(replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  }), /disk full/);
+  assert.equal(ackCount, 0);
+});
+
+test('rejects pages that claim another workspace or peer identity', async () => {
+  const wire = transport({
+    receiveEvents: async () => ({
+      workspaceId: 'other-workspace',
+      peerId: session.peerId,
+      expectedCursor: 0,
+      nextCursor: 1,
+      events: [event()],
+      hasMore: false,
+    }),
+  });
+  await assert.rejects(replicateP2pSession({
+    session, repository: repository(), transport: wire, authorizePeer,
+  }), /invalid page scope/);
+});
