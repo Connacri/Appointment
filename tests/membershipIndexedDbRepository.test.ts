@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import 'fake-indexeddb/auto';
+import { waitForTransactionCompletion } from '../src/db/indexedDbTransaction';
+import { MembershipWasmProtocolError } from '../src/services/p2p/membershipWasmCodec';
+import type {
+  MembershipEvaluationRequestWire,
+  MembershipEvaluationWire,
+  MembershipEventMetadataWire,
+} from '../src/services/p2p/membershipWasmCodec';
+import { MembershipIndexedDbRepository } from '../src/services/p2p/membershipIndexedDbRepository';
+
+const encoder = new TextEncoder();
+const workspaceId = 'workspace-1';
+const establishmentId = 'building-1';
+const ownerDeviceId = encoder.encode('owner-device');
+const ownerPublicKey = new Uint8Array(65).fill(7);
+
+function envelope(id: number, variant = 0): Uint8Array {
+  return encoder.encode(JSON.stringify({ id, variant }));
+}
+function parseEnvelope(bytes: Uint8Array): { id: number; variant: number } {
+  return JSON.parse(new TextDecoder().decode(bytes)) as { id: number; variant: number };
+}
+function eventId(id: number): Uint8Array { return new Uint8Array(32).fill(id); }
+
+async function openDatabase(): Promise<IDBDatabase> {
+  const name = 'membership-ledger-test-' + Date.now() + '-' + Math.random();
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      db.createObjectStore('membershipAnchors', { keyPath: ['workspaceId', 'establishmentId'] });
+      const events = db.createObjectStore('membershipEvents', {
+        keyPath: ['workspaceId', 'establishmentId', 'eventId'],
+      });
+      events.createIndex('workspaceActorSequence',
+        ['workspaceId', 'establishmentId', 'actorDeviceId', 'actorSequence'], { unique: false });
+      events.createIndex('workspaceStatus',
+        ['workspaceId', 'establishmentId', 'evaluationStatus'], { unique: false });
+      const registry = db.createObjectStore('membershipRegistry', {
+        keyPath: ['workspaceId', 'establishmentId', 'deviceId'],
+      });
+      registry.createIndex('workspaceDevice',
+        ['workspaceId', 'establishmentId', 'deviceId'], { unique: true });
+      registry.createIndex('workspaceStatus',
+        ['workspaceId', 'establishmentId', 'status'], { unique: false });
+      const conflicts = db.createObjectStore('membershipConflicts', {
+        keyPath: ['workspaceId', 'establishmentId', 'conflictId'],
+      });
+      conflicts.createIndex('workspaceStatus',
+        ['workspaceId', 'establishmentId', 'status'], { unique: false });
+      db.createObjectStore('membershipPeerCursors', {
+        keyPath: ['workspaceId', 'establishmentId', 'peerId'],
+      });
+      db.createObjectStore('membershipEvaluationState', {
+        keyPath: ['workspaceId', 'establishmentId'],
+      });
+      const equivocations = db.createObjectStore('membershipEventEquivocations', {
+        keyPath: ['workspaceId', 'establishmentId', 'eventId', 'observedEnvelopeHash'],
+      });
+      equivocations.createIndex('workspaceEvent',
+        ['workspaceId', 'establishmentId', 'eventId'], { unique: false });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function fixture() {
+  let db: IDBDatabase;
+  const inspect = async (bytes: Uint8Array): Promise<MembershipEventMetadataWire> => {
+    const value = parseEnvelope(bytes);
+    return {
+      eventId: eventId(value.id),
+      kind: 1,
+      workspaceId: encoder.encode(workspaceId),
+      establishmentId: encoder.encode(establishmentId),
+      actorDeviceId: ownerDeviceId,
+      actorSequence: 1n,
+    };
+  };
+  const evaluate = async (request: MembershipEvaluationRequestWire): Promise<MembershipEvaluationWire> => {
+    if (request.canonicalEvents.length === 0) {
+      throw new MembershipWasmProtocolError('Missing Genesis fixture', 7, 6);
+    }
+    const ids = request.canonicalEvents.map((bytes) => eventId(parseEnvelope(bytes).id));
+    const rejected = request.canonicalEvents
+      .filter((bytes) => parseEnvelope(bytes).variant === 99)
+      .map((bytes) => eventId(parseEnvelope(bytes).id));
+    const accepted = ids.filter((id) => !rejected.some((item) => item[0] === id[0]));
+    return {
+      acceptedEventIds: accepted,
+      pendingEvents: [],
+      rejectedEvents: rejected.map((id) => ({ eventId: id, reason: 5, detail: 0 })),
+      disputedEvents: [],
+      actorChainForks: [],
+      administratorForks: [],
+      registry: accepted.length ? [{
+        deviceId: ownerDeviceId,
+        publicKey: ownerPublicKey,
+        role: 2,
+        capabilities: 1n,
+        status: 0,
+        admissionEventId: accepted[0],
+      }] : [],
+      recoveryPublicKey: new Uint8Array(65).fill(8),
+      causalFrontier: accepted.length ? [{ deviceId: ownerDeviceId, sequence: 1n }] : [],
+      frontierDigest: new Uint8Array(32).fill(9),
+    };
+  };
+  const ready = openDatabase().then((opened) => {
+    db = opened;
+    const repository = new MembershipIndexedDbRepository(
+      async (names, mode) => mode === 'readwrite'
+        ? db.transaction(names, mode, { durability: 'strict' })
+        : db.transaction(names, mode),
+      evaluate,
+      inspect,
+    );
+    return { db, repository };
+  });
+  return ready;
+}
+
+async function provision(repository: MembershipIndexedDbRepository): Promise<void> {
+  await repository.storeTrustedAnchor(
+    workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, 'local_creation',
+  );
+}
+
+test('local append is durable, idempotent and projections rebuild from the immutable log', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+
+  const first = await repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(1),
+  );
+  assert.equal(first.appendedEvents, 1);
+  assert.equal(first.acceptedEvents, 1);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 1);
+  assert.equal((await repository.listRegistry(workspaceId, establishmentId)).length, 1);
+
+  const replay = await repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(1),
+  );
+  assert.deepEqual(replay, {
+    appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0,
+  });
+
+  const clear = db.transaction('membershipRegistry', 'readwrite');
+  const cleared = waitForTransactionCompletion(clear, 'testClearMembershipProjection');
+  clear.objectStore('membershipRegistry').clear();
+  await cleared;
+  assert.equal((await repository.listRegistry(workspaceId, establishmentId)).length, 0);
+
+  const rebuilt = await repository.rebuildProjection(workspaceId, establishmentId);
+  assert.equal(rebuilt.acceptedEvents, 1);
+  assert.equal((await repository.listRegistry(workspaceId, establishmentId)).length, 1);
+});
+
+test('inbound event append and peer cursor commit atomically; duplicate delivery is idempotent', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+
+  const first = await repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-a',
+    expectedCursor: 0, nextCursor: 1, canonicalEnvelopes: [envelope(2)],
+  });
+  assert.equal(first.appendedEvents, 1);
+  assert.equal(first.acceptedEvents, 1);
+  assert.equal(await repository.getPeerCursor(workspaceId, establishmentId, 'peer-a'), 1);
+
+  const replay = await repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-a',
+    expectedCursor: 1, nextCursor: 2, canonicalEnvelopes: [envelope(2)],
+  });
+  assert.equal(replay.appendedEvents, 0);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 1);
+  assert.equal(await repository.getPeerCursor(workspaceId, establishmentId, 'peer-a'), 2);
+});
+
+test('same event ID with another canonical envelope retains equivocation and clears registry', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+  await repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-a',
+    expectedCursor: 0, nextCursor: 1, canonicalEnvelopes: [envelope(3, 0)],
+  });
+
+  const result = await repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-b',
+    expectedCursor: 0, nextCursor: 1, canonicalEnvelopes: [envelope(3, 1)],
+  });
+  assert.equal(result.disputedEvents, 1);
+  assert.equal((await repository.listRegistry(workspaceId, establishmentId)).length, 0);
+  assert.equal((await repository.getSnapshot(workspaceId, establishmentId)).evaluationState.frontierDigest,
+    '0'.repeat(64));
+  assert.equal(await repository.getPeerCursor(workspaceId, establishmentId, 'peer-b'), 1);
+
+  const tx = db.transaction('membershipEventEquivocations', 'readonly');
+  const completion = waitForTransactionCompletion(tx, 'countEquivocationEvidence');
+  const evidence = await requestResultForTest(
+    tx.objectStore('membershipEventEquivocations').getAll(),
+  );
+  await completion;
+  assert.equal(evidence.length, 1);
+});
+
+test('malformed inbound page and stale cursor cannot append events or advance cursors', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+
+  await assert.rejects(repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-c',
+    expectedCursor: 0, nextCursor: 1, canonicalEnvelopes: [envelope(4), new Uint8Array([0xff])],
+  }));
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 0);
+  assert.equal(await repository.getPeerCursor(workspaceId, establishmentId, 'peer-c'), 0);
+
+  await assert.rejects(repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-c',
+    expectedCursor: 9, nextCursor: 10, canonicalEnvelopes: [envelope(4)],
+  }), /cursor mismatch/i);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 0);
+  assert.equal(await repository.getPeerCursor(workspaceId, establishmentId, 'peer-c'), 0);
+});
+
+test('rejected local event rolls back without leaving a log row or projection', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+
+  await assert.rejects(repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(5, 99),
+  ), /rejected by Rust historical authorization/i);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 0);
+  assert.equal((await repository.listRegistry(workspaceId, establishmentId)).length, 0);
+});
+
+function requestResultForTest<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
