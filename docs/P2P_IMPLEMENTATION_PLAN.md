@@ -19,6 +19,19 @@ Verified on source implementation `86cedf8793acea5fb65ba91f93c64f04c70edc98`; Qu
 - Keep `SINGLE_DEVICE` as the only production-enabled mode. Windows CNG is now connected to the native Rust signed-event builder; Android Keystore is connected to the TypeScript signer orchestration. These are event-construction components, not an end-to-end enrollment workflow. Establishment bootstrap, PAKE-bound admission, authenticated transport, durable ACK/retry/anti-entropy and business-event replication remain open.
 
 
+## Verified implementation delta — 2026-11-30 — signed membership replication fence
+
+On PR #44 head `9334ef2c51c8853bcef28485b2f36a23aefea440` (CI pending at the time of this note):
+
+- Replication sessions now carry separate local and remote signed-membership device IDs. They are not inferred from the LAN/P2P node IDs.
+- The default session authorizer reads the local and remote device rows plus the membership evaluation revision from the IndexedDB membership repository in one readonly transaction. Both devices must be active. The remote public-key fingerprint is derived from the persisted membership public key; it is not trusted from the session claim.
+- Inbound business-page apply now includes `membershipEvaluationState` and `membershipRegistry` in the same strict IndexedDB transaction as event append, projections, conflicts and peer cursor. It requires the exact signed-membership revision and both endpoint records to remain active before writes proceed.
+- Before opening that write transaction, the receiver verifies the supplied remote key fingerprint against the signed membership projection. The write transaction then rechecks the monotonic membership revision and active records, so a concurrent revocation/key change cannot pass the transaction fence.
+- Lost-ACK replay verification now rechecks the same signed-membership revision, both active endpoint records and the public-key fingerprint before acknowledging an exact previously committed page.
+- The legacy local topology registry remains a supplementary fail-closed fence. It is not treated as the cryptographic trust root.
+
+This closes the prior gap where the inbound transaction checked only the local `DeviceRegistry` while `membershipEpoch` was not tied to the signed membership evaluator. It does **not** implement a Noise/TLS transport, PAKE admission workflow, platform session-to-membership identity binding, anti-entropy, or physical-device acceptance. The transport must still prove that its authenticated peer key is the key whose fingerprint is passed to this repository boundary. Keep production `SINGLE_DEVICE`; do not infer multi-device readiness from this repository-level fence. CI and review are pending for this head.
+
 ## Product and architecture decisions
 
 - Default installation mode is `SINGLE_DEVICE`. The device operates locally without requiring a peer or cloud coordinator.
