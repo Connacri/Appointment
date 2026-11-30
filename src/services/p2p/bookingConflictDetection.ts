@@ -155,6 +155,14 @@ export function detectP2pBookingConflicts(
 
           const first = previous.booking.id <= current.booking.id ? previous : current;
           const second = first === previous ? current : previous;
+          let conflictStart = Math.max(previous.range.start, current.range.start);
+          let conflictEnd = Math.min(previous.range.end, current.range.end);
+          // When the ten-minute turnover rule is the only collision, expose
+          // the short gap itself instead of returning an inverted interval.
+          if (conflictEnd < conflictStart) {
+            conflictStart = previous.range.end;
+            conflictEnd = current.range.start;
+          }
           conflicts.push({
             id: stableConflictId(workspaceId, previous.event.eventId, current.event.eventId),
             workspaceId,
@@ -163,8 +171,8 @@ export function detectP2pBookingConflicts(
             secondBookingId: second.booking.id,
             firstEventId: first.event.eventId,
             secondEventId: second.event.eventId,
-            startAt: new Date(Math.max(previous.range.start, current.range.start) * 60_000).toISOString(),
-            endAt: new Date(Math.min(previous.range.end, current.range.end) * 60_000).toISOString(),
+            startAt: new Date(conflictStart * 60_000).toISOString(),
+            endAt: new Date(conflictEnd * 60_000).toISOString(),
             detectedAt,
             status: 'pending',
             reason: 'overlapping_reservations',
