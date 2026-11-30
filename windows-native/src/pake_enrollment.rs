@@ -5,8 +5,8 @@
 //! or future transport boundary. This module does not grant membership.
 
 use appointment_pake_core::{
-    PakeContext, PakeInvite, PakeJoinerSession, PakeVerifierSession, SessionKey,
-    MAX_BINDING_CONTEXT_LENGTH,
+    compute_pake_transcript_hash, PakeContext, PakeInvite, PakeJoinerSession,
+    PakeVerifierSession, SessionKey, MAX_BINDING_CONTEXT_LENGTH,
 };
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -78,11 +78,33 @@ pub struct VerifierHello {
 pub struct JoinerConfirmation {
     pub session_key_id: String,
     pub confirm_p: Vec<u8>,
+    pub transcript_hash: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifierConfirmation {
+    pub session_key_id: String,
+    pub transcript_hash: [u8; 32],
+}
+
+struct InviteEntry {
+    invite: PakeInvite,
+    context_wire: Vec<u8>,
+}
+
+struct JoinerEntry {
+    session: PakeJoinerSession,
+    context_wire: Vec<u8>,
+    share_p: Vec<u8>,
 }
 
 struct VerifierEntry {
     invite_id: String,
     session: PakeVerifierSession,
+    context_wire: Vec<u8>,
+    share_p: Vec<u8>,
+    share_v: Vec<u8>,
+    confirm_v: Vec<u8>,
 }
 
 struct Timed<T> {
@@ -117,8 +139,8 @@ fn ensure_capacity(current: usize, maximum: usize, kind: &str) -> Result<(), Str
 /// invitations and sessions; no pending PIN or verifier state is persisted.
 #[derive(Default)]
 pub struct WindowsPakeEnrollment {
-    invites: HashMap<String, PakeInvite>,
-    joiners: HashMap<String, Timed<PakeJoinerSession>>,
+    invites: HashMap<String, InviteEntry>,
+    joiners: HashMap<String, Timed<JoinerEntry>>,
     verifiers: HashMap<String, Timed<VerifierEntry>>,
     session_keys: HashMap<String, Timed<SessionKey>>,
 }
@@ -129,14 +151,14 @@ impl WindowsPakeEnrollment {
         let expired_invites = self
             .invites
             .iter()
-            .filter(|(_, invite)| invite.is_expired())
+            .filter(|(_, entry)| entry.invite.is_expired())
             .map(|(invite_id, _)| invite_id.clone())
             .collect::<Vec<_>>();
         for invite_id in expired_invites {
             self.verifiers
                 .retain(|_, verifier| verifier.value.invite_id != invite_id);
-            if let Some(invite) = self.invites.remove(&invite_id) {
-                let _ = invite.cancel();
+            if let Some(entry) = self.invites.remove(&invite_id) {
+                let _ = entry.invite.cancel();
             }
         }
 
@@ -149,8 +171,8 @@ impl WindowsPakeEnrollment {
         for invite_id in expired_verifier_invites {
             self.verifiers
                 .retain(|_, verifier| verifier.value.invite_id != invite_id);
-            if let Some(invite) = self.invites.remove(&invite_id) {
-                let _ = invite.cancel();
+            if let Some(entry) = self.invites.remove(&invite_id) {
+                let _ = entry.invite.cancel();
             }
         }
 
@@ -202,7 +224,13 @@ impl WindowsPakeEnrollment {
         let invite = PakeInvite::create(pin, context)
             .map_err(|error| format!("PAKE invite creation failed: {error:?}"))?;
         let invite_id = Uuid::new_v4().to_string();
-        self.invites.insert(invite_id.clone(), invite);
+        self.invites.insert(
+            invite_id.clone(),
+            InviteEntry {
+                invite,
+                context_wire: context_wire.clone(),
+            },
+        );
         Ok(InviteOffer {
             invite_id,
             context_wire,
@@ -232,8 +260,17 @@ impl WindowsPakeEnrollment {
         let (share_p, session) = PakeJoinerSession::start(pin, &context)
             .map_err(|error| format!("PAKE join initialization failed: {error:?}"))?;
         let session_id = Uuid::new_v4().to_string();
-        self.joiners
-            .insert(session_id.clone(), Timed::new(session, JOINER_SESSION_TTL));
+        self.joiners.insert(
+            session_id.clone(),
+            Timed::new(
+                JoinerEntry {
+                    session,
+                    context_wire: context_wire.to_vec(),
+                    share_p: share_p.clone(),
+                },
+                JOINER_SESSION_TTL,
+            ),
+        );
         Ok(JoinerHello {
             session_id,
             share_p,
@@ -251,15 +288,16 @@ impl WindowsPakeEnrollment {
             MAX_PENDING_VERIFIERS,
             "verifier sessions",
         )?;
-        let invite = self
+        let invite_entry = self
             .invites
             .get(invite_id)
             .ok_or_else(|| "PAKE invite is unknown or no longer active.".to_string())?;
-        let verifier_ttl = invite.remaining_lifetime().min(VERIFIER_SESSION_TTL);
+        let verifier_ttl = invite_entry.invite.remaining_lifetime().min(VERIFIER_SESSION_TTL);
         if verifier_ttl.is_zero() {
             return Err("PAKE invite is expired.".into());
         }
-        let (share_v, confirm_v, session) = invite
+        let (share_v, confirm_v, session) = invite_entry
+            .invite
             .start(share_p)
             .map_err(|error| format!("PAKE verifier initialization failed: {error:?}"))?;
         let session_id = Uuid::new_v4().to_string();
@@ -269,6 +307,10 @@ impl WindowsPakeEnrollment {
                 VerifierEntry {
                     invite_id: invite_id.to_string(),
                     session,
+                    context_wire: invite_entry.context_wire.clone(),
+                    share_p: share_p.to_vec(),
+                    share_v: share_v.clone(),
+                    confirm_v: confirm_v.clone(),
                 },
                 verifier_ttl,
             ),
@@ -292,14 +334,23 @@ impl WindowsPakeEnrollment {
             MAX_PENDING_SESSION_KEYS,
             "session keys",
         )?;
-        let session = self
+        let entry = self
             .joiners
             .remove(session_id)
             .ok_or_else(|| "PAKE join session is unknown or already consumed.".to_string())?;
-        let (confirm_p, session_key) = session
+        let (confirm_p, session_key) = entry
             .value
+            .session
             .finish(share_v, confirm_v)
             .map_err(|error| format!("PAKE join confirmation failed: {error:?}"))?;
+        let transcript_hash = compute_pake_transcript_hash(
+            &entry.value.context_wire,
+            &entry.value.share_p,
+            share_v,
+            confirm_v,
+            &confirm_p,
+        )
+        .map_err(|error| format!("PAKE transcript hashing failed: {error:?}"))?;
         let session_key_id = Uuid::new_v4().to_string();
         self.session_keys.insert(
             session_key_id.clone(),
@@ -308,6 +359,7 @@ impl WindowsPakeEnrollment {
         Ok(JoinerConfirmation {
             session_key_id,
             confirm_p,
+            transcript_hash,
         })
     }
 
@@ -315,7 +367,7 @@ impl WindowsPakeEnrollment {
         &mut self,
         session_id: &str,
         confirm_p: &[u8],
-    ) -> Result<String, String> {
+    ) -> Result<VerifierConfirmation, String> {
         self.prune_expired_handles();
         ensure_capacity(
             self.session_keys.len(),
@@ -329,6 +381,14 @@ impl WindowsPakeEnrollment {
         let invite_id = entry.value.invite_id.clone();
         match entry.value.session.finish(confirm_p) {
             Ok(session_key) => {
+                let transcript_hash = compute_pake_transcript_hash(
+                    &entry.value.context_wire,
+                    &entry.value.share_p,
+                    &entry.value.share_v,
+                    &entry.value.confirm_v,
+                    confirm_p,
+                )
+                .map_err(|error| format!("PAKE transcript hashing failed: {error:?}"))?;
                 self.invites.remove(&invite_id);
                 // A successful proof consumes the one-time invite. Invalidate
                 // every verifier session derived from that invite.
@@ -339,16 +399,19 @@ impl WindowsPakeEnrollment {
                     session_key_id.clone(),
                     Timed::new(session_key, SESSION_KEY_TTL),
                 );
-                Ok(session_key_id)
+                Ok(VerifierConfirmation {
+                    session_key_id,
+                    transcript_hash,
+                })
             }
             Err(error) => {
                 let exhausted = self
                     .invites
                     .get(&invite_id)
-                    .is_none_or(|invite| invite.remaining_attempts() == 0);
+                    .is_none_or(|invite| invite.invite.remaining_attempts() == 0);
                 if exhausted {
                     if let Some(invite) = self.invites.remove(&invite_id) {
-                        let _ = invite.cancel();
+                        let _ = invite.invite.cancel();
                     }
                     self.verifiers
                         .retain(|_, verifier| verifier.value.invite_id != invite_id);
@@ -363,13 +426,14 @@ impl WindowsPakeEnrollment {
     /// accepted because the inviter will reject their public messages.
     pub fn cancel_invite(&mut self, invite_id: &str) -> Result<(), String> {
         self.prune_expired_handles();
-        let invite = self
+        let entry = self
             .invites
             .remove(invite_id)
             .ok_or_else(|| "PAKE invite is unknown or already consumed.".to_string())?;
         self.verifiers
             .retain(|_, verifier| verifier.value.invite_id != invite_id);
-        invite
+        entry
+            .invite
             .cancel()
             .map_err(|error| format!("PAKE cancellation failed: {error:?}"))
     }
