@@ -1310,34 +1310,37 @@ class IndexedDbStore {
    */
   public async isP2pInboundBatchAlreadyApplied(batch: {
     workspaceId: string;
+    establishmentId: string;
     peerId: string;
+    membershipEpoch: number;
+    peerPublicKeyFingerprint: string;
     expectedCursor: number;
     nextCursor: number;
     events: readonly P2pEvent[];
   }): Promise<boolean> {
-    if (!batch.workspaceId.trim() || !batch.peerId.trim()
+    if (!batch.workspaceId.trim() || !batch.establishmentId.trim() || !batch.peerId.trim()
+      || !Number.isSafeInteger(batch.membershipEpoch) || batch.membershipEpoch < 1
+      || !/^[0-9a-f]{64}$/.test(batch.peerPublicKeyFingerprint)
       || !Number.isSafeInteger(batch.expectedCursor) || batch.expectedCursor < 0
       || !Number.isSafeInteger(batch.nextCursor) || batch.nextCursor <= batch.expectedCursor
-      || batch.events.length < 1 || batch.events.length > 500) {
+      || batch.events.length < 1 || batch.events.length > 500
+      || !validateP2pCursorAdvance(batch.expectedCursor, batch.nextCursor, batch.events.length)) {
       return false;
     }
     let batchBytes = 0;
+    const seenEventIds = new Set<string>();
     for (const event of batch.events) {
-      try {
-        validateP2pEvent(event);
-      } catch {
-        return false;
-      }
-      if (event.workspaceId !== batch.workspaceId || !isP2pEventAuthoredByPeer(batch.peerId, event)) {
-        return false;
-      }
+      try { validateP2pEvent(event); } catch { return false; }
+      if (event.workspaceId !== batch.workspaceId || !isP2pEventAuthoredByPeer(batch.peerId, event)
+        || seenEventIds.has(event.eventId)) return false;
+      seenEventIds.add(event.eventId);
       batchBytes += new TextEncoder().encode(JSON.stringify(event)).byteLength;
       if (!validateP2pBatchSize(batch.events.length, batchBytes)) return false;
     }
 
     await this.openStore();
     if (!this.idb) throw new Error('P2P replay verification requires IndexedDB.');
-    const tx = this.idb.transaction(['p2pPeerCursors', 'p2pEvents'], 'readonly');
+    const tx = this.idb.transaction(['p2pPeerCursors', 'p2pEvents', 'p2pMeta'], 'readonly');
     let matches = false;
     let finished = false;
     const finish = (value: boolean): void => {
@@ -1346,93 +1349,79 @@ class IndexedDbStore {
       matches = value;
     };
     const verifyEvent = (index: number): void => {
-      if (index >= batch.events.length) {
-        finish(true);
-        return;
-      }
+      if (index >= batch.events.length) { finish(true); return; }
       const incoming = batch.events[index];
       const request = tx.objectStore('p2pEvents').get([batch.workspaceId, incoming.eventId]);
       request.onsuccess = () => {
         const stored = request.result as P2pEvent | undefined;
-        if (!stored) {
-          finish(false);
-          return;
-        }
-        try {
-          mergeP2pEvents([stored], [incoming]);
-        } catch {
-          finish(false);
-          return;
-        }
+        if (!stored) { finish(false); return; }
+        try { mergeP2pEvents([stored], [incoming]); } catch { finish(false); return; }
         verifyEvent(index + 1);
       };
-      request.onerror = () => {
-        finish(false);
-        try { tx.abort(); } catch { /* already inactive */ }
-      };
+      request.onerror = () => finish(false);
     };
+
     const registryKey = `deviceRegistry:${batch.workspaceId}:${batch.establishmentId}`;
     const markerKey = `deviceRegistryInitialized:${batch.workspaceId}:${batch.establishmentId}`;
-    const metaStore = tx.objectStore('p2pMeta');
-    const registryRequest = metaStore.get(registryKey);
-    const markerRequest = metaStore.get(markerKey);
-    const localNodeRequest = metaStore.get('nodeId');
-    let registryReady = false;
-    let markerReady = false;
-    let localNodeReady = false;
-    let storedRegistry: DeviceRegistry | null = null;
+    const meta = tx.objectStore('p2pMeta');
+    const registryRequest = meta.get(registryKey);
+    const markerRequest = meta.get(markerKey);
+    const localNodeRequest = meta.get('nodeId');
+    let ready = 0;
+    let registry: DeviceRegistry | null = null;
     let marker: { value?: { workspaceId?: string; establishmentId?: string } } | undefined;
     let localNodeId = '';
-
-    const validateMembershipAndCursor = (): void => {
-      if (!registryReady || !markerReady || !localNodeReady) return;
+    const validateAndVerify = (): void => {
+      if (ready !== 3 || finished) return;
       try {
-        if (!storedRegistry || !marker?.value
+        const peer = registry?.devices.find((device) => device.deviceId === batch.peerId);
+        const local = registry?.devices.find((device) => device.deviceId === localNodeId);
+        if (!registry || !marker?.value
           || marker.value.workspaceId !== batch.workspaceId
-          || marker.value.establishmentId !== batch.establishmentId) {
-          abort();
-          return;
-        }
-        validateDeviceRegistry(storedRegistry);
-        const peer = storedRegistry.devices.find((device) => device.deviceId === batch.peerId);
-        const localDevice = storedRegistry.devices.find((device) => device.deviceId === localNodeId);
-        if (storedRegistry.workspaceId !== batch.workspaceId
-          || storedRegistry.establishmentId !== batch.establishmentId
-          || storedRegistry.deploymentMode !== 'MULTI_DEVICE'
-          || storedRegistry.epoch !== batch.membershipEpoch
-          || !localDevice || localDevice.authorization !== 'active'
+          || marker.value.establishmentId !== batch.establishmentId) { finish(false); return; }
+        validateDeviceRegistry(registry);
+        if (registry.workspaceId !== batch.workspaceId
+          || registry.establishmentId !== batch.establishmentId
+          || registry.deploymentMode !== 'MULTI_DEVICE'
+          || registry.epoch !== batch.membershipEpoch
+          || !local || local.authorization !== 'active'
           || !peer || peer.authorization !== 'active'
-          || peer.publicKeyFingerprint !== batch.peerPublicKeyFingerprint) {
-          abort();
-          return;
-        }
-      } catch {
-        abort();
-        return;
-      }
+          || peer.publicKeyFingerprint !== batch.peerPublicKeyFingerprint) { finish(false); return; }
+      } catch { finish(false); return; }
 
       const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
       cursorRequest.onsuccess = () => {
-      const stored = cursorRequest.result as {
-        cursor?: number;
-        lastPage?: { expectedCursor?: number; nextCursor?: number; eventIds?: string[] };
-      } | undefined;
-      const committedIds = stored?.lastPage?.eventIds;
-      if ((stored?.cursor ?? 0) !== batch.nextCursor
-        || stored?.lastPage?.expectedCursor !== batch.expectedCursor
-        || stored?.lastPage?.nextCursor !== batch.nextCursor
-        || !Array.isArray(committedIds)
-        || committedIds.length !== batch.events.length
-        || committedIds.some((eventId, index) => eventId !== batch.events[index].eventId)) {
-        finish(false);
-        return;
-      }
-      verifyEvent(0);
+        const stored = cursorRequest.result as {
+          cursor?: number;
+          lastPage?: { expectedCursor?: number; nextCursor?: number; eventIds?: string[] };
+        } | undefined;
+        const committedIds = stored?.lastPage?.eventIds;
+        if ((stored?.cursor ?? 0) !== batch.nextCursor
+          || stored?.lastPage?.expectedCursor !== batch.expectedCursor
+          || stored?.lastPage?.nextCursor !== batch.nextCursor
+          || !Array.isArray(committedIds)
+          || committedIds.length !== batch.events.length
+          || committedIds.some((eventId, index) => eventId !== batch.events[index].eventId)) {
+          finish(false);
+          return;
+        }
+        verifyEvent(0);
+      };
+      cursorRequest.onerror = () => finish(false);
     };
-    cursorRequest.onerror = () => {
-      finish(false);
-      try { tx.abort(); } catch { /* already inactive */ }
+    registryRequest.onsuccess = () => {
+      registry = (registryRequest.result as { value?: DeviceRegistry } | undefined)?.value ?? null;
+      ready += 1; validateAndVerify();
     };
+    markerRequest.onsuccess = () => {
+      marker = markerRequest.result as typeof marker;
+      ready += 1; validateAndVerify();
+    };
+    localNodeRequest.onsuccess = () => {
+      localNodeId = (localNodeRequest.result as { value?: string } | undefined)?.value ?? '';
+      ready += 1; validateAndVerify();
+    };
+    registryRequest.onerror = markerRequest.onerror = localNodeRequest.onerror = () => finish(false);
     await waitForTransactionCompletion(tx, 'isP2pInboundBatchAlreadyApplied');
     return matches;
   }
@@ -1496,7 +1485,38 @@ class IndexedDbStore {
     const affected = new Map<string, { entity: string; entityId: string }>();
     const abort = () => { try { tx.abort(); } catch { /* already inactive */ } };
 
-    const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
+    const registryKey = `deviceRegistry:${batch.workspaceId}:${batch.establishmentId}`;
+    const markerKey = `deviceRegistryInitialized:${batch.workspaceId}:${batch.establishmentId}`;
+    const metaStore = tx.objectStore('p2pMeta');
+    const registryRequest = metaStore.get(registryKey);
+    const markerRequest = metaStore.get(markerKey);
+    const localNodeRequest = metaStore.get('nodeId');
+    let registryReady = false;
+    let markerReady = false;
+    let localNodeReady = false;
+    let storedRegistry: DeviceRegistry | null = null;
+    let marker: { value?: { workspaceId?: string; establishmentId?: string } } | undefined;
+    let localNodeId = '';
+
+    const validateMembershipAndCursor = (): void => {
+      if (!registryReady || !markerReady || !localNodeReady) return;
+      try {
+        if (!storedRegistry || !marker?.value
+          || marker.value.workspaceId !== batch.workspaceId
+          || marker.value.establishmentId !== batch.establishmentId) { abort(); return; }
+        validateDeviceRegistry(storedRegistry);
+        const peer = storedRegistry.devices.find((device) => device.deviceId === batch.peerId);
+        const localDevice = storedRegistry.devices.find((device) => device.deviceId === localNodeId);
+        if (storedRegistry.workspaceId !== batch.workspaceId
+          || storedRegistry.establishmentId !== batch.establishmentId
+          || storedRegistry.deploymentMode !== 'MULTI_DEVICE'
+          || storedRegistry.epoch !== batch.membershipEpoch
+          || !localDevice || localDevice.authorization !== 'active'
+          || !peer || peer.authorization !== 'active'
+          || peer.publicKeyFingerprint !== batch.peerPublicKeyFingerprint) { abort(); return; }
+      } catch { abort(); return; }
+
+      const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
     cursorRequest.onsuccess = () => {
       const persisted = (cursorRequest.result as { cursor?: number } | undefined)?.cursor ?? 0;
       if (persisted !== batch.expectedCursor) {
