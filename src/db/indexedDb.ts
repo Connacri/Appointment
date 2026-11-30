@@ -1397,17 +1397,11 @@ class IndexedDbStore {
     const markerRequest = meta.get(markerKey);
     const localNodeRequest = meta.get('nodeId');
     const membershipAnchorRequest = tx.objectStore('membershipAnchors').get([batch.workspaceId, batch.establishmentId]);
-    const membershipAnchorRequest = tx.objectStore('membershipAnchors').get([batch.workspaceId, batch.establishmentId]);
     const membershipStateRequest = tx.objectStore('membershipEvaluationState').get([batch.workspaceId, batch.establishmentId]);
     const localMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.localMembershipDeviceId]);
     const peerMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.peerMembershipDeviceId]);
     let ready = 0;
     let registry: DeviceRegistry | null = null;
-    let membershipAnchor: {
-      workspaceId?: string; establishmentId?: string;
-      workspaceIdBytes?: Uint8Array; establishmentIdBytes?: Uint8Array;
-      ownerDeviceId?: Uint8Array; ownerPublicKey?: Uint8Array;
-    } | undefined;
     let membershipAnchor: {
       workspaceId?: string; establishmentId?: string;
       workspaceIdBytes?: Uint8Array; establishmentIdBytes?: Uint8Array;
@@ -1610,9 +1604,15 @@ class IndexedDbStore {
     const registryRequest = metaStore.get(registryKey);
     const markerRequest = metaStore.get(markerKey);
     const localNodeRequest = metaStore.get('nodeId');
+    const membershipAnchorRequest = tx.objectStore('membershipAnchors').get([batch.workspaceId, batch.establishmentId]);
     const membershipStateRequest = tx.objectStore('membershipEvaluationState').get([batch.workspaceId, batch.establishmentId]);
     const localMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.localMembershipDeviceId]);
     const peerMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.peerMembershipDeviceId]);
+    let membershipAnchor: {
+      workspaceId?: string; establishmentId?: string;
+      workspaceIdBytes?: Uint8Array; establishmentIdBytes?: Uint8Array;
+      ownerDeviceId?: Uint8Array; ownerPublicKey?: Uint8Array;
+    } | undefined;
     let membershipState: { revision?: number } | undefined;
     let localMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let peerMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
