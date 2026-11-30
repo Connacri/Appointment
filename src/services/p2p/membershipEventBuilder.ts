@@ -155,6 +155,13 @@ export async function buildSignedMembershipEvent(
 ): Promise<MembershipEventBuildResult> {
   const { draft, administratorSigners } = plan;
   const prepared = await runtime.prepare(draft);
+  const requiresRecoveryProof = draft.kind === 1 || draft.kind === 7;
+  if (requiresRecoveryProof !== Boolean(prepared.recoveryProofBytes)) {
+    throw new Error('Rust event builder returned an invalid recovery-proof requirement for this event kind.');
+  }
+  if (administratorSigners.length > 16) {
+    throw new Error('Membership event cannot carry more than 16 administrator signatures.');
+  }
 
   if (administratorSigners.length < prepared.requiredSignatureCount) {
     throw new Error(
@@ -212,6 +219,11 @@ export async function buildSignedMembershipEvent(
     || !equalBytes(metadata.establishmentId, draft.establishmentId)
     || !equalBytes(metadata.actorDeviceId, draft.actorDeviceId)
     || metadata.actorSequence !== draft.actorSequence
+    || metadata.kind !== draft.kind
+    || !equalBytes(
+      metadata.previousActorEventId ?? new Uint8Array(0),
+      draft.previousActorEventId ?? new Uint8Array(0),
+    )
   ) {
     throw new Error('Finalized membership envelope does not match its prepared event identity or scope.');
   }
