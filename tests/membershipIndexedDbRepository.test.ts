@@ -334,6 +334,25 @@ test('empty inbound page validates the stored cursor and never skips remote even
 });
 
 
+test('idempotent local append does not report success for an already stored rejected event', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  await provision(repository);
+
+  const rejectedEnvelope = envelope(19, 99);
+  const inbound = await repository.applyInboundBatch({
+    workspaceId, establishmentId, peerId: 'peer-rejected',
+    expectedCursor: 0, nextCursor: 1, canonicalEnvelopes: [rejectedEnvelope],
+  });
+  assert.equal(inbound.rejectedEvents, 1);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 1);
+
+  await assert.rejects(repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, rejectedEnvelope,
+  ), /existing local membership event is not accepted/i);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 1);
+});
+
 test('local append enforces the next actor sequence and previous-event link', async (t) => {
   const { db, repository } = await fixture();
   t.after(() => db.close());
