@@ -28,6 +28,7 @@ public final class MembershipKeyCodecTest {
             MembershipKeyCodec.aliasForScope("a", "bc", "d"));
         assertEquals(26 + 64, first.length());
         assertFalse(first.contains("workspace-A"));
+        assertNotEquals(first, MembershipKeyCodec.aliasForScope("workspace-A", "hotel-A", "device-B"));
     }
 
     @Test
