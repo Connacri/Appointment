@@ -83,6 +83,19 @@ pub struct P2pInboundBatch<'a> {
     pub events: &'a [P2pEvent],
 }
 
+/// Inbound page authorization pinned to the locally evaluated signed-membership projection.
+/// All values are rechecked inside the same SQLite transaction as event append and cursor advance.
+#[derive(Debug, Clone, Copy)]
+pub struct AuthenticatedP2pInboundBatch<'a> {
+    pub batch: P2pInboundBatch<'a>,
+    pub establishment_id: &'a str,
+    pub local_device_id: &'a [u8],
+    pub peer_device_id: &'a [u8],
+    pub local_public_key: &'a [u8; 65],
+    pub peer_public_key: &'a [u8; 65],
+    pub membership_frontier_digest: &'a [u8; 32],
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct P2pApplyReport {
     pub appended_events: u64,
@@ -721,11 +734,38 @@ impl PmsDatabase {
         Ok(true)
     }
 
-    /// Receive a transport page atomically: append events, compute causal frontiers,
-    /// apply resolved projections, persist conflicts and advance the peer cursor.
+    /// Test-only legacy entry point. Production code must use the membership-fenced API.
+    #[cfg(test)]
     pub fn apply_received_p2p_batch(
         &mut self,
         batch: P2pInboundBatch<'_>,
+    ) -> Result<P2pApplyReport, String> {
+        self.apply_received_p2p_batch_inner(batch, None)
+    }
+
+    /// Receive an authenticated transport page atomically. Both endpoint identities,
+    /// their current active signing keys, and the evaluated membership frontier are
+    /// checked in the same SQLite transaction as event append and cursor advancement.
+    pub fn apply_authenticated_p2p_batch(
+        &mut self,
+        authenticated: AuthenticatedP2pInboundBatch<'_>,
+    ) -> Result<P2pApplyReport, String> {
+        let batch = authenticated.batch;
+        if authenticated.establishment_id.trim().is_empty()
+            || authenticated.local_device_id.is_empty()
+            || authenticated.peer_device_id.is_empty()
+            || authenticated.local_device_id == authenticated.peer_device_id
+            || authenticated.peer_device_id != batch.peer_id.as_bytes()
+        {
+            return Err("invalid authenticated P2P membership identity".into());
+        }
+        self.apply_received_p2p_batch_inner(batch, Some(authenticated))
+    }
+
+    fn apply_received_p2p_batch_inner(
+        &mut self,
+        batch: P2pInboundBatch<'_>,
+        authenticated: Option<AuthenticatedP2pInboundBatch<'_>>,
     ) -> Result<P2pApplyReport, String> {
         if batch.workspace_id.trim().is_empty()
             || batch.peer_id.trim().is_empty()
@@ -763,6 +803,42 @@ impl PmsDatabase {
 
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         ensure_workspace_exists(&tx, batch.workspace_id)?;
+        if let Some(auth) = authenticated {
+            let stored_frontier: Option<Vec<u8>> = tx
+                .query_row(
+                    "SELECT frontier_digest FROM membership_evaluation_state
+                     WHERE workspace_id=?1 AND establishment_id=?2",
+                    params![batch.workspace_id, auth.establishment_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|error| error.to_string())?;
+            if stored_frontier.as_deref() != Some(auth.membership_frontier_digest.as_slice()) {
+                return Err("P2P membership frontier changed; refusing inbound apply".into());
+            }
+
+            let endpoint_is_active = |device_id: &[u8], public_key: &[u8; 65]| -> Result<bool, String> {
+                let stored: Option<(Vec<u8>, String)> = tx
+                    .query_row(
+                        "SELECT public_key,status FROM membership_registry
+                         WHERE workspace_id=?1 AND establishment_id=?2 AND device_id=?3",
+                        params![batch.workspace_id, auth.establishment_id, device_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()
+                    .map_err(|error| error.to_string())?;
+                Ok(matches!(stored, Some((key, status))
+                    if status == "active" && key.as_slice() == public_key.as_slice()))
+            };
+            if !endpoint_is_active(auth.local_device_id, auth.local_public_key)?
+                || !endpoint_is_active(auth.peer_device_id, auth.peer_public_key)?
+            {
+                return Err("P2P endpoint is not an active member with the pinned signing key".into());
+            }
+        } else if !cfg!(test) {
+            return Err("unauthenticated P2P inbound apply is disabled".into());
+        }
+
         let persisted_cursor: Option<i64> = tx
             .query_row(
                 "SELECT cursor FROM p2p_peer_cursors WHERE workspace_id=?1 AND peer_id=?2",
