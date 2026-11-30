@@ -334,6 +334,8 @@ test('P2P inbound commits are fenced by signed membership and local topology ins
   assert.match(body, /peerMembershipDeviceId/);
   assert.match(body, /localDevice\.authorization !== 'active'/);
   assert.match(body, /peer\.authorization !== 'active'/);
+  assert.match(body, /membershipAnchors/);
+  assert.match(body, /membershipAnchor\.ownerPublicKey\.length !== 65/);
   assert.match(body, /membershipEvaluationState/);
   assert.match(body, /membershipRegistry/);
   assert.match(body, /p2pMembershipKeyFingerprint\(peerMembershipSnapshot\.publicKey\)/);
@@ -361,6 +363,8 @@ test('lost-ACK replay verification rechecks the same current membership identity
   assert.match(replay, /establishmentId: string/);
   assert.match(replay, /membershipEpoch: number/);
   assert.match(replay, /peerPublicKeyFingerprint: string/);
+  assert.match(replay, /membershipAnchors/);
+  assert.match(replay, /membershipAnchor\.ownerPublicKey\.length !== 65/);
   assert.match(replay, /membershipEvaluationState/);
   assert.match(replay, /membershipRegistry/);
   assert.match(replay, /membershipState\.revision !== batch\.membershipEpoch/);
