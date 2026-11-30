@@ -511,7 +511,7 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 
 ### 2026-11-30 — Android Keystore membership signer
 
-- Added native Capacitor `MembershipKeyPlugin` with an establishment-scoped Android Keystore P-256 signing key. It returns a 65-byte uncompressed SEC1 public key and 64-byte low-S IEEE-P1363 signatures only; private key bytes never cross the native boundary.
+- Added native Capacitor `MembershipKeyPlugin` with an establishment-scoped Android Keystore P-256 signing key. Explicit creation and read-only public-key lookup are separate operations; signing never creates a replacement key. It returns a 65-byte uncompressed SEC1 public key and 64-byte low-S IEEE-P1363 signatures only; private key bytes never cross the native boundary.
 - Added strict DER-to-P1363 conversion, curve/scope validation, bounded signing input, deterministic alias derivation and unit tests. Android Native CI now runs `testDebugUnitTest` before APK compilation.
 - The plugin is a provider primitive, not an admission workflow. It is not yet connected to the membership repository or PAKE admission sequence. Android hardware backing is not guaranteed by the API and is not claimed.
 - Still missing: Windows CNG/DPAPI and WebCrypto providers, shared cross-platform signature vectors, Android Keystore device instrumentation, recovery/lost-key flow, signed admission orchestration and independent cryptographic review. Keep `SINGLE_DEVICE`.
@@ -520,6 +520,6 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 ### 2026-11-30 — Windows CNG membership signer
 
 - Added a native Rust CNG provider using the Microsoft Software Key Storage Provider. P-256 key containers are scoped to the workspace/establishment/device, and private-key export is explicitly disabled before key finalization.
-- The provider exports only the SEC1 public point and produces bounded SHA-256 ECDSA signatures normalized to low-S IEEE-P1363. Windows CI tests reopen the persistent key and verify signatures through the Rust P-256 verifier.
+- The provider exports only the SEC1 public point and produces bounded SHA-256 ECDSA signatures normalized to low-S IEEE-P1363. Provisioning is explicit; signing opens an existing key only and cannot silently regenerate a missing identity. Windows CI tests reopen the persistent key and verify signatures through the Rust P-256 verifier.
 - This is software KSP storage protected by the Windows user profile; TPM hardware backing is not asserted. Key loss/profile reset requires authenticated recovery and must not silently create a replacement identity.
 - Windows and Android native key providers are now present as primitives. WebCrypto, cross-platform signature vectors, Android on-device instrumentation, signed Genesis/admission integration, recovery orchestration and independent review remain open. Keep `SINGLE_DEVICE`.
