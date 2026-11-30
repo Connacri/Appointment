@@ -9,6 +9,7 @@ import type {
   MembershipEventMetadataWire,
 } from '../src/services/p2p/membershipWasmCodec';
 import { MembershipIndexedDbRepository } from '../src/services/p2p/membershipIndexedDbRepository';
+// Exercise the canonical service implementation; the db-path module is only a compatibility re-export.
 
 const encoder = new TextEncoder();
 const workspaceId = 'workspace-1';
