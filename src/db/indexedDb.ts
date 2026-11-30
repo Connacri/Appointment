@@ -1277,6 +1277,114 @@ class IndexedDbStore {
     };
   }
 
+  /** Read the durable inbound cursor for one authenticated peer. */
+  public async getP2pPeerCursor(workspaceId: string, peerId: string): Promise<number> {
+    if (!workspaceId.trim() || !peerId.trim()) {
+      throw new Error('P2P inbound cursor requires workspace and peer identities.');
+    }
+    await this.openStore();
+    if (!this.idb) throw new Error('P2P inbound cursor requires IndexedDB.');
+    const tx = this.createStrictTransaction(['p2pPeerCursors'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'getP2pPeerCursor');
+    const request = tx.objectStore('p2pPeerCursors').get([workspaceId, peerId]);
+    const cursor = await new Promise<number>((resolve, reject) => {
+      request.onsuccess = () => {
+        const row = request.result as { cursor?: number } | undefined;
+        resolve(row?.cursor ?? 0);
+      };
+      request.onerror = () => reject(request.error ?? new Error('Could not read P2P inbound cursor.'));
+    });
+    await completion;
+    if (!Number.isSafeInteger(cursor) || cursor < 0) {
+      throw new Error('Stored P2P inbound cursor is invalid.');
+    }
+    return cursor;
+  }
+
+  /**
+   * Verify a page whose ACK may have been lost after local commit. The durable
+   * cursor and every immutable event must match; no cursor is advanced here.
+   */
+  public async isP2pInboundBatchAlreadyApplied(batch: {
+    workspaceId: string;
+    peerId: string;
+    expectedCursor: number;
+    nextCursor: number;
+    events: readonly P2pEvent[];
+  }): Promise<boolean> {
+    if (!batch.workspaceId.trim() || !batch.peerId.trim()
+      || !Number.isSafeInteger(batch.expectedCursor) || batch.expectedCursor < 0
+      || !Number.isSafeInteger(batch.nextCursor) || batch.nextCursor <= batch.expectedCursor
+      || batch.events.length < 1 || batch.events.length > 500) {
+      return false;
+    }
+    let batchBytes = 0;
+    for (const event of batch.events) {
+      try {
+        validateP2pEvent(event);
+      } catch {
+        return false;
+      }
+      if (event.workspaceId !== batch.workspaceId || !isP2pEventAuthoredByPeer(batch.peerId, event)) {
+        return false;
+      }
+      batchBytes += new TextEncoder().encode(JSON.stringify(event)).byteLength;
+      if (!validateP2pBatchSize(batch.events.length, batchBytes)) return false;
+    }
+
+    await this.openStore();
+    if (!this.idb) throw new Error('P2P replay verification requires IndexedDB.');
+    const tx = this.createStrictTransaction(['p2pPeerCursors', 'p2pEvents'], 'readonly');
+    let matches = false;
+    let finished = false;
+    const finish = (value: boolean): void => {
+      if (finished) return;
+      finished = true;
+      matches = value;
+    };
+    const verifyEvent = (index: number): void => {
+      if (index >= batch.events.length) {
+        finish(true);
+        return;
+      }
+      const incoming = batch.events[index];
+      const request = tx.objectStore('p2pEvents').get([batch.workspaceId, incoming.eventId]);
+      request.onsuccess = () => {
+        const stored = request.result as P2pEvent | undefined;
+        if (!stored) {
+          finish(false);
+          return;
+        }
+        try {
+          mergeP2pEvents([stored], [incoming]);
+        } catch {
+          finish(false);
+          return;
+        }
+        verifyEvent(index + 1);
+      };
+      request.onerror = () => {
+        finish(false);
+        try { tx.abort(); } catch { /* already inactive */ }
+      };
+    };
+    const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
+    cursorRequest.onsuccess = () => {
+      const stored = cursorRequest.result as { cursor?: number } | undefined;
+      if ((stored?.cursor ?? 0) !== batch.nextCursor) {
+        finish(false);
+        return;
+      }
+      verifyEvent(0);
+    };
+    cursorRequest.onerror = () => {
+      finish(false);
+      try { tx.abort(); } catch { /* already inactive */ }
+    };
+    await waitForTransactionCompletion(tx, 'isP2pInboundBatchAlreadyApplied');
+    return matches;
+  }
+
   /**
    * Apply one authenticated transport page. Event log, vector clock, materialized
    * records, conflict frontier and peer cursor commit in one IndexedDB transaction.
