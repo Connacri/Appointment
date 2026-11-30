@@ -864,7 +864,7 @@ The Android provider is not yet wired into signed admission or the membership re
 
 Implemented on `feature/p2p-indexeddb-membership-v18`:
 - Added `windows-native/src/membership_keys.rs`, using the Microsoft Software Key Storage Provider through the native CNG `NCrypt` API.
-- Key container names are derived from SHA-256 over length-prefixed workspace/establishment IDs. The provider creates/reopens P-256 ECDSA keys and explicitly sets private-key export policy to none before finalization.
+- Key container names are derived from SHA-256 over length-prefixed workspace/establishment/device IDs. The provider creates/reopens P-256 ECDSA keys and explicitly sets private-key export policy to none before finalization.
 - Public-key export is limited to the CNG ECC public blob and converted to the 65-byte uncompressed SEC1 membership format. Canonical signing bytes are bounded to 32 KiB, SHA-256 hashed, signed via CNG, and normalized to low-S 64-byte IEEE-P1363.
 - Added Windows tests for key persistence/scope separation, signature verification using the Rust P-256 verifier, and invalid input rejection. No private key bytes are exported.
 
