@@ -1069,11 +1069,10 @@ mod tests {
 
     #[test]
     fn rust_event_builder_rejects_invalid_platform_signatures_and_actor_scope() {
-        let (draft, administrators, owner, recovery, owner_device_id) = genesis_builder_fixture();
+        let (draft, administrators, _owner, recovery, owner_device_id) = genesis_builder_fixture();
         let prepare_request = encode_event_builder_request(1, &draft, &administrators, None, &[]);
         let prepared = prepare_membership_event(&prepare_request);
         let signing_length = u32::from_be_bytes(prepared[11..15].try_into().unwrap()) as usize;
-        let signing_bytes = &prepared[15..15 + signing_length];
         let proof_offset = 15 + signing_length + EVENT_ID_LENGTH + 1;
         let proof_length =
             u16::from_be_bytes([prepared[proof_offset], prepared[proof_offset + 1]]) as usize;
