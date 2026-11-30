@@ -13,6 +13,8 @@ import {
 const session: AuthenticatedP2pSession = {
   sessionId: 'tls-session-1',
   peerId: 'peer-a',
+  localMembershipDeviceId: 'device-local',
+  peerMembershipDeviceId: 'device-peer',
   workspaceId: 'workspace-a',
   establishmentId: 'hotel-a',
   protocolVersion: 1,
@@ -21,7 +23,9 @@ const session: AuthenticatedP2pSession = {
 };
 
 const authorization: P2pPeerAuthorization = {
-  deviceId: session.peerId,
+  localDeviceId: session.localMembershipDeviceId,
+  localAuthorization: 'active',
+  deviceId: session.peerMembershipDeviceId,
   workspaceId: session.workspaceId,
   establishmentId: session.establishmentId,
   membershipEpoch: session.membershipEpoch,
