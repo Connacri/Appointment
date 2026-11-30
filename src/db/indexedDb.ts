@@ -450,7 +450,7 @@ class IndexedDbStore {
           membershipEvents.createIndex(
             'workspaceActorSequence',
             ['workspaceId', 'establishmentId', 'actorDeviceId', 'actorSequence'],
-            { unique: true },
+            { unique: false },
           );
           membershipEvents.createIndex(
             'workspaceStatus',
