@@ -109,6 +109,17 @@ export interface MembershipStoredSnapshot {
   evaluationState: MembershipEvaluationStateRecord;
 }
 
+export interface MembershipPeerAuthorizationSnapshot {
+  localDeviceId: string;
+  localAuthorization: 'active' | 'revoked';
+  deviceId: string;
+  workspaceId: string;
+  establishmentId: string;
+  membershipEpoch: number;
+  publicKeyFingerprint: string;
+  authorization: 'active' | 'revoked';
+}
+
 type TransactionFactory = (names: string[], mode: 'readonly' | 'readwrite') => Promise<IDBTransaction>;
 type Evaluator = (request: MembershipEvaluationRequestWire) => Promise<MembershipEvaluationWire>;
 type Inspector = (envelope: Uint8Array) => Promise<MembershipEventMetadataWire>;
@@ -451,6 +462,61 @@ export class MembershipIndexedDbRepository {
       tx.objectStore('membershipRegistry').getAll(range(workspaceId, establishmentId), limit),
     )) as MembershipRegistryRecord[];
     return rows;
+  }
+
+  /**
+   * Resolve both endpoints against one Rust-evaluated membership revision.
+   * The peer fingerprint is derived from the persisted membership public key,
+   * never accepted as an unverified transport/session claim.
+   */
+  public async getPeerAuthorization(
+    workspaceId: string,
+    establishmentId: string,
+    localDeviceId: string,
+    peerDeviceId: string,
+  ): Promise<MembershipPeerAuthorizationSnapshot> {
+    validateScope(workspaceId, establishmentId);
+    if (!localDeviceId.trim() || utf8(localDeviceId).length > 256
+      || !peerDeviceId.trim() || utf8(peerDeviceId).length > 256
+      || localDeviceId === peerDeviceId) {
+      throw new Error('Invalid local or remote membership device identity.');
+    }
+    const tx = await this.createTransaction(
+      ['membershipEvaluationState', 'membershipRegistry'],
+      'readonly',
+    );
+    const completion = waitForTransactionCompletion(tx, 'authorizeMembershipPeer');
+    const stateRequest = tx.objectStore('membershipEvaluationState').get([workspaceId, establishmentId]);
+    const localRequest = tx.objectStore('membershipRegistry').get([workspaceId, establishmentId, localDeviceId]);
+    const peerRequest = tx.objectStore('membershipRegistry').get([workspaceId, establishmentId, peerDeviceId]);
+    const [state, local, peer] = await awaitTransaction(completion, Promise.all([
+      requestResult(stateRequest),
+      requestResult(localRequest),
+      requestResult(peerRequest),
+    ])) as [
+      MembershipEvaluationStateRecord | undefined,
+      MembershipRegistryRecord | undefined,
+      MembershipRegistryRecord | undefined,
+    ];
+    if (!state || !local || !peer
+      || local.workspaceId !== workspaceId || local.establishmentId !== establishmentId
+      || peer.workspaceId !== workspaceId || peer.establishmentId !== establishmentId
+      || local.deviceId !== localDeviceId || peer.deviceId !== peerDeviceId
+      || local.status !== 'active' || peer.status !== 'active'
+      || !Number.isSafeInteger(state.revision) || state.revision < 1
+      || peer.publicKey.length !== 65) {
+      throw new Error('Local or remote device is not active in the trusted membership ledger.');
+    }
+    return {
+      localDeviceId,
+      localAuthorization: local.status,
+      deviceId: peer.deviceId,
+      workspaceId,
+      establishmentId,
+      membershipEpoch: state.revision,
+      publicKeyFingerprint: await sha256(peer.publicKey),
+      authorization: peer.status,
+    };
   }
 
   public async getPeerCursor(workspaceId: string, establishmentId: string, peerId: string): Promise<number> {
