@@ -25,6 +25,12 @@ export interface BoundPakeJoin {
   sharePBase64: string;
 }
 
+export interface BoundPakeVerifier {
+  verifierHandle: string;
+  shareVBase64: string;
+  confirmVBase64: string;
+}
+
 export interface ConfirmedPakeSession {
   sessionKeyHandle: string;
   transcriptHash: Uint8Array;
@@ -129,6 +135,21 @@ export async function startBoundPakeJoin(
     contextWire: input.contextWireBase64,
   });
   return { joinerHandle: result.joinerHandle, sharePBase64: result.shareP };
+}
+
+export async function startBoundPakeVerifier(
+  input: { inviteHandle: string; sharePBase64: string },
+  runtime: PakeRuntime = defaultRuntime,
+): Promise<BoundPakeVerifier> {
+  const result = await runtime.startVerifier({
+    inviteHandle: input.inviteHandle,
+    shareP: input.sharePBase64,
+  });
+  return {
+    verifierHandle: result.verifierHandle,
+    shareVBase64: result.shareV,
+    confirmVBase64: result.confirmV,
+  };
 }
 
 export async function finishBoundPakeJoin(
