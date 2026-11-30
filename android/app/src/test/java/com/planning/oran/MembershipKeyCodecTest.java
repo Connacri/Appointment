@@ -3,6 +3,7 @@ package com.planning.oran;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 
 import java.math.BigInteger;
@@ -26,7 +27,7 @@ public final class MembershipKeyCodecTest {
         assertNotEquals(MembershipKeyCodec.aliasForScope("ab", "c", "d"),
             MembershipKeyCodec.aliasForScope("a", "bc", "d"));
         assertEquals(26 + 64, first.length());
-        assertEquals(false, first.contains("workspace-A"));
+        assertFalse(first.contains("workspace-A"));
     }
 
     @Test
