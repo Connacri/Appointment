@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         getSharedPreferences("appointment_video_bubble", MODE_PRIVATE).edit().clear().apply();
         registerPlugin(LanDiscoveryPlugin.class);
         registerPlugin(PakeCorePlugin.class);
+        registerPlugin(MembershipKeyPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
