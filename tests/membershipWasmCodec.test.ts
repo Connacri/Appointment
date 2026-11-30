@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   decodeMembershipEvaluationResponse,
+  decodeMembershipEventMetadataResponse,
   encodeMembershipEvaluationRequest,
   MembershipWasmProtocolError,
 } from '../src/services/p2p/membershipWasmCodec';
@@ -175,4 +176,60 @@ test('fails closed on ABI errors, truncation, trailing bytes and unknown status'
   const unknownStatus = minimalSuccessResponse();
   unknownStatus[10] = 9;
   assert.throws(() => decodeMembershipEvaluationResponse(unknownStatus), /Unknown.*status/);
+});
+
+test('decodes Rust-inspected canonical event metadata without treating it as authorization', () => {
+  const response = Uint8Array.from([
+    ...responseMagic,
+    ...u16(1),
+    0,
+    ...new Array(32).fill(0x11),
+    2, // AdmitDevice
+    ...bytes16([0x77]), // workspace
+    ...bytes16([0x65]), // establishment
+    ...bytes16([0x64]), // actor device
+    ...u64(42n),
+    1,
+    ...new Array(32).fill(0x22), // previous actor event
+  ]);
+  const metadata = decodeMembershipEventMetadataResponse(response);
+  assert.deepEqual(metadata.eventId, new Uint8Array(32).fill(0x11));
+  assert.equal(metadata.kind, 2);
+  assert.deepEqual(metadata.workspaceId, Uint8Array.of(0x77));
+  assert.deepEqual(metadata.establishmentId, Uint8Array.of(0x65));
+  assert.deepEqual(metadata.actorDeviceId, Uint8Array.of(0x64));
+  assert.equal(metadata.actorSequence, 42n);
+  assert.deepEqual(metadata.previousActorEventId, new Uint8Array(32).fill(0x22));
+});
+
+test('metadata decoder fails closed on invalid event kinds, presence flags and ABI errors', () => {
+  const invalidKind = Uint8Array.from([
+    ...responseMagic, ...u16(1), 0,
+    ...new Array(32).fill(1), 0,
+    ...bytes16([1]), ...bytes16([2]), ...bytes16([3]),
+    ...u64(1n), 0,
+  ]);
+  assert.throws(
+    () => decodeMembershipEventMetadataResponse(invalidKind),
+    /Unknown membership event kind/,
+  );
+
+  const invalidFlag = Uint8Array.from([
+    ...responseMagic, ...u16(1), 0,
+    ...new Array(32).fill(1), 1,
+    ...bytes16([1]), ...bytes16([2]), ...bytes16([3]),
+    ...u64(1n), 2,
+  ]);
+  assert.throws(
+    () => decodeMembershipEventMetadataResponse(invalidFlag),
+    /Invalid previous-event presence flag/,
+  );
+
+  const error = Uint8Array.from([
+    ...responseMagic, ...u16(1), 1, ...u16(5), ...u16(15),
+  ]);
+  assert.throws(
+    () => decodeMembershipEventMetadataResponse(error),
+    (value: unknown) => value instanceof MembershipWasmProtocolError && value.code === 5,
+  );
 });
