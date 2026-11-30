@@ -364,7 +364,12 @@ mod tests {
         assert_eq!(public_key, reopened);
 
         let signature =
-            sign_membership_bytes("workspace", &scope, "device-A", b"appointment-membership-vector-v1")
+            sign_membership_bytes(
+                "workspace",
+                &scope,
+                "device-A",
+                b"appointment-membership-vector-v1",
+            )
                 .unwrap();
         let verifying_key = VerifyingKey::from_sec1_bytes(&public_key).unwrap();
         let parsed = Signature::from_slice(&signature).unwrap();
