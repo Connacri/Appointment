@@ -107,32 +107,71 @@ export function detectP2pBookingConflicts(
     }
   }
 
+  // Partition before comparing. The previous global nested loop compared every
+  // booking against every other booking, even when they belonged to different
+  // hotels or rooms. The sweep below only considers candidates for the same
+  // workspace/resource and prunes intervals that cannot overlap the 10-minute
+  // maximum hotel turnover window.
+  const byResource = new Map<string, Map<string, typeof bookings>>();
+  for (const candidate of bookings) {
+    let resources = byResource.get(candidate.event.workspaceId);
+    if (!resources) {
+      resources = new Map<string, typeof bookings>();
+      byResource.set(candidate.event.workspaceId, resources);
+    }
+    const bucket = resources.get(candidate.booking.resourceId) ?? [];
+    bucket.push(candidate);
+    resources.set(candidate.booking.resourceId, bucket);
+  }
+
   const conflicts: BookingConflictSnapshot[] = [];
-  for (let i = 0; i < bookings.length; i += 1) {
-    const a = bookings[i];
-    for (let j = i + 1; j < bookings.length; j += 1) {
-      const b = bookings[j];
-      if (a.event.workspaceId !== b.event.workspaceId
-        || a.booking.id === b.booking.id
-        || a.booking.resourceId !== b.booking.resourceId) continue;
-      const turnover = a.booking.sector === 'hotel' || b.booking.sector === 'hotel' ? 10 : 0;
-      if (a.range.start < b.range.end + turnover && a.range.end + turnover > b.range.start) {
-        const first = a.booking.id <= b.booking.id ? a : b;
-        const second = first === a ? b : a;
-        conflicts.push({
-          id: stableConflictId(a.event.workspaceId, a.event.eventId, b.event.eventId),
-          workspaceId: a.event.workspaceId,
-          resourceId: a.booking.resourceId,
-          firstBookingId: first.booking.id,
-          secondBookingId: second.booking.id,
-          firstEventId: first.event.eventId,
-          secondEventId: second.event.eventId,
-          startAt: new Date(Math.max(a.range.start, b.range.start) * 60_000).toISOString(),
-          endAt: new Date(Math.min(a.range.end, b.range.end) * 60_000).toISOString(),
-          detectedAt,
-          status: 'pending',
-          reason: 'overlapping_reservations',
-        });
+  for (const [workspaceId, resources] of byResource) {
+    for (const [resourceId, candidates] of resources) {
+      candidates.sort((a, b) =>
+        a.range.start - b.range.start
+        || a.range.end - b.range.end
+        || a.event.eventId.localeCompare(b.event.eventId),
+      );
+
+      const active: typeof candidates = [];
+      for (const current of candidates) {
+        // Compact in place to avoid allocating a filtered array per booking.
+        let retained = 0;
+        for (let index = 0; index < active.length; index += 1) {
+          const previous = active[index];
+          if (previous.range.end + 10 > current.range.start) {
+            active[retained] = previous;
+            retained += 1;
+          }
+        }
+        active.length = retained;
+
+        for (const previous of active) {
+          if (previous.booking.id === current.booking.id) continue;
+          const turnover = previous.booking.sector === 'hotel' || current.booking.sector === 'hotel'
+            ? 10
+            : 0;
+          if (previous.range.end + turnover <= current.range.start) continue;
+
+          const first = previous.booking.id <= current.booking.id ? previous : current;
+          const second = first === previous ? current : previous;
+          conflicts.push({
+            id: stableConflictId(workspaceId, previous.event.eventId, current.event.eventId),
+            workspaceId,
+            resourceId,
+            firstBookingId: first.booking.id,
+            secondBookingId: second.booking.id,
+            firstEventId: first.event.eventId,
+            secondEventId: second.event.eventId,
+            startAt: new Date(Math.max(previous.range.start, current.range.start) * 60_000).toISOString(),
+            endAt: new Date(Math.min(previous.range.end, current.range.end) * 60_000).toISOString(),
+            detectedAt,
+            status: 'pending',
+            reason: 'overlapping_reservations',
+          });
+        }
+
+        active.push(current);
       }
     }
   }
