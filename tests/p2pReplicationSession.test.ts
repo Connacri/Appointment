@@ -114,6 +114,21 @@ test('requires membership authorization to match the authenticated channel ident
   }), /not authorized/);
 });
 
+test('requires explicit local and peer membership identities to match the signed ledger', async () => {
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repository(),
+    transport: transport(),
+    authorizePeer: async () => ({ ...authorization, localDeviceId: 'another-local-device' }),
+  }), /not authorized/);
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repository(),
+    transport: transport(),
+    authorizePeer: async () => ({ ...authorization, deviceId: 'another-peer-device' }),
+  }), /not authorized/);
+});
+
 test('does not persist an outbound ACK unless it exactly matches the offered page', async () => {
   let ackPersisted = false;
   const repo = repository({
@@ -148,6 +163,8 @@ test('commits an inbound page before acknowledging it to the peer', async () => 
   const inbound = event();
   const repo = repository({
     applyReceivedP2pBatch: async (batch) => {
+      assert.equal(batch.localMembershipDeviceId, session.localMembershipDeviceId);
+      assert.equal(batch.peerMembershipDeviceId, session.peerMembershipDeviceId);
       assert.equal(batch.expectedCursor, 0);
       assert.equal(batch.nextCursor, 1);
       assert.deepEqual(batch.events, [inbound]);
@@ -359,6 +376,8 @@ test('passes the authenticated membership epoch and key fingerprint into the ato
     session, repository: repo, transport: wire, authorizePeer,
   });
   assert.equal(received?.establishmentId, session.establishmentId);
+  assert.equal(received?.localMembershipDeviceId, session.localMembershipDeviceId);
+  assert.equal(received?.peerMembershipDeviceId, session.peerMembershipDeviceId);
   assert.equal(received?.membershipEpoch, session.membershipEpoch);
   assert.equal(received?.peerPublicKeyFingerprint, session.publicKeyFingerprint);
 });
