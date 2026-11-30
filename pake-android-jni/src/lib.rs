@@ -3,9 +3,8 @@
 
 use appointment_pake_core::{
     compute_pake_transcript_hash, PakeContext, PakeCoreError, PakeInvite, PakeJoinerSession,
-    PakeVerifierSession, SessionKey,
-    CONFIRMATION_LENGTH, MAX_BINDING_CONTEXT_LENGTH, MAX_CONTEXT_WIRE_LENGTH, MAX_IDENTITY_LENGTH,
-    P256_POINT_LENGTH, PIN_LENGTH,
+    PakeVerifierSession, SessionKey, CONFIRMATION_LENGTH, MAX_BINDING_CONTEXT_LENGTH,
+    MAX_CONTEXT_WIRE_LENGTH, MAX_IDENTITY_LENGTH, P256_POINT_LENGTH, PIN_LENGTH,
 };
 use getrandom::fill;
 use jni::{
@@ -305,7 +304,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeCreateInvite<
             invite,
             context_wire: context_wire.clone(),
         })
-            .map_err(|error| map_bridge_error(env, error))?;
+        .map_err(|error| map_bridge_error(env, error))?;
 
         let mut output = Vec::with_capacity(8 + context_wire.len());
         append_handle(&mut output, handle);
@@ -430,9 +429,12 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'l
         prune_expired_handles_locked(&mut registry);
 
         let (joiner, context_wire, share_p) = match registry.remove(&joiner_handle) {
-            Some(NativeHandle::Joiner { session, context_wire, share_p, .. }) => {
-                (session, context_wire, share_p)
-            },
+            Some(NativeHandle::Joiner {
+                session,
+                context_wire,
+                share_p,
+                ..
+            }) => (session, context_wire, share_p),
             Some(other) => {
                 registry.insert(joiner_handle, other);
                 return Err(map_bridge_error(env, BridgeError::WrongHandleType));
@@ -443,10 +445,9 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishJoin<'l
         let (confirm_p, session_key) = joiner
             .finish(&share_v, &confirm_v)
             .map_err(|error| map_core_error(env, error))?;
-        let transcript_hash = compute_pake_transcript_hash(
-            &context_wire, &share_p, &share_v, &confirm_v, &confirm_p,
-        )
-        .map_err(|error| map_core_error(env, error))?;
+        let transcript_hash =
+            compute_pake_transcript_hash(&context_wire, &share_p, &share_v, &confirm_v, &confirm_p)
+                .map_err(|error| map_core_error(env, error))?;
         let key_handle = insert_handle_locked(
             &mut registry,
             NativeHandle::SessionKey {
@@ -484,25 +485,36 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishVerifie
 
         let (session, invite_handle, context_wire, share_p, share_v, confirm_v) =
             match registry.remove(&verifier_handle) {
-            Some(NativeHandle::Verifier {
-                session,
-                invite_handle,
-                context_wire,
-                share_p,
-                share_v,
-                confirm_v,
-            }) => (session, invite_handle, context_wire, share_p, share_v, confirm_v),
-            Some(other) => {
-                registry.insert(verifier_handle, other);
-                return Err(map_bridge_error(env, BridgeError::WrongHandleType));
-            }
-            None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
-        };
+                Some(NativeHandle::Verifier {
+                    session,
+                    invite_handle,
+                    context_wire,
+                    share_p,
+                    share_v,
+                    confirm_v,
+                }) => (
+                    session,
+                    invite_handle,
+                    context_wire,
+                    share_p,
+                    share_v,
+                    confirm_v,
+                ),
+                Some(other) => {
+                    registry.insert(verifier_handle, other);
+                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
+                }
+                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+            };
 
         match session.finish(&confirm_p) {
             Ok(session_key) => {
                 let transcript_hash = match compute_pake_transcript_hash(
-                    &context_wire, &share_p, &share_v, &confirm_v, &confirm_p,
+                    &context_wire,
+                    &share_p,
+                    &share_v,
+                    &confirm_v,
+                    &confirm_p,
                 ) {
                     Ok(hash) => hash,
                     Err(error) => {
