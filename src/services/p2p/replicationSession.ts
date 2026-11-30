@@ -1,3 +1,4 @@
+import { membershipIndexedDbRepository } from './membershipIndexedDbRepository';
 import {
   validateP2pCursorAdvance,
   validateP2pEvent,
@@ -12,6 +13,8 @@ import {
 export interface AuthenticatedP2pSession {
   sessionId: string;
   peerId: string;
+  localMembershipDeviceId: string;
+  peerMembershipDeviceId: string;
   workspaceId: string;
   establishmentId: string;
   protocolVersion: 1;
@@ -20,6 +23,8 @@ export interface AuthenticatedP2pSession {
 }
 
 export interface P2pPeerAuthorization {
+  localDeviceId: string;
+  localAuthorization: 'active' | 'revoked';
   deviceId: string;
   workspaceId: string;
   establishmentId: string;
@@ -105,7 +110,7 @@ export interface P2pReplicationSessionOptions {
   repository: P2pReplicationRepository;
   transport: P2pReplicationTransport;
   /** Must validate the live channel binding and current signed membership state. */
-  authorizePeer: (session: AuthenticatedP2pSession) => Promise<P2pPeerAuthorization>;
+  authorizePeer?: (session: AuthenticatedP2pSession) => Promise<P2pPeerAuthorization>;
   pageSize?: number;
   maxPagesPerDirection?: number;
 }
@@ -127,6 +132,9 @@ export interface P2pReplicationSessionReport {
 function validateSession(session: AuthenticatedP2pSession): void {
   if (!session.sessionId.trim() || session.sessionId.length > 256
     || !session.peerId.trim() || session.peerId.length > 256
+    || !session.localMembershipDeviceId.trim() || session.localMembershipDeviceId.length > 256
+    || !session.peerMembershipDeviceId.trim() || session.peerMembershipDeviceId.length > 256
+    || session.localMembershipDeviceId === session.peerMembershipDeviceId
     || !session.workspaceId.trim() || session.workspaceId.length > 256
     || !session.establishmentId.trim() || session.establishmentId.length > 256
     || session.protocolVersion !== 1
@@ -141,7 +149,9 @@ function assertPeerAuthorization(
   authorization: P2pPeerAuthorization,
 ): void {
   if (authorization.authorization !== 'active'
-    || authorization.deviceId !== session.peerId
+    || authorization.localAuthorization !== 'active'
+    || authorization.localDeviceId !== session.localMembershipDeviceId
+    || authorization.deviceId !== session.peerMembershipDeviceId
     || authorization.workspaceId !== session.workspaceId
     || authorization.establishmentId !== session.establishmentId
     || authorization.membershipEpoch !== session.membershipEpoch
@@ -199,7 +209,14 @@ function validateLimits(pageSize: number, maxPages: number): void {
 export async function replicateP2pSession(
   options: P2pReplicationSessionOptions,
 ): Promise<P2pReplicationSessionReport> {
-  const { session, repository, transport, authorizePeer } = options;
+  const { session, repository, transport } = options;
+  const authorizePeer = options.authorizePeer ?? (async (current: AuthenticatedP2pSession) =>
+    membershipIndexedDbRepository.getPeerAuthorization(
+      current.workspaceId,
+      current.establishmentId,
+      current.localMembershipDeviceId,
+      current.peerMembershipDeviceId,
+    ));
   const pageSize = options.pageSize ?? 100;
   const maxPages = options.maxPagesPerDirection ?? 4;
   validateSession(session);
