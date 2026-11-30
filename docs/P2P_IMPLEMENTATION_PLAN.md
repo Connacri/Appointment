@@ -875,3 +875,11 @@ Remaining:
 - Independent security review and physical cross-platform pairing/recovery tests.
 
 Keep `SINGLE_DEVICE`; no production multi-device business writes are enabled.
+
+
+### CI verification for the native key-provider batch — 2026-11-30
+
+- Quality Checks [46384743926](https://github.com/Connacri/Appointment/actions/runs/46384743926): passed all required jobs, including TypeScript typecheck, regression tests, production build, Rust/PAKE checks, Windows native format/tests/Clippy, Android JNI checks, data-contract validation and P2P mutation-boundary checks.
+- Windows Native [46384743931](https://github.com/Connacri/Appointment/actions/runs/46384743931): passed Rust formatting, native tests (including CNG key provision/reopen/signature verification), Clippy, release executable build, installer build and browser-independence check.
+- Android Native [46384743920](https://github.com/Connacri/Appointment/actions/runs/46384743920): passed Android JVM unit tests for key alias/wire-format handling and compiled/uploaded the debug APK.
+- These are build/test validations only. They do not establish physical device interoperability, secure recovery, complete signed admission or production P2P readiness.
