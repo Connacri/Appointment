@@ -14,6 +14,7 @@ import { TimelineBooking, InvoiceRecord, ResourceItem, DomainType } from '../typ
 import type { EventLogEntry } from '../types/eventLog';
 import { EVENT_LOG_MAX_ENTRIES, sortEventLogsDesc } from '../utils/eventLog';
 import { waitForTransactionCompletion } from './indexedDbTransaction';
+import { IndexedDbMembershipRepository } from './indexedDbMembershipRepository';
 import { runSerialQueue } from './serialQueue';
 import { migrateBookingRecordV7 } from './bookingMigration';
 import { hasBookingScheduleConflict } from '../utils/bookingValidation';
@@ -2128,6 +2129,13 @@ class IndexedDbStore {
    * Create a transaction limited to the signed membership-ledger stores.
    * Writes always use strict durability; the localStorage fallback is rejected.
    */
+  /** Return the establishment-scoped signed-membership repository. */
+  public getMembershipRepository(): IndexedDbMembershipRepository {
+    return new IndexedDbMembershipRepository(
+      (storeNames, mode) => this.createMembershipTransaction(storeNames, mode),
+    );
+  }
+
   public async createMembershipTransaction(
     storeNames: string[],
     mode: 'readonly' | 'readwrite',
