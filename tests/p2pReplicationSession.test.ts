@@ -562,5 +562,6 @@ test('passes the authenticated membership epoch and key fingerprint into the ato
   assert.equal(received?.localMembershipDeviceId, session.localMembershipDeviceId);
   assert.equal(received?.peerMembershipDeviceId, session.peerMembershipDeviceId);
   assert.equal(received?.membershipEpoch, session.membershipEpoch);
+  assert.equal(received?.localPublicKeyFingerprint, session.localPublicKeyFingerprint);
   assert.equal(received?.peerPublicKeyFingerprint, session.publicKeyFingerprint);
 });
