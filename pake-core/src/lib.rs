@@ -972,7 +972,11 @@ mod tests {
         assert_ne!(
             joiner_transcript,
             compute_pake_transcript_hash(
-                &context_wire, &share_p, &share_v, &confirm_v, &altered_confirm,
+                &context_wire,
+                &share_p,
+                &share_v,
+                &confirm_v,
+                &altered_confirm,
             )
             .unwrap()
         );
