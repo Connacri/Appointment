@@ -88,15 +88,23 @@ function fixture(evaluationGate?: () => Promise<void>) {
     }
     await evaluationGate?.();
     const ids = request.canonicalEvents.map((bytes) => eventId(parseEnvelope(bytes).id));
-    const rejected = request.canonicalEvents
-      .filter((bytes) => parseEnvelope(bytes).variant === 99)
+    const byVariant = (variant: number) => request.canonicalEvents
+      .filter((bytes) => parseEnvelope(bytes).variant === variant)
       .map((bytes) => eventId(parseEnvelope(bytes).id));
-    const accepted = ids.filter((id) => !rejected.some((item) => item[0] === id[0]));
+    const rejected = byVariant(99);
+    const pending = byVariant(98);
+    const disputed = byVariant(97);
+    const nonAccepted = [...rejected, ...pending, ...disputed];
+    const accepted = ids.filter((id) => !nonAccepted.some((item) => item[0] === id[0]));
     return {
       acceptedEventIds: accepted,
-      pendingEvents: [],
+      pendingEvents: pending.map((id) => ({ eventId: id, reason: 3, missingDependencies: [] })),
       rejectedEvents: rejected.map((id) => ({ eventId: id, reason: 5, detail: 0 })),
-      disputedEvents: [],
+      disputedEvents: disputed.map((id) => ({
+        eventId: id,
+        targetDeviceId: encoder.encode('target-device'),
+        conflictingEventIds: [eventId(250)],
+      })),
       actorChainForks: [],
       administratorForks: [],
       registry: accepted.length ? [{
@@ -277,16 +285,24 @@ test('malformed inbound page and stale cursor cannot append events or advance cu
   assert.equal(await repository.getPeerCursor(workspaceId, establishmentId, 'peer-c'), 0);
 });
 
-test('rejected local event rolls back without leaving a log row or projection', async (t) => {
+test('local events not accepted by Rust roll back, including pending and disputed outcomes', async (t) => {
   const { db, repository } = await fixture();
   t.after(() => db.close());
   await provision(repository);
 
   await assert.rejects(repository.appendLocalEvent(
     workspaceId, establishmentId, ownerDeviceId, envelope(5, 99),
-  ), /rejected by Rust historical authorization/i);
+  ), /must be accepted by Rust historical authorization; received rejected/i);
+  await assert.rejects(repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(6, 98),
+  ), /must be accepted by Rust historical authorization; received pending/i);
+  await assert.rejects(repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(7, 97),
+  ), /must be accepted by Rust historical authorization; received disputed/i);
+
   assert.equal(await repository.countEvents(workspaceId, establishmentId), 0);
   assert.equal((await repository.listRegistry(workspaceId, establishmentId)).length, 0);
+  assert.deepEqual(await repository.getPeerCursor(workspaceId, establishmentId, 'unused-peer'), 0);
 });
 
 function requestResultForTest<T>(request: IDBRequest<T>): Promise<T> {
