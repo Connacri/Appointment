@@ -388,10 +388,8 @@ mod tests {
     #[test]
     fn cng_key_is_stable_scoped_and_signatures_verify_as_membership_p256() {
         let scope = format!("membership-provider-test-{}", uuid::Uuid::new_v4());
-        let public_key =
-            provision_membership_key("workspace", &scope, "device-A").unwrap();
-        let reopened =
-            get_membership_public_key("workspace", &scope, "device-A").unwrap();
+        let public_key = provision_membership_key("workspace", &scope, "device-A").unwrap();
+        let reopened = get_membership_public_key("workspace", &scope, "device-A").unwrap();
         assert_eq!(public_key, reopened);
 
         let signature = sign_membership_bytes(
@@ -412,8 +410,7 @@ mod tests {
         let other_public_key =
             provision_membership_key("workspace", &other_scope, "device-A").unwrap();
         assert_ne!(public_key, other_public_key);
-        let other_device_key =
-            provision_membership_key("workspace", &scope, "device-B").unwrap();
+        let other_device_key = provision_membership_key("workspace", &scope, "device-B").unwrap();
         assert_ne!(public_key, other_device_key);
     }
 
