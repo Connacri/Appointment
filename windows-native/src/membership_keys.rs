@@ -6,7 +6,7 @@
 use p256::ecdsa::Signature;
 use sha2::{Digest, Sha256};
 use std::ffi::c_void;
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 
 type NcryptHandle = usize;
 type SecurityStatus = i32;
@@ -49,6 +49,7 @@ unsafe extern "system" {
         flags: u32,
     ) -> SecurityStatus;
     fn NCryptFinalizeKey(key: NcryptHandle, flags: u32) -> SecurityStatus;
+    #[allow(clippy::too_many_arguments)]
     fn NCryptExportKey(
         key: NcryptHandle,
         export_key: NcryptHandle,
@@ -59,6 +60,7 @@ unsafe extern "system" {
         result_length: *mut u32,
         flags: u32,
     ) -> SecurityStatus;
+    #[allow(clippy::too_many_arguments)]
     fn NCryptSignHash(
         key: NcryptHandle,
         padding_info: *const c_void,
@@ -419,7 +421,7 @@ mod tests {
             "workspace",
             "hotel",
             "device",
-            &vec![0u8; MAX_SIGNING_BYTES + 1]
+            &[0u8; MAX_SIGNING_BYTES + 1]
         )
         .is_err());
     }
