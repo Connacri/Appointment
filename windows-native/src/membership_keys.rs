@@ -163,7 +163,10 @@ fn open_existing_key(provider: &Provider, key_name: &str) -> Result<Key, String>
     let mut key = 0;
     let opened = unsafe { NCryptOpenKey(provider.0, &mut key, key_name_wide.as_ptr(), 0, 0) };
     if opened != 0 {
-        return Err(status("Opening the existing Windows membership signing key", opened));
+        return Err(status(
+            "Opening the existing Windows membership signing key",
+            opened,
+        ));
     }
     if key == 0 {
         return Err("Windows CNG returned an empty membership key handle.".into());
@@ -412,9 +415,12 @@ mod tests {
             b"must-not-create-a-key"
         )
         .is_err());
-        assert!(
-            sign_membership_bytes("workspace", "hotel", "device", &vec![0u8; MAX_SIGNING_BYTES + 1])
-                .is_err()
-        );
+        assert!(sign_membership_bytes(
+            "workspace",
+            "hotel",
+            "device",
+            &vec![0u8; MAX_SIGNING_BYTES + 1]
+        )
+        .is_err());
     }
 }
