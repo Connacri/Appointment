@@ -55,6 +55,9 @@ jobs:
       - name: Install Node dependencies
         uses: ./.github/actions/npm-install
 
+      - name: Setup Membership WASM toolchain
+        uses: ./.github/actions/build-membership-wasm
+
       - name: TypeScript and production web build
         run: |
           npm run typecheck
