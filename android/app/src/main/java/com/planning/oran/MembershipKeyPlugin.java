@@ -112,7 +112,8 @@ public final class MembershipKeyPlugin extends Plugin {
             try {
                 String workspaceId = requiredScope(call, "workspaceId");
                 String establishmentId = requiredScope(call, "establishmentId");
-                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId);
+                String deviceId = requiredScope(call, "deviceId");
+                String alias = MembershipKeyCodec.aliasForScope(workspaceId, establishmentId, deviceId);
                 KeyStore keyStore = loadKeyStore();
                 if (!keyStore.containsAlias(alias)) {
                     throw new IllegalStateException("Membership signing key is not provisioned");
