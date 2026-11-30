@@ -19,7 +19,31 @@ interface GeneratedMembershipWasmModule extends MembershipWasmExports {
   default(): Promise<unknown>;
 }
 
-let membershipWasmPromise: Promise<MembershipWasmExports> | undefined;
+/**
+ * Creates a single-flight lazy initializer.
+ *
+ * Concurrent callers share the same initialization promise. A rejected attempt
+ * is evicted so a transient asset/runtime failure can be retried. Keeping this
+ * lifecycle policy separate from browser globals makes it deterministic to test.
+ */
+export function createLazyMembershipWasmLoader(
+  initialize: () => Promise<MembershipWasmExports>,
+): () => Promise<MembershipWasmExports> {
+  let membershipWasmPromise: Promise<MembershipWasmExports> | undefined;
+
+  return function load(): Promise<MembershipWasmExports> {
+    if (!membershipWasmPromise) {
+      membershipWasmPromise = Promise.resolve()
+        .then(initialize)
+        .catch((error: unknown) => {
+          membershipWasmPromise = undefined;
+          throw error;
+        });
+    }
+
+    return membershipWasmPromise;
+  };
+}
 
 async function initializeMembershipWasm(): Promise<MembershipWasmExports> {
   const moduleUrl = new URL(
@@ -46,13 +70,4 @@ async function initializeMembershipWasm(): Promise<MembershipWasmExports> {
  * Loads and initializes the evaluator once. A failed load clears the cached
  * promise so a later call can retry after a transient asset/network failure.
  */
-export function loadMembershipWasm(): Promise<MembershipWasmExports> {
-  if (!membershipWasmPromise) {
-    membershipWasmPromise = initializeMembershipWasm().catch((error: unknown) => {
-      membershipWasmPromise = undefined;
-      throw error;
-    });
-  }
-
-  return membershipWasmPromise;
-}
+export const loadMembershipWasm = createLazyMembershipWasmLoader(initializeMembershipWasm);
