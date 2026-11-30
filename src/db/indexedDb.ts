@@ -163,7 +163,10 @@ export interface AppliedRemoteTombstones {
 
 export interface P2pInboundBatch {
   workspaceId: string;
+  establishmentId: string;
   peerId: string;
+  membershipEpoch: number;
+  peerPublicKeyFingerprint: string;
   expectedCursor: number;
   nextCursor: number;
   events: P2pEvent[];
@@ -1368,8 +1371,43 @@ class IndexedDbStore {
         try { tx.abort(); } catch { /* already inactive */ }
       };
     };
-    const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
-    cursorRequest.onsuccess = () => {
+    const registryKey = `deviceRegistry:${batch.workspaceId}:${batch.establishmentId}`;
+    const markerKey = `deviceRegistryInitialized:${batch.workspaceId}:${batch.establishmentId}`;
+    const metaStore = tx.objectStore('p2pMeta');
+    const registryRequest = metaStore.get(registryKey);
+    const markerRequest = metaStore.get(markerKey);
+    let registryReady = false;
+    let markerReady = false;
+    let storedRegistry: DeviceRegistry | null = null;
+    let marker: { value?: { workspaceId?: string; establishmentId?: string } } | undefined;
+
+    const validateMembershipAndCursor = (): void => {
+      if (!registryReady || !markerReady) return;
+      try {
+        if (!storedRegistry || !marker?.value
+          || marker.value.workspaceId !== batch.workspaceId
+          || marker.value.establishmentId !== batch.establishmentId) {
+          abort();
+          return;
+        }
+        validateDeviceRegistry(storedRegistry);
+        const peer = storedRegistry.devices.find((device) => device.deviceId === batch.peerId);
+        if (storedRegistry.workspaceId !== batch.workspaceId
+          || storedRegistry.establishmentId !== batch.establishmentId
+          || storedRegistry.deploymentMode !== 'MULTI_DEVICE'
+          || storedRegistry.epoch !== batch.membershipEpoch
+          || !peer || peer.authorization !== 'active'
+          || peer.publicKeyFingerprint !== batch.peerPublicKeyFingerprint) {
+          abort();
+          return;
+        }
+      } catch {
+        abort();
+        return;
+      }
+
+      const cursorRequest = tx.objectStore('p2pPeerCursors').get([batch.workspaceId, batch.peerId]);
+      cursorRequest.onsuccess = () => {
       const stored = cursorRequest.result as {
         cursor?: number;
         lastPage?: { expectedCursor?: number; nextCursor?: number; eventIds?: string[] };
@@ -1401,7 +1439,11 @@ class IndexedDbStore {
   public async applyReceivedP2pBatch(batch: P2pInboundBatch): Promise<P2pApplyReport> {
     if (
       !batch.workspaceId.trim()
+      || !batch.establishmentId.trim()
       || !batch.peerId.trim()
+      || !Number.isSafeInteger(batch.membershipEpoch)
+      || batch.membershipEpoch < 1
+      || !/^[0-9a-f]{64}$/.test(batch.peerPublicKeyFingerprint)
       || !Number.isSafeInteger(batch.expectedCursor)
       || !Number.isSafeInteger(batch.nextCursor)
       || batch.events.length > 500
@@ -1437,7 +1479,7 @@ class IndexedDbStore {
     await this.openStore();
     if (!this.idb) throw new Error('P2P replication requires IndexedDB; localStorage fallback is unsafe.');
     const tx = this.createStrictTransaction(
-      ['p2pEvents', 'p2pTransportQueue', 'p2pClock', 'p2pPeerCursors', 'p2pRecordFrontiers', 'p2pBookingConflicts', 'outbox',
+      ['p2pEvents', 'p2pTransportQueue', 'p2pClock', 'p2pPeerCursors', 'p2pMeta', 'p2pRecordFrontiers', 'p2pBookingConflicts', 'outbox',
         'tombstones', 'workspaceEntities', 'bookings', 'bookingArchiveRecords', 'bookingArchiveManifests', 'resources', 'invoices', 'resourceGroups'],
     );
     const report: P2pApplyReport = {
@@ -1908,8 +1950,22 @@ class IndexedDbStore {
       };
 
       appendNext(0);
+      };
+      cursorRequest.onerror = abort;
     };
-    cursorRequest.onerror = abort;
+
+    registryRequest.onsuccess = () => {
+      storedRegistry = (registryRequest.result as { value?: DeviceRegistry } | undefined)?.value ?? null;
+      registryReady = true;
+      validateMembershipAndCursor();
+    };
+    markerRequest.onsuccess = () => {
+      marker = markerRequest.result as typeof marker;
+      markerReady = true;
+      validateMembershipAndCursor();
+    };
+    registryRequest.onerror = abort;
+    markerRequest.onerror = abort;
 
     await waitForTransactionCompletion(tx, 'applyReceivedP2pBatch');
     return report;
