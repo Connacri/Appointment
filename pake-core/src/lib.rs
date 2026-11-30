@@ -746,8 +746,7 @@ pub fn compute_pake_transcript_hash(
     }
 
     let mut transcript = Vec::with_capacity(
-        64 + context_wire.len() + share_p.len() + share_v.len()
-            + confirm_v.len() + confirm_p.len(),
+        64 + context_wire.len() + share_p.len() + share_v.len() + confirm_v.len() + confirm_p.len(),
     );
     append_field(&mut transcript, b"appointment:p2p:spake2plus:transcript:v1")?;
     append_field(&mut transcript, context_wire)?;
@@ -961,14 +960,12 @@ mod tests {
         let (confirm_p, joiner_key) = joiner.finish(&share_v, &confirm_v).unwrap();
         let inviter_key = verifier.finish(&confirm_p).unwrap();
         let context_wire = ctx.encode().unwrap();
-        let joiner_transcript = compute_pake_transcript_hash(
-            &context_wire, &share_p, &share_v, &confirm_v, &confirm_p,
-        )
-        .unwrap();
-        let inviter_transcript = compute_pake_transcript_hash(
-            &context_wire, &share_p, &share_v, &confirm_v, &confirm_p,
-        )
-        .unwrap();
+        let joiner_transcript =
+            compute_pake_transcript_hash(&context_wire, &share_p, &share_v, &confirm_v, &confirm_p)
+                .unwrap();
+        let inviter_transcript =
+            compute_pake_transcript_hash(&context_wire, &share_p, &share_v, &confirm_v, &confirm_p)
+                .unwrap();
         assert_eq!(joiner_transcript, inviter_transcript);
         let mut altered_confirm = confirm_p.clone();
         altered_confirm[0] ^= 1;
@@ -995,17 +992,13 @@ mod tests {
     fn pake_transcript_hash_rejects_invalid_public_message_lengths() {
         let context_wire = context().encode().unwrap();
         assert_eq!(
-            compute_pake_transcript_hash(
-                &context_wire, &[1; 64], &[2; 65], &[3; 32], &[4; 32],
-            )
-            .err(),
+            compute_pake_transcript_hash(&context_wire, &[1; 64], &[2; 65], &[3; 32], &[4; 32],)
+                .err(),
             Some(PakeCoreError::InvalidMessage)
         );
         assert_eq!(
-            compute_pake_transcript_hash(
-                b"not-a-context", &[1; 65], &[2; 65], &[3; 32], &[4; 32],
-            )
-            .err(),
+            compute_pake_transcript_hash(b"not-a-context", &[1; 65], &[2; 65], &[3; 32], &[4; 32],)
+                .err(),
             Some(PakeCoreError::InvalidContext)
         );
     }
