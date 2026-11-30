@@ -111,6 +111,7 @@ export interface MembershipStoredSnapshot {
 
 export interface MembershipPeerAuthorizationSnapshot {
   localDeviceId: string;
+  localPublicKeyFingerprint: string;
   localAuthorization: 'active' | 'revoked';
   deviceId: string;
   workspaceId: string;
@@ -504,11 +505,12 @@ export class MembershipIndexedDbRepository {
       || local.deviceId !== localDeviceId || peer.deviceId !== peerDeviceId
       || local.status !== 'active' || peer.status !== 'active'
       || !Number.isSafeInteger(state.revision) || state.revision < 1
-      || peer.publicKey.length !== 65) {
+      || local.publicKey.length !== 65 || peer.publicKey.length !== 65) {
       throw new Error('Local or remote device is not active in the trusted membership ledger.');
     }
     return {
       localDeviceId,
+      localPublicKeyFingerprint: await sha256(local.publicKey),
       localAuthorization: local.status,
       deviceId: peer.deviceId,
       workspaceId,
