@@ -1366,7 +1366,10 @@ class IndexedDbStore {
 
     await this.openStore();
     if (!this.idb) throw new Error('P2P replay verification requires IndexedDB.');
-    const tx = this.idb.transaction(['p2pPeerCursors', 'p2pEvents', 'p2pMeta', 'membershipEvaluationState', 'membershipRegistry'], 'readonly');
+    const tx = this.idb.transaction([
+      'p2pPeerCursors', 'p2pEvents', 'p2pMeta', 'membershipAnchors',
+      'membershipEvaluationState', 'membershipRegistry',
+    ], 'readonly');
     let matches = false;
     let finished = false;
     const finish = (value: boolean): void => {
@@ -1393,18 +1396,30 @@ class IndexedDbStore {
     const registryRequest = meta.get(registryKey);
     const markerRequest = meta.get(markerKey);
     const localNodeRequest = meta.get('nodeId');
+    const membershipAnchorRequest = tx.objectStore('membershipAnchors').get([batch.workspaceId, batch.establishmentId]);
+    const membershipAnchorRequest = tx.objectStore('membershipAnchors').get([batch.workspaceId, batch.establishmentId]);
     const membershipStateRequest = tx.objectStore('membershipEvaluationState').get([batch.workspaceId, batch.establishmentId]);
     const localMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.localMembershipDeviceId]);
     const peerMembershipRequest = tx.objectStore('membershipRegistry').get([batch.workspaceId, batch.establishmentId, batch.peerMembershipDeviceId]);
     let ready = 0;
     let registry: DeviceRegistry | null = null;
+    let membershipAnchor: {
+      workspaceId?: string; establishmentId?: string;
+      workspaceIdBytes?: Uint8Array; establishmentIdBytes?: Uint8Array;
+      ownerDeviceId?: Uint8Array; ownerPublicKey?: Uint8Array;
+    } | undefined;
+    let membershipAnchor: {
+      workspaceId?: string; establishmentId?: string;
+      workspaceIdBytes?: Uint8Array; establishmentIdBytes?: Uint8Array;
+      ownerDeviceId?: Uint8Array; ownerPublicKey?: Uint8Array;
+    } | undefined;
     let membershipState: { revision?: number } | undefined;
     let localMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let peerMembership: { deviceId?: string; status?: string; publicKey?: Uint8Array } | undefined;
     let marker: { value?: { workspaceId?: string; establishmentId?: string } } | undefined;
     let localNodeId = '';
     const validateAndVerify = (): void => {
-      if (ready !== 6 || finished) return;
+      if (ready !== 7 || finished) return;
       try {
         const peer = registry?.devices.find((device) => device.deviceId === batch.peerId);
         const local = registry?.devices.find((device) => device.deviceId === localNodeId);
@@ -1412,7 +1427,16 @@ class IndexedDbStore {
           || marker.value.workspaceId !== batch.workspaceId
           || marker.value.establishmentId !== batch.establishmentId) { finish(false); return; }
         validateDeviceRegistry(registry);
-        if (registry.workspaceId !== batch.workspaceId
+        if (!membershipAnchor
+          || membershipAnchor.workspaceId !== batch.workspaceId
+          || membershipAnchor.establishmentId !== batch.establishmentId
+          || !membershipAnchor.workspaceIdBytes || !membershipAnchor.workspaceIdBytes.length
+          || !membershipAnchor.establishmentIdBytes || !membershipAnchor.establishmentIdBytes.length
+          || !membershipAnchor.ownerDeviceId || !membershipAnchor.ownerDeviceId.length
+          || !membershipAnchor.ownerPublicKey || membershipAnchor.ownerPublicKey.length !== 65
+          || new TextDecoder().decode(membershipAnchor.workspaceIdBytes) !== batch.workspaceId
+          || new TextDecoder().decode(membershipAnchor.establishmentIdBytes) !== batch.establishmentId
+          || registry.workspaceId !== batch.workspaceId
           || registry.establishmentId !== batch.establishmentId
           || registry.deploymentMode !== 'MULTI_DEVICE'
           || !local || local.authorization !== 'active'
@@ -1456,11 +1480,16 @@ class IndexedDbStore {
       localNodeId = (localNodeRequest.result as { value?: string } | undefined)?.value ?? '';
       ready += 1; validateAndVerify();
     };
+    membershipAnchorRequest.onsuccess = () => {
+      membershipAnchor = membershipAnchorRequest.result as typeof membershipAnchor;
+      ready += 1; validateAndVerify();
+    };
     membershipStateRequest.onsuccess = () => { membershipState = membershipStateRequest.result as typeof membershipState; ready += 1; validateAndVerify(); };
     localMembershipRequest.onsuccess = () => { localMembership = localMembershipRequest.result as typeof localMembership; ready += 1; validateAndVerify(); };
     peerMembershipRequest.onsuccess = () => { peerMembership = peerMembershipRequest.result as typeof peerMembership; ready += 1; validateAndVerify(); };
     registryRequest.onerror = markerRequest.onerror = localNodeRequest.onerror =
-      membershipStateRequest.onerror = localMembershipRequest.onerror = peerMembershipRequest.onerror = () => finish(false);
+      membershipAnchorRequest.onerror = membershipStateRequest.onerror =
+      localMembershipRequest.onerror = peerMembershipRequest.onerror = () => finish(false);
     await waitForTransactionCompletion(tx, 'isP2pInboundBatchAlreadyApplied');
     if (!matches || !localMembership?.publicKey || !peerMembership?.publicKey) return false;
     try {
@@ -1563,7 +1592,7 @@ class IndexedDbStore {
     const localPublicKeySnapshot = new Uint8Array(localMembershipSnapshot.publicKey);
     const peerPublicKeySnapshot = new Uint8Array(peerMembershipSnapshot.publicKey);
     const tx = this.createStrictTransaction(
-      ['p2pEvents', 'p2pTransportQueue', 'p2pClock', 'p2pPeerCursors', 'p2pMeta', 'membershipEvaluationState', 'membershipRegistry', 'p2pRecordFrontiers', 'p2pBookingConflicts', 'outbox',
+      ['p2pEvents', 'p2pTransportQueue', 'p2pClock', 'p2pPeerCursors', 'p2pMeta', 'membershipAnchors', 'membershipEvaluationState', 'membershipRegistry', 'p2pRecordFrontiers', 'p2pBookingConflicts', 'outbox',
         'tombstones', 'workspaceEntities', 'bookings', 'bookingArchiveRecords', 'bookingArchiveManifests', 'resources', 'invoices', 'resourceGroups'],
     );
     const report: P2pApplyReport = {
@@ -1596,12 +1625,23 @@ class IndexedDbStore {
     let localNodeId = '';
 
     const validateMembershipAndCursor = (): void => {
-      if (!registryReady || !markerReady || !localNodeReady || membershipReady !== 3) return;
+      if (!registryReady || !markerReady || !localNodeReady || membershipReady !== 4) return;
       try {
         if (!storedRegistry || !marker?.value
           || marker.value.workspaceId !== batch.workspaceId
           || marker.value.establishmentId !== batch.establishmentId) { abort(); return; }
         validateDeviceRegistry(storedRegistry);
+        if (!membershipAnchor
+          || membershipAnchor.workspaceId !== batch.workspaceId
+          || membershipAnchor.establishmentId !== batch.establishmentId
+          || !membershipAnchor.workspaceIdBytes || !membershipAnchor.workspaceIdBytes.length
+          || !membershipAnchor.establishmentIdBytes || !membershipAnchor.establishmentIdBytes.length
+          || !membershipAnchor.ownerDeviceId || !membershipAnchor.ownerDeviceId.length
+          || !membershipAnchor.ownerPublicKey || membershipAnchor.ownerPublicKey.length !== 65
+          || new TextDecoder().decode(membershipAnchor.workspaceIdBytes) !== batch.workspaceId
+          || new TextDecoder().decode(membershipAnchor.establishmentIdBytes) !== batch.establishmentId) {
+          abort(); return;
+        }
         const peer = storedRegistry.devices.find((device) => device.deviceId === batch.peerId);
         const localDevice = storedRegistry.devices.find((device) => device.deviceId === localNodeId);
         if (storedRegistry.workspaceId !== batch.workspaceId
@@ -2096,12 +2136,17 @@ class IndexedDbStore {
       localNodeReady = true;
       validateMembershipAndCursor();
     };
+    membershipAnchorRequest.onsuccess = () => {
+      membershipAnchor = membershipAnchorRequest.result as typeof membershipAnchor;
+      membershipReady += 1; validateMembershipAndCursor();
+    };
     membershipStateRequest.onsuccess = () => { membershipState = membershipStateRequest.result as typeof membershipState; membershipReady += 1; validateMembershipAndCursor(); };
     localMembershipRequest.onsuccess = () => { localMembership = localMembershipRequest.result as typeof localMembership; membershipReady += 1; validateMembershipAndCursor(); };
     peerMembershipRequest.onsuccess = () => { peerMembership = peerMembershipRequest.result as typeof peerMembership; membershipReady += 1; validateMembershipAndCursor(); };
     registryRequest.onerror = abort;
     markerRequest.onerror = abort;
     localNodeRequest.onerror = abort;
+    membershipAnchorRequest.onerror = abort;
     membershipStateRequest.onerror = abort;
     localMembershipRequest.onerror = abort;
     peerMembershipRequest.onerror = abort;
