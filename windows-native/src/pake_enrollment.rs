@@ -5,8 +5,8 @@
 //! or future transport boundary. This module does not grant membership.
 
 use appointment_pake_core::{
-    compute_pake_transcript_hash, PakeContext, PakeInvite, PakeJoinerSession,
-    PakeVerifierSession, SessionKey, MAX_BINDING_CONTEXT_LENGTH,
+    compute_pake_transcript_hash, PakeContext, PakeInvite, PakeJoinerSession, PakeVerifierSession,
+    SessionKey, MAX_BINDING_CONTEXT_LENGTH,
 };
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -292,7 +292,10 @@ impl WindowsPakeEnrollment {
             .invites
             .get(invite_id)
             .ok_or_else(|| "PAKE invite is unknown or no longer active.".to_string())?;
-        let verifier_ttl = invite_entry.invite.remaining_lifetime().min(VERIFIER_SESSION_TTL);
+        let verifier_ttl = invite_entry
+            .invite
+            .remaining_lifetime()
+            .min(VERIFIER_SESSION_TTL);
         if verifier_ttl.is_zero() {
             return Err("PAKE invite is expired.".into());
         }
@@ -542,7 +545,10 @@ mod tests {
         let inviter_confirmation = inviter
             .finish_verifier(&first.session_id, &confirmation.confirm_p)
             .unwrap();
-        assert_eq!(confirmation.transcript_hash, inviter_confirmation.transcript_hash);
+        assert_eq!(
+            confirmation.transcript_hash,
+            inviter_confirmation.transcript_hash
+        );
 
         assert!(!inviter.release_verifier(&first.session_id));
         assert!(inviter
