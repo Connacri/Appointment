@@ -112,7 +112,7 @@ function fixture(evaluationGate?: () => Promise<void>) {
   };
   const ready = openDatabase().then((opened) => {
     db = opened;
-    const repository = new IndexedDbMembershipRepository(
+    const repository = new MembershipIndexedDbRepository(
       async (names, mode) => mode === 'readwrite'
         ? db.transaction(names, mode, { durability: 'strict' })
         : db.transaction(names, mode),

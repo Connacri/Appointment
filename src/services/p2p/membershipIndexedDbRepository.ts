@@ -16,7 +16,7 @@ const MAX_EVENTS = 4096;
 const MAX_PAGE_EVENTS = 500;
 const MAX_PAGE_BYTES = 4 * 1024 * 1024;
 const MAX_EVENT_BYTES = 32 * 1024;
-const ZERO_DIGEST = '0'.repeat(64);
+const ZERO_DIGEST = new Uint8Array(32);
 const STORES = [
   'membershipAnchors', 'membershipEvents', 'membershipRegistry',
   'membershipConflicts', 'membershipPeerCursors', 'membershipEvaluationState',
@@ -30,6 +30,8 @@ export type MembershipConflictKind = 'disputed_event' | 'actor_chain_fork' | 'ad
 export interface MembershipAnchorRecord {
   workspaceId: string;
   establishmentId: string;
+  workspaceIdBytes: Uint8Array;
+  establishmentIdBytes: Uint8Array;
   ownerDeviceId: Uint8Array;
   ownerPublicKey: Uint8Array;
   anchorSource: MembershipAnchorSource;
@@ -41,6 +43,7 @@ export interface MembershipEventRecord {
   eventId: string;
   actorDeviceId: string;
   actorSequence: string;
+  previousActorEventId: string | null;
   eventKind: number;
   canonicalEnvelope: Uint8Array;
   evaluationStatus: MembershipEventStatus;
@@ -72,7 +75,7 @@ export interface MembershipEvaluationStateRecord {
   workspaceId: string;
   establishmentId: string;
   revision: number;
-  frontierDigest: string;
+  frontierDigest: Uint8Array;
   recoveryPublicKey: Uint8Array | null;
   causalFrontier: Array<{ deviceId: Uint8Array; sequence: string }>;
   evaluatedAt: string;
@@ -160,6 +163,12 @@ function sequenceIndexKey(sequence: bigint): string {
   if (value.length > 20) throw new Error('Membership actor sequence exceeds the u64 bound.');
   return value.padStart(20, '0');
 }
+function sameAnchorRecord(a: MembershipAnchorRecord, b: MembershipAnchorRecord): boolean {
+  return equalBytes(a.workspaceIdBytes, b.workspaceIdBytes)
+    && equalBytes(a.establishmentIdBytes, b.establishmentIdBytes)
+    && equalBytes(a.ownerDeviceId, b.ownerDeviceId)
+    && equalBytes(a.ownerPublicKey, b.ownerPublicKey);
+}
 function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index]);
 }
@@ -245,7 +254,9 @@ export class MembershipIndexedDbRepository {
     const apply = () => {
       if (ready !== 4 || validationError) return;
       if (existingAnchor) {
-        if (!equalBytes(existingAnchor.ownerDeviceId, ownerDeviceId)
+        if (!equalBytes(existingAnchor.workspaceIdBytes, utf8(workspaceId))
+          || !equalBytes(existingAnchor.establishmentIdBytes, utf8(establishmentId))
+          || !equalBytes(existingAnchor.ownerDeviceId, ownerDeviceId)
           || !equalBytes(existingAnchor.ownerPublicKey, ownerPublicKey)) {
           abortWith(new Error('Trusted Genesis anchor already exists; authenticated recovery is required.'));
           return;
@@ -263,11 +274,12 @@ export class MembershipIndexedDbRepository {
       }
       const now = new Date().toISOString();
       anchorStore.add({
-        workspaceId, establishmentId, ownerDeviceId: new Uint8Array(ownerDeviceId),
+        workspaceId, establishmentId, workspaceIdBytes: utf8(workspaceId),
+        establishmentIdBytes: utf8(establishmentId), ownerDeviceId: new Uint8Array(ownerDeviceId),
         ownerPublicKey: new Uint8Array(ownerPublicKey), anchorSource: source, createdAt: now,
       } satisfies MembershipAnchorRecord);
       stateStore.add({
-        workspaceId, establishmentId, revision: 0, frontierDigest: ZERO_DIGEST,
+        workspaceId, establishmentId, revision: 0, frontierDigest: ZERO_DIGEST.slice(),
         recoveryPublicKey: null, causalFrontier: [], evaluatedAt: now,
       } satisfies MembershipEvaluationStateRecord);
     };
@@ -302,6 +314,7 @@ export class MembershipIndexedDbRepository {
       const id = toHex(metadata.eventId);
       const existing = snapshot.events.find((row) => row.eventId === id);
       if (existing && equalBytes(existing.canonicalEnvelope, canonicalEnvelope)) return reportZero();
+      if (!existing) this.assertNextLocalActorEvent(snapshot.events, localDeviceId, metadata);
 
       const newEvents: MembershipEventRecord[] = [];
       const newEquivocations: MembershipEventEquivocationRecord[] = [];
@@ -472,6 +485,11 @@ export class MembershipIndexedDbRepository {
       ]),
     );
     if (!anchor || !state) throw new Error('Trusted membership anchor or evaluation state is missing.');
+    if (!equalBytes((anchor as MembershipAnchorRecord).workspaceIdBytes, utf8(workspaceId))
+      || !equalBytes((anchor as MembershipAnchorRecord).establishmentIdBytes, utf8(establishmentId))
+      || (anchor as MembershipAnchorRecord).ownerPublicKey.length !== 65) {
+      throw new Error('Persisted trusted membership anchor scope or key is corrupt.');
+    }
     if (!Number.isSafeInteger((state as MembershipEvaluationStateRecord).revision)
       || (state as MembershipEvaluationStateRecord).revision < 0) {
       throw new Error('Persisted membership revision is corrupt.');
@@ -491,6 +509,27 @@ export class MembershipIndexedDbRepository {
     };
   }
 
+  private assertNextLocalActorEvent(
+    rows: readonly MembershipEventRecord[],
+    localDeviceId: Uint8Array,
+    metadata: MembershipEventMetadataWire,
+  ): void {
+    const actorId = toHex(localDeviceId);
+    const actorRows = rows.filter((row) => row.actorDeviceId === actorId)
+      .sort((a, b) => a.actorSequence.localeCompare(b.actorSequence));
+    for (let index = 1; index < actorRows.length; index += 1) {
+      if (actorRows[index - 1].actorSequence === actorRows[index].actorSequence) {
+        throw new Error('Local actor history already contains an actor-sequence fork.');
+      }
+    }
+    const last = actorRows.at(-1);
+    const expectedSequence = (last ? BigInt(last.actorSequence) : 0n) + 1n;
+    const actualPrevious = metadata.previousActorEventId ? toHex(metadata.previousActorEventId) : null;
+    if (metadata.actorSequence !== expectedSequence || actualPrevious !== (last?.eventId ?? null)) {
+      throw new Error('Local membership event does not extend the durable actor sequence and previous-event chain.');
+    }
+  }
+
   private async inspectEnvelope(workspaceId: string, establishmentId: string, envelope: Uint8Array) {
     if (!envelope.length || envelope.length > MAX_EVENT_BYTES) throw new Error('Membership envelope must contain 1–32768 bytes.');
     const metadata = await this.inspect(envelope);
@@ -508,7 +547,9 @@ export class MembershipIndexedDbRepository {
     return {
       workspaceId, establishmentId, eventId: toHex(metadata.eventId),
       actorDeviceId: toHex(metadata.actorDeviceId),
-      actorSequence: sequenceIndexKey(metadata.actorSequence), eventKind: metadata.kind,
+      actorSequence: sequenceIndexKey(metadata.actorSequence),
+      previousActorEventId: metadata.previousActorEventId ? toHex(metadata.previousActorEventId) : null,
+      eventKind: metadata.kind,
       canonicalEnvelope: new Uint8Array(envelope), evaluationStatus: 'pending',
       receivedFromPeer: peerId, receivedAt: new Date().toISOString(),
     };
@@ -521,7 +562,8 @@ export class MembershipIndexedDbRepository {
       );
       if (row.eventId !== toHex(metadata.eventId) || row.eventKind !== metadata.kind
         || row.actorSequence !== sequenceIndexKey(metadata.actorSequence)
-        || row.actorDeviceId !== toHex(metadata.actorDeviceId)) {
+        || row.actorDeviceId !== toHex(metadata.actorDeviceId)
+        || row.previousActorEventId !== (metadata.previousActorEventId ? toHex(metadata.previousActorEventId) : null)) {
         throw new Error('Persisted membership index metadata does not match its canonical envelope.');
       }
     }
@@ -564,7 +606,7 @@ export class MembershipIndexedDbRepository {
       return {
         eventRows, newEquivocations, registry: [], conflicts: [], clearConflicts: false, missingGenesis: false,
         state: { workspaceId: snapshot.anchor.workspaceId, establishmentId: snapshot.anchor.establishmentId,
-          revision, frontierDigest: ZERO_DIGEST, recoveryPublicKey: null, causalFrontier: [], evaluatedAt },
+          revision, frontierDigest: ZERO_DIGEST.slice(), recoveryPublicKey: null, causalFrontier: [], evaluatedAt },
         report: { ...reportZero(), pendingEvents: eventRows.filter((row) => row.evaluationStatus === 'pending').length,
           disputedEvents: disputedIds.size },
       };
@@ -574,8 +616,8 @@ export class MembershipIndexedDbRepository {
     try {
       evaluation = await this.evaluate({
         anchor: {
-          workspaceId: utf8(snapshot.anchor.workspaceId),
-          establishmentId: utf8(snapshot.anchor.establishmentId),
+          workspaceId: snapshot.anchor.workspaceIdBytes,
+          establishmentId: snapshot.anchor.establishmentIdBytes,
           ownerDeviceId: snapshot.anchor.ownerDeviceId,
           ownerPublicKey: snapshot.anchor.ownerPublicKey,
         },
@@ -616,7 +658,7 @@ export class MembershipIndexedDbRepository {
       eventRows, newEquivocations, registry, conflicts, clearConflicts: true, missingGenesis: false,
       state: {
         workspaceId: snapshot.anchor.workspaceId, establishmentId: snapshot.anchor.establishmentId,
-        revision, frontierDigest: toHex(projection.frontierDigest),
+        revision, frontierDigest: new Uint8Array(projection.frontierDigest),
         recoveryPublicKey: projection.recoveryPublicKey ? new Uint8Array(projection.recoveryPublicKey) : null,
         causalFrontier: projection.frontier.map((entry) => ({
           deviceId: fromHex(entry.deviceId), sequence: entry.sequence.toString(),
@@ -661,11 +703,7 @@ export class MembershipIndexedDbRepository {
         abortWith(new ConcurrentWriteError('Membership ledger changed during evaluation.'));
         return;
       }
-      if (!currentAnchor
-        || currentAnchor.workspaceId !== snapshot.anchor.workspaceId
-        || currentAnchor.establishmentId !== snapshot.anchor.establishmentId
-        || !equalBytes(currentAnchor.ownerDeviceId, snapshot.anchor.ownerDeviceId)
-        || !equalBytes(currentAnchor.ownerPublicKey, snapshot.anchor.ownerPublicKey)) {
+      if (!currentAnchor || !sameAnchorRecord(currentAnchor, snapshot.anchor)) {
         abortWith(new AnchorChangedError('Trusted membership anchor changed during evaluation.'));
         return;
       }
@@ -707,13 +745,13 @@ export class MembershipIndexedDbRepository {
       ready += 1;
       apply();
     };
-    stateRequest.onerror = () => abortWith(stateRequest.error ?? new Error('Membership revision read failed.'));
     anchorRequest.onsuccess = () => {
       currentAnchor = anchorRequest.result as MembershipAnchorRecord | undefined;
       ready += 1;
       apply();
     };
     anchorRequest.onerror = () => abortWith(anchorRequest.error ?? new Error('Membership anchor read failed.'));
+    stateRequest.onerror = () => abortWith(stateRequest.error ?? new Error('Membership revision read failed.'));
     if (cursorRequest) {
       cursorRequest.onsuccess = () => {
         currentCursor = (cursorRequest.result as { cursor?: number } | undefined)?.cursor ?? 0;
