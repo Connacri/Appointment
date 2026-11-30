@@ -321,6 +321,8 @@ export async function replicateP2pSession(
         workspaceId: session.workspaceId,
         establishmentId: session.establishmentId,
         peerId: session.peerId,
+        localMembershipDeviceId: session.localMembershipDeviceId,
+        peerMembershipDeviceId: session.peerMembershipDeviceId,
         membershipEpoch: session.membershipEpoch,
         peerPublicKeyFingerprint: session.publicKeyFingerprint,
         expectedCursor: page.expectedCursor,
