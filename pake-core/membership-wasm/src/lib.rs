@@ -574,6 +574,56 @@ mod tests {
     }
 
     #[test]
+    fn inspects_only_canonical_membership_event_metadata() {
+        let request = genesis_request();
+        let mut cursor = 10usize;
+        for _ in 0..3 {
+            let length = u16::from_be_bytes([request[cursor], request[cursor + 1]]) as usize;
+            cursor += 2 + length;
+        }
+        cursor += PUBLIC_KEY_LENGTH + 2;
+        let event_length = u32::from_be_bytes(
+            request[cursor..cursor + 4].try_into().unwrap(),
+        ) as usize;
+        let event_bytes = &request[cursor + 4..cursor + 4 + event_length];
+        let event = MembershipEvent::decode(event_bytes).unwrap();
+        let response = inspect_membership_event(event_bytes);
+
+        assert_eq!(&response[..8], RESPONSE_MAGIC);
+        assert_eq!(u16::from_be_bytes([response[8], response[9]]), ABI_VERSION);
+        assert_eq!(response[10], 0);
+        assert_eq!(&response[11..43], event.event_id());
+        assert_eq!(response[43], event.draft().kind as u8);
+
+        let mut offset = 44usize;
+        for expected in [
+            event.draft().workspace_id.as_slice(),
+            event.draft().establishment_id.as_slice(),
+            event.draft().actor_device_id.as_slice(),
+        ] {
+            let length = u16::from_be_bytes([response[offset], response[offset + 1]]) as usize;
+            offset += 2;
+            assert_eq!(&response[offset..offset + length], expected);
+            offset += length;
+        }
+        assert_eq!(
+            u64::from_be_bytes(response[offset..offset + 8].try_into().unwrap()),
+            event.draft().actor_sequence,
+        );
+        offset += 8;
+        assert_eq!(response[offset], 0);
+        assert_eq!(offset + 1, response.len());
+    }
+
+    #[test]
+    fn rejects_non_event_bytes_during_metadata_inspection() {
+        let response = inspect_membership_event(&[0, 1, 2]);
+        assert_eq!(&response[..8], RESPONSE_MAGIC);
+        assert_eq!(response[10], 1);
+        assert_eq!(u16::from_be_bytes([response[11], response[12]]), 5);
+    }
+
+    #[test]
     fn rejects_unsupported_versions_and_trailing_bytes() {
         let mut request = genesis_request();
         request[8..10].copy_from_slice(&2u16.to_be_bytes());
