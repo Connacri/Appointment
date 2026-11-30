@@ -102,7 +102,10 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 fn status(operation: &str, code: SecurityStatus) -> String {
-    format!("{operation} failed (Windows CNG status 0x{:08X}).", code as u32)
+    format!(
+        "{operation} failed (Windows CNG status 0x{:08X}).",
+        code as u32
+    )
 }
 
 fn open_provider() -> Result<Provider, String> {
@@ -110,7 +113,10 @@ fn open_provider() -> Result<Provider, String> {
     let mut provider = 0;
     let result = unsafe { NCryptOpenStorageProvider(&mut provider, name.as_ptr(), 0) };
     if result != 0 {
-        return Err(status("Opening the Windows CNG key storage provider", result));
+        return Err(status(
+            "Opening the Windows CNG key storage provider",
+            result,
+        ));
     }
     if provider == 0 {
         return Err("Windows CNG returned an empty provider handle.".into());
@@ -118,7 +124,11 @@ fn open_provider() -> Result<Provider, String> {
     Ok(Provider(provider))
 }
 
-fn scope_key_name(workspace_id: &str, establishment_id: &str, device_id: &str) -> Result<String, String> {
+fn scope_key_name(
+    workspace_id: &str,
+    establishment_id: &str,
+    device_id: &str,
+) -> Result<String, String> {
     let workspace = workspace_id.as_bytes();
     let establishment = establishment_id.as_bytes();
     let device = device_id.as_bytes();
@@ -151,9 +161,7 @@ fn scope_key_name(workspace_id: &str, establishment_id: &str, device_id: &str) -
 fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String> {
     let key_name_wide = wide(key_name);
     let mut key = 0;
-    let opened = unsafe {
-        NCryptOpenKey(provider.0, &mut key, key_name_wide.as_ptr(), 0, 0)
-    };
+    let opened = unsafe { NCryptOpenKey(provider.0, &mut key, key_name_wide.as_ptr(), 0, 0) };
     if opened == 0 {
         if key == 0 {
             return Err("Windows CNG returned an empty membership key handle.".into());
@@ -176,11 +184,12 @@ fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String
         )
     };
     if created == NTE_EXISTS {
-        let reopened = unsafe {
-            NCryptOpenKey(provider.0, &mut key, key_name_wide.as_ptr(), 0, 0)
-        };
+        let reopened = unsafe { NCryptOpenKey(provider.0, &mut key, key_name_wide.as_ptr(), 0, 0) };
         if reopened != 0 {
-            return Err(status("Reopening a concurrently created membership key", reopened));
+            return Err(status(
+                "Reopening a concurrently created membership key",
+                reopened,
+            ));
         }
         if key == 0 {
             return Err("Windows CNG returned an empty concurrently created key handle.".into());
@@ -188,7 +197,10 @@ fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String
         return Ok(Key(key));
     }
     if created != 0 {
-        return Err(status("Creating the Windows membership signing key", created));
+        return Err(status(
+            "Creating the Windows membership signing key",
+            created,
+        ));
     }
     if key == 0 {
         return Err("Windows CNG returned an empty newly-created key handle.".into());
@@ -213,7 +225,10 @@ fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String
                 NCryptFreeObject(key);
             }
         }
-        return Err(status("Disabling membership private-key export", property_status));
+        return Err(status(
+            "Disabling membership private-key export",
+            property_status,
+        ));
     }
 
     let finalized = unsafe { NCryptFinalizeKey(key, 0) };
@@ -224,7 +239,10 @@ fn open_or_create_key(provider: &Provider, key_name: &str) -> Result<Key, String
                 NCryptFreeObject(key);
             }
         }
-        return Err(status("Finalizing the Windows membership signing key", finalized));
+        return Err(status(
+            "Finalizing the Windows membership signing key",
+            finalized,
+        ));
     }
     Ok(Key(key))
 }
@@ -246,7 +264,10 @@ fn public_point(key: &Key) -> Result<[u8; 65], String> {
         )
     };
     if result != 0 {
-        return Err(status("Exporting the Windows membership public key", result));
+        return Err(status(
+            "Exporting the Windows membership public key",
+            result,
+        ));
     }
     if written as usize != blob.len()
         || u32::from_le_bytes(blob[0..4].try_into().unwrap()) != BCRYPT_ECDSA_PUBLIC_P256_MAGIC
@@ -307,7 +328,10 @@ pub fn sign_membership_bytes(
     };
     if result != 0 {
         raw_signature.fill(0);
-        return Err(status("Signing the membership event with Windows CNG", result));
+        return Err(status(
+            "Signing the membership event with Windows CNG",
+            result,
+        ));
     }
     if written != raw_signature.len() as u32 {
         raw_signature.fill(0);
@@ -333,15 +357,18 @@ mod tests {
     #[test]
     fn cng_key_is_stable_scoped_and_signatures_verify_as_membership_p256() {
         let scope = format!("membership-provider-test-{}", uuid::Uuid::new_v4());
-        let public_key = get_or_create_membership_public_key("workspace", &scope, "device-A").unwrap();
-        let reopened = get_or_create_membership_public_key("workspace", &scope, "device-A").unwrap();
+        let public_key =
+            get_or_create_membership_public_key("workspace", &scope, "device-A").unwrap();
+        let reopened =
+            get_or_create_membership_public_key("workspace", &scope, "device-A").unwrap();
         assert_eq!(public_key, reopened);
 
-        let signature = sign_membership_bytes("workspace", &scope, "device-A", b"appointment-membership-vector-v1")
-            .unwrap();
+        let signature =
+            sign_membership_bytes("workspace", &scope, "device-A", b"appointment-membership-vector-v1")
+                .unwrap();
         let verifying_key = VerifyingKey::from_sec1_bytes(&public_key).unwrap();
         let parsed = Signature::from_slice(&signature).unwrap();
-        assert!(parsed.normalize_s().to_bytes() == parsed.to_bytes());
+        assert_eq!(parsed.normalize_s().to_bytes(), parsed.to_bytes());
         verifying_key
             .verify(b"appointment-membership-vector-v1", &parsed)
             .unwrap();
@@ -350,7 +377,8 @@ mod tests {
         let other_public_key =
             get_or_create_membership_public_key("workspace", &other_scope, "device-A").unwrap();
         assert_ne!(public_key, other_public_key);
-        let other_device_key = get_or_create_membership_public_key("workspace", &scope, "device-B").unwrap();
+        let other_device_key =
+            get_or_create_membership_public_key("workspace", &scope, "device-B").unwrap();
         assert_ne!(public_key, other_device_key);
     }
 
@@ -359,12 +387,9 @@ mod tests {
         assert!(get_or_create_membership_public_key("", "hotel", "device").is_err());
         assert!(get_or_create_membership_public_key("workspace", "hotel", "").is_err());
         assert!(sign_membership_bytes("workspace", "hotel", "device", &[]).is_err());
-        assert!(sign_membership_bytes(
-            "workspace",
-            "hotel",
-            "device",
-            &vec![0u8; MAX_SIGNING_BYTES + 1]
-        )
-        .is_err());
+        assert!(
+            sign_membership_bytes("workspace", "hotel", "device", &vec![0u8; MAX_SIGNING_BYTES + 1])
+                .is_err()
+        );
     }
 }
