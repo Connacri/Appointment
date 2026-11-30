@@ -152,7 +152,7 @@ test('revalidates the live cryptographic channel before every replication page',
   await replicateP2pSession({
     session, repository: repository(), transport: wire, authorizePeer,
   });
-  assert.equal(bindingChecks, 3);
+  assert.equal(bindingChecks, 4);
 });
 
 test('rejects a revoked or mismatched peer before touching replication storage', async () => {
