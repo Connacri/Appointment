@@ -192,7 +192,7 @@ export interface OutboxSummary {
 class IndexedDbStore {
   // Preserve the legacy database identifier so existing browser data remains accessible.
   private dbName = 'OmniBook_ObjectBox_Store';
-  private dbVersion = 17;
+  private dbVersion = 18;
   private idb: IDBDatabase | null = null;
   private isInitialized = false;
   private syncState: IndexedDbSyncState = typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'synced';
@@ -432,6 +432,77 @@ class IndexedDbStore {
           const conflicts = db.createObjectStore('p2pBookingConflicts', { keyPath: 'id' });
           conflicts.createIndex('workspaceStatus', ['workspaceId', 'status'], { unique: false });
           conflicts.createIndex('workspaceDetectedAt', ['workspaceId', 'detectedAt'], { unique: false });
+        }
+
+        // v18: establishment-scoped signed membership ledger. These stores are
+        // additive and intentionally separate trusted anchors from replicated
+        // envelopes and rebuildable projections. Private keys and PAKE material
+        // must never be persisted in IndexedDB.
+        if (!db.objectStoreNames.contains('membershipAnchors')) {
+          db.createObjectStore('membershipAnchors', {
+            keyPath: ['workspaceId', 'establishmentId'],
+          });
+        }
+        if (!db.objectStoreNames.contains('membershipEvents')) {
+          const membershipEvents = db.createObjectStore('membershipEvents', {
+            keyPath: ['workspaceId', 'establishmentId', 'eventId'],
+          });
+          membershipEvents.createIndex(
+            'workspaceActorSequence',
+            ['workspaceId', 'establishmentId', 'actorDeviceId', 'actorSequence'],
+            { unique: true },
+          );
+          membershipEvents.createIndex(
+            'workspaceStatus',
+            ['workspaceId', 'establishmentId', 'evaluationStatus'],
+            { unique: false },
+          );
+        }
+        if (!db.objectStoreNames.contains('membershipRegistry')) {
+          const membershipRegistry = db.createObjectStore('membershipRegistry', {
+            keyPath: ['workspaceId', 'establishmentId', 'deviceId'],
+          });
+          membershipRegistry.createIndex(
+            'workspaceDevice',
+            ['workspaceId', 'establishmentId', 'deviceId'],
+            { unique: true },
+          );
+          membershipRegistry.createIndex(
+            'workspaceStatus',
+            ['workspaceId', 'establishmentId', 'status'],
+            { unique: false },
+          );
+        }
+        if (!db.objectStoreNames.contains('membershipConflicts')) {
+          const membershipConflicts = db.createObjectStore('membershipConflicts', {
+            keyPath: ['workspaceId', 'establishmentId', 'conflictId'],
+          });
+          membershipConflicts.createIndex(
+            'workspaceStatus',
+            ['workspaceId', 'establishmentId', 'status'],
+            { unique: false },
+          );
+        }
+        if (!db.objectStoreNames.contains('membershipPeerCursors')) {
+          db.createObjectStore('membershipPeerCursors', {
+            keyPath: ['workspaceId', 'establishmentId', 'peerId'],
+          });
+        }
+        if (!db.objectStoreNames.contains('membershipEvaluationState')) {
+          db.createObjectStore('membershipEvaluationState', {
+            keyPath: ['workspaceId', 'establishmentId'],
+          });
+        }
+        if (!db.objectStoreNames.contains('membershipEventEquivocations')) {
+          const equivocations = db.createObjectStore('membershipEventEquivocations', {
+            keyPath: 'evidenceId',
+            autoIncrement: true,
+          });
+          equivocations.createIndex(
+            'workspaceEvent',
+            ['workspaceId', 'establishmentId', 'eventId'],
+            { unique: false },
+          );
         }
         if (e.oldVersion > 0 && e.oldVersion < 11 && db.objectStoreNames.contains('p2pEvents')) {
           const upgradeTx = (e.target as IDBOpenDBRequest).transaction;
