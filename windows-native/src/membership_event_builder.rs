@@ -6,7 +6,7 @@
 
 use appointment_pake_core::{
     membership_admin_set_digest, MembershipEvent, MembershipEventDraft, MembershipEventKind,
-    MembershipSignature, TrustedMembershipKey, MEMBERSHIP_PUBLIC_KEY_LENGTH,
+    MembershipSignature, TrustedMembershipKey,
 };
 
 use crate::membership_keys::{get_membership_public_key, sign_membership_bytes};
@@ -111,6 +111,7 @@ mod tests {
     use super::*;
     use appointment_pake_core::{
         MembershipRole, TrustedGenesisAnchor, MEMBERSHIP_CAPABILITY_P2P_EVENTS,
+        MEMBERSHIP_PUBLIC_KEY_LENGTH,
     };
     use crate::membership_keys::provision_membership_key;
 
