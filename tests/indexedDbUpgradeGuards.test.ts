@@ -43,7 +43,7 @@ test('v18 creates the complete establishment-scoped membership ledger additively
       new RegExp(`!db\\.objectStoreNames\\.contains('${store}')`),
     );
   }
-  assert.match(dbSource, /keyPath: \\['workspaceId', 'establishmentId', 'eventId'\\]/);
+  assert.ok(dbSource.includes("keyPath: ['workspaceId', 'establishmentId', 'eventId']"));
   assert.match(dbSource, /workspaceActorSequence/);
   assert.match(dbSource, /workspaceEvent/);
   assert.match(dbSource, /Private keys and PAKE material/);
