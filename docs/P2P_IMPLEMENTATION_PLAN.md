@@ -56,6 +56,12 @@ The following are repository implementations, not production-readiness claims:
 8. The shared Rust `pake-core` implements canonical signed membership-event encoding/decoding, P-256 signature verification, admin-set digest checks, quorum/recovery proofs, an external trusted Genesis anchor, a bounded structural DAG analyzer and a pure deterministic historical membership evaluator. It is still not a production membership service.
 9. Windows links the shared PAKE core and has a partial durable SQLite membership repository. PR #40 adds the IndexedDB membership repository (trusted anchor, inbound pages, local signed append, event/equivocation log, projections and cursors), Rust/WASM evaluator ABI, lazy browser loader and strict TypeScript codec/adapter. Windows CNG is integrated into a native signed-event builder; Android Keystore is integrated through the TypeScript signer orchestration. Local append now requires an accepted Rust evaluation. Browser/WebView runtime conformance, native repository parity, real establishment bootstrap, PAKE-bound admission and user-facing enrollment orchestration remain incomplete.
 
+## Mandatory physical acceptance gate
+
+The execution matrix is maintained in [P2P_PHYSICAL_ACCEPTANCE.md](P2P_PHYSICAL_ACCEPTANCE.md). It is deliberately marked NOT RUN until evidence is collected from actual Windows and Android hardware. Required platform combinations are Windows↔Windows, Windows inviter↔Android joiner, Android inviter↔Windows joiner and Android↔Android. The matrix includes PIN/admission negatives, authenticated-channel key binding, page/ACK replay, revocation during open sessions, network partitions, crash/restart, anti-entropy, and PMS reservation/stock invariants.
+
+Do not count CI, emulators, a successful APK build or simulated transports as physical acceptance. The exact release candidate commit and signing identity must be tested. Every test requires sanitized evidence from both endpoints. No waiver is permitted for unresolved critical/high security findings. Until the full matrix and independent review pass, keep production `SINGLE_DEVICE` and PR #44 draft/unmerged.
+
 ## Critical gaps — do not mark production-ready
 
 - The Rust PAKE core is linked into the Windows native executable and Android JNI/Capacitor bridge. The missing layer is app-level orchestration from LAN discovery and inviter approval through PAKE, signed admission and durable activation.
