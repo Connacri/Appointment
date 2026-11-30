@@ -181,3 +181,30 @@ test('does not supersede a conflict when one booking frontier is unavailable', (
   assert.ok(conflict);
   assert.equal(isBookingConflictSuperseded(conflict, [a]), false);
 });
+
+
+test('partitions large conflict scans by workspace and resource', () => {
+  const events = Array.from({ length: 1200 }, (_, index) =>
+    bookingEvent(`node-resource-${index}`, `booking-resource-${index}`, {
+      resourceId: `room-${index}`,
+      startDate: '2030-01-01',
+      endDate: '2030-01-03',
+    }),
+  );
+
+  assert.equal(detectP2pBookingConflicts(events).length, 0);
+});
+
+test('prunes expired intervals during a large same-room scan', () => {
+  const firstDay = Date.UTC(2030, 0, 1);
+  const events = Array.from({ length: 1200 }, (_, index) => {
+    const startDate = new Date(firstDay + index * 86_400_000).toISOString().slice(0, 10);
+    const endDate = new Date(firstDay + (index + 1) * 86_400_000).toISOString().slice(0, 10);
+    return bookingEvent(`node-sequential-${index}`, `booking-sequential-${index}`, {
+      startDate,
+      endDate,
+    });
+  });
+
+  assert.equal(detectP2pBookingConflicts(events).length, 0);
+});
