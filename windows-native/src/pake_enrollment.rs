@@ -494,21 +494,26 @@ mod tests {
                 &verifier_hello.confirm_v,
             )
             .unwrap();
-        let inviter_key_id = inviter
+        let inviter_confirmation = inviter
             .finish_verifier(&verifier_hello.session_id, &join_confirmation.confirm_p)
             .unwrap();
+        assert_eq!(join_confirmation.transcript_hash, inviter_confirmation.transcript_hash);
 
         let joiner_key = joiner
             .take_session_key(&join_confirmation.session_key_id)
             .unwrap();
-        let inviter_key = inviter.take_session_key(&inviter_key_id).unwrap();
+        let inviter_key = inviter
+            .take_session_key(&inviter_confirmation.session_key_id)
+            .unwrap();
         let joiner_psk = joiner_key.derive_noise_psk().unwrap();
         let inviter_psk = inviter_key.derive_noise_psk().unwrap();
         assert_eq!(&*joiner_psk, &*inviter_psk);
         assert!(joiner
             .take_session_key(&join_confirmation.session_key_id)
             .is_none());
-        assert!(inviter.take_session_key(&inviter_key_id).is_none());
+        assert!(inviter
+            .take_session_key(&inviter_confirmation.session_key_id)
+            .is_none());
     }
 
     #[test]
@@ -534,9 +539,10 @@ mod tests {
         let confirmation = joiner
             .finish_join(&joiner_hello.session_id, &first.share_v, &first.confirm_v)
             .unwrap();
-        inviter
+        let inviter_confirmation = inviter
             .finish_verifier(&first.session_id, &confirmation.confirm_p)
             .unwrap();
+        assert_eq!(confirmation.transcript_hash, inviter_confirmation.transcript_hash);
 
         assert!(!inviter.release_verifier(&first.session_id));
         assert!(inviter
