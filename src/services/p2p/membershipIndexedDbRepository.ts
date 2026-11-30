@@ -136,6 +136,16 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
     request.onerror = () => reject(request.error ?? new Error('IndexedDB membership request failed.'));
   });
 }
+async function awaitTransaction<T>(completion: Promise<void>, work: Promise<T>): Promise<T> {
+  try {
+    const value = await work;
+    await completion;
+    return value;
+  } catch (error) {
+    await completion.catch(() => undefined);
+    throw error;
+  }
+}
 function utf8(value: string): Uint8Array { return new TextEncoder().encode(value); }
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -399,8 +409,9 @@ export class MembershipIndexedDbRepository {
     const completion = waitForTransactionCompletion(tx, 'getMembershipSnapshot');
     const anchorRequest = tx.objectStore('membershipAnchors').get([workspaceId, establishmentId]);
     const stateRequest = tx.objectStore('membershipEvaluationState').get([workspaceId, establishmentId]);
-    const [anchor, state] = await Promise.all([requestResult(anchorRequest), requestResult(stateRequest)]);
-    await completion;
+    const [anchor, state] = await awaitTransaction(completion,
+      Promise.all([requestResult(anchorRequest), requestResult(stateRequest)]),
+    );
     if (!anchor || !state) throw new Error('Trusted membership snapshot is incomplete.');
     return { anchor: anchor as MembershipAnchorRecord, evaluationState: state as MembershipEvaluationStateRecord };
   }
@@ -410,10 +421,9 @@ export class MembershipIndexedDbRepository {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EVENTS) throw new Error('Invalid registry page limit.');
     const tx = await this.createTransaction(['membershipRegistry'], 'readonly');
     const completion = waitForTransactionCompletion(tx, 'listMembershipRegistry');
-    const rows = await requestResult(
+    const rows = await awaitTransaction(completion, requestResult(
       tx.objectStore('membershipRegistry').getAll(range(workspaceId, establishmentId), limit),
-    ) as MembershipRegistryRecord[];
-    await completion;
+    )) as MembershipRegistryRecord[];
     return rows;
   }
 
@@ -422,10 +432,9 @@ export class MembershipIndexedDbRepository {
     if (!peerId.trim() || utf8(peerId).length > 256) throw new Error('Invalid membership peer ID.');
     const tx = await this.createTransaction(['membershipPeerCursors'], 'readonly');
     const completion = waitForTransactionCompletion(tx, 'getMembershipPeerCursor');
-    const row = await requestResult(
+    const row = await awaitTransaction(completion, requestResult(
       tx.objectStore('membershipPeerCursors').get([workspaceId, establishmentId, peerId]),
-    ) as { cursor?: number } | undefined;
-    await completion;
+    )) as { cursor?: number } | undefined;
     return row?.cursor ?? 0;
   }
 
@@ -433,8 +442,9 @@ export class MembershipIndexedDbRepository {
     validateScope(workspaceId, establishmentId);
     const tx = await this.createTransaction(['membershipEvents'], 'readonly');
     const completion = waitForTransactionCompletion(tx, 'countMembershipEvents');
-    const count = await requestResult(tx.objectStore('membershipEvents').count(range(workspaceId, establishmentId)));
-    await completion;
+    const count = await awaitTransaction(completion,
+      requestResult(tx.objectStore('membershipEvents').count(range(workspaceId, establishmentId))),
+    );
     return count;
   }
 
@@ -454,11 +464,12 @@ export class MembershipIndexedDbRepository {
     const cursorRequest = peerId
       ? tx.objectStore('membershipPeerCursors').get([workspaceId, establishmentId, peerId])
       : undefined;
-    const [anchor, state, events, equivocations, cursor] = await Promise.all([
-      requestResult(anchorRequest), requestResult(stateRequest), requestResult(eventsRequest),
-      requestResult(equivocationsRequest), cursorRequest ? requestResult(cursorRequest) : Promise.resolve(undefined),
-    ]);
-    await completion;
+    const [anchor, state, events, equivocations, cursor] = await awaitTransaction(completion,
+      Promise.all([
+        requestResult(anchorRequest), requestResult(stateRequest), requestResult(eventsRequest),
+        requestResult(equivocationsRequest), cursorRequest ? requestResult(cursorRequest) : Promise.resolve(undefined),
+      ]),
+    );
     if (!anchor || !state) throw new Error('Trusted membership anchor or evaluation state is missing.');
     if (!Number.isSafeInteger((state as MembershipEvaluationStateRecord).revision)
       || (state as MembershipEvaluationStateRecord).revision < 0) {
