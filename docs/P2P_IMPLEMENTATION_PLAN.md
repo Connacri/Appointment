@@ -761,6 +761,7 @@ Implemented on `feature/p2p-indexeddb-membership-v18`:
 - Rust/WASM `inspect_membership_event` export. It decodes one bounded event envelope, requires `MembershipEvent::encode()` to succeed (therefore requiring signed-envelope shape and recovery proof where required), and checks byte-for-byte canonical encoding before returning event ID, kind, workspace/establishment scope, actor, sequence and previous actor event ID.
 - Strict TypeScript response decoder and lazy WASM adapter. The metadata API is explicitly not an authorization API; full historical authorization remains in `evaluate_membership`.
 - Rust and TypeScript unit tests cover canonical signed metadata, unsigned-envelope rejection, malformed responses, invalid event kinds and presence flags.
+- Added `membershipProjection.ts`, a pure deterministic mapper for Rust-produced event statuses, registry rows, conflict records, causal frontier and recovery key. Unknown event IDs default to pending; the mapper contains no authorization logic. Unit tests cover stable ordering and copied byte buffers.
 
 Not yet verified:
 - CI has not returned runs for the latest commits; local Rust/TypeScript test execution was not available in this workflow.
