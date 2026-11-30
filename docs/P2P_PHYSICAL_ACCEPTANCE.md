@@ -118,7 +118,21 @@ All of the following are mandatory:
 
 Until then: keep production `SINGLE_DEVICE`; keep PR #44 draft/unmerged; do not advertise multi-device replication as available.
 
-## 9. Execution log
+## 9. CI build evidence (not physical acceptance)
+
+The following build is retained only as a reproducible candidate artifact. It does not satisfy any hardware, interoperability, security or business-invariant test above.
+
+- Workflow: [Android Native (Capacitor), run 428](https://github.com/Connacri/Appointment/actions/runs/46533255903)
+- Quality workflow: [Quality Checks, run 2004](https://github.com/Connacri/Appointment/actions/runs/46533256018)
+- Candidate commit: `6a1ffe274db74960813faa4031beff942581853f`
+- Artifact: `appointment-android-debug.zip` (contains `app-debug.apk`)
+- ZIP SHA-256: `f156496ff337f662a782d4a5c23be0ce5b42538cf3d168487902cc4689ea5a67`
+- APK SHA-256: `9e6b10b55af438311bc7c4fc5b658f45ae29f7088d237ae91e90a9b16ed70090`
+- Artifact ID: `15431789855`; expires 2026-12-14T23:08:02Z.
+
+The workflow completed successfully, including TypeScript production build, Capacitor sync, Android unit tests, debug APK compilation and artifact upload. This is a debug artifact, not a signed release candidate. It has not been installed or exercised on a physical Android device and must not be used as evidence for HW-01..HW-04.
+
+## 10. Execution log
 
 No physical acceptance runs have been supplied or completed as of this document's creation.
 
