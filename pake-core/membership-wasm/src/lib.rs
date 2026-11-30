@@ -434,7 +434,7 @@ pub fn inspect_membership_event(input: &[u8]) -> Vec<u8> {
         }
     };
     match event.encode() {
-        Ok(bytes) if bytes.as_slice() == input => bytes,
+        Ok(bytes) if bytes.as_slice() == input => {},
         Ok(_) => {
             let mut response = Writer::new(1).expect("fixed response header is bounded");
             response.u16(6).expect("fixed error code is bounded");
