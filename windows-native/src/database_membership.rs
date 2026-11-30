@@ -796,9 +796,10 @@ impl PmsDatabase {
     /// Append one locally signed membership event without advancing a peer cursor.
     ///
     /// The platform signer must keep private keys outside this repository and pass
-    /// only a canonical signed envelope. Rejected local events are rolled back;
-    /// valid but causally pending/disputed events are retained for deterministic
-    /// reconciliation. A same-ID/different-envelope delivery freezes membership.
+    /// only a canonical signed envelope. Local events must be accepted by the
+    /// historical evaluator or the transaction is rolled back. Exact replays are
+    /// idempotent only for already accepted events. A same-ID/different-envelope
+    /// delivery preserves equivocation evidence and freezes membership.
     pub fn append_local_membership_event(
         &mut self,
         workspace: &str,
@@ -862,21 +863,32 @@ impl PmsDatabase {
         .map_err(|error| format!("Persisted membership anchor is invalid: {error:?}"))?;
 
         let mut events = Vec::<MembershipEvent>::new();
-        let mut envelopes = BTreeMap::<[u8; 32], Vec<u8>>::new();
+        let mut envelopes = BTreeMap::<[u8; 32], (Vec<u8>, String)>::new();
         {
             let mut query = tx
                 .prepare(
-                    "SELECT event_id,canonical_envelope FROM membership_events
+                    "SELECT event_id,canonical_envelope,evaluation_status FROM membership_events
                      WHERE workspace_id=?1 AND establishment_id=?2",
                 )
                 .map_err(|error| error.to_string())?;
             let rows = query
                 .query_map(params![workspace, establishment], |row| {
-                    Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+                    Ok((
+                        row.get::<_, Vec<u8>>(0)?,
+                        row.get::<_, Vec<u8>>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
                 })
                 .map_err(|error| error.to_string())?;
             for row in rows {
-                let (raw_id, existing_wire) = row.map_err(|error| error.to_string())?;
+                let (raw_id, existing_wire, stored_status) =
+                    row.map_err(|error| error.to_string())?;
+                if !matches!(
+                    stored_status.as_str(),
+                    "accepted" | "pending" | "disputed" | "rejected"
+                ) {
+                    return Err("Persisted membership event status is corrupt.".into());
+                }
                 let id: [u8; 32] = raw_id
                     .try_into()
                     .map_err(|_| "Persisted membership event ID is corrupt.".to_string())?;
@@ -889,7 +901,7 @@ impl PmsDatabase {
                 {
                     return Err("Persisted membership event scope or ID mismatch.".into());
                 }
-                envelopes.insert(id, existing_wire);
+                envelopes.insert(id, (existing_wire, stored_status));
                 events.push(existing);
             }
         }
@@ -898,8 +910,13 @@ impl PmsDatabase {
         let envelope = event
             .canonical_envelope_bytes()
             .map_err(|error| format!("{error:?}"))?;
-        if let Some(previous) = envelopes.get(&id) {
+        if let Some((previous, stored_status)) = envelopes.get(&id) {
             if previous == &envelope {
+                if stored_status != "accepted" {
+                    return Err(format!(
+                        "Existing local membership event is not accepted by historical authorization; stored status is {stored_status}."
+                    ));
+                }
                 return Ok(MembershipApplyReport::default());
             }
             tx.execute(
@@ -949,6 +966,18 @@ impl PmsDatabase {
             return Err(format!(
                 "Local membership event rejected by historical authorization: {:?}.",
                 rejected.reason
+            ));
+        }
+        if !evaluated.accepted_event_ids.contains(&id) {
+            let status = if evaluated.pending_events.iter().any(|item| item.event_id == id) {
+                "pending"
+            } else if evaluated.disputed_events.iter().any(|item| item.event_id == id) {
+                "disputed"
+            } else {
+                "not accepted"
+            };
+            return Err(format!(
+                "Local membership event must be accepted by historical authorization; received {status}."
             ));
         }
         let mut report = persist_projection(&tx, workspace, establishment, &events, &evaluated)?;
