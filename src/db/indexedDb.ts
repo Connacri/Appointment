@@ -2124,6 +2124,35 @@ class IndexedDbStore {
    * Use strict durability for every business/Outbox/P2P write transaction.
    * Fail closed instead of silently falling back to relaxed durability.
    */
+  /**
+   * Create a transaction limited to the signed membership-ledger stores.
+   * Writes always use strict durability; the localStorage fallback is rejected.
+   */
+  public async createMembershipTransaction(
+    storeNames: string[],
+    mode: 'readonly' | 'readwrite',
+  ): Promise<IDBTransaction> {
+    await this.openStore();
+    if (!this.idb) {
+      throw new Error('Signed membership requires durable IndexedDB; fallback storage is unsafe.');
+    }
+    const allowed = new Set([
+      'membershipAnchors', 'membershipEvents', 'membershipRegistry',
+      'membershipConflicts', 'membershipPeerCursors', 'membershipEvaluationState',
+      'membershipEventEquivocations',
+    ]);
+    if (
+      storeNames.length === 0
+      || new Set(storeNames).size !== storeNames.length
+      || storeNames.some((name) => !allowed.has(name))
+    ) {
+      throw new Error('Membership transaction requested an invalid object-store set.');
+    }
+    return mode === 'readwrite'
+      ? this.createStrictTransaction(storeNames)
+      : this.idb.transaction(storeNames, 'readonly');
+  }
+
   private createStrictTransaction(storeNames: string[]): IDBTransaction {
     if (!this.idb) throw new Error('Strict durable transaction requires IndexedDB.');
     try {
