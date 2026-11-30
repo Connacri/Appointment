@@ -21,6 +21,7 @@ const session: AuthenticatedP2pSession = {
   membershipEpoch: 4,
   localPublicKeyFingerprint: 'c'.repeat(64),
   publicKeyFingerprint: 'a'.repeat(64),
+  channelTranscriptHash: 'b'.repeat(64),
 };
 
 const authorization: P2pPeerAuthorization = {
