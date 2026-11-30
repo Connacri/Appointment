@@ -507,3 +507,11 @@ Safety remains unchanged: `SINGLE_DEVICE` by default; no production multi-device
 - Recorded all 20 stores in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md). A migration must preserve Outbox, tombstones, P2P event history, clocks, peer cursors, frontiers, transport queue, ACKs, booking conflicts and archives—not only bookings/resources/invoices.
 - The current IndexedDB schema does not yet contain the signed membership-ledger persistence stores; this remains a separate P2P workstream and must not be conflated with migration of the existing business event log.
 - The source inventory is complete for literal `createObjectStore` declarations in the adapter. Runtime device storage location, origin and a lossless export/import are still unverified. No data migration or database code has been changed.
+
+
+### 2026-11-30 — Android Keystore membership signer
+
+- Added native Capacitor `MembershipKeyPlugin` with an establishment-scoped Android Keystore P-256 signing key. It returns a 65-byte uncompressed SEC1 public key and 64-byte low-S IEEE-P1363 signatures only; private key bytes never cross the native boundary.
+- Added strict DER-to-P1363 conversion, curve/scope validation, bounded signing input, deterministic alias derivation and unit tests. Android Native CI now runs `testDebugUnitTest` before APK compilation.
+- The plugin is a provider primitive, not an admission workflow. It is not yet connected to the membership repository or PAKE admission sequence. Android hardware backing is not guaranteed by the API and is not claimed.
+- Still missing: Windows CNG/DPAPI and WebCrypto providers, shared cross-platform signature vectors, Android Keystore device instrumentation, recovery/lost-key flow, signed admission orchestration and independent cryptographic review. Keep `SINGLE_DEVICE`.
