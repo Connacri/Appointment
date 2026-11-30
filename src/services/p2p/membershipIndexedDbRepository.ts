@@ -333,8 +333,12 @@ export class MembershipIndexedDbRepository {
       if (plan.missingGenesis) throw new Error('Local membership append requires a complete trusted Genesis history.');
       if (existing) plan.report = { ...reportZero(), disputedEvents: 1 };
       else {
-        if (plan.eventRows.find((row) => row.eventId === id)?.evaluationStatus === 'rejected') {
-          throw new Error('Local membership event was rejected by Rust historical authorization.');
+        const localStatus = plan.eventRows.find((row) => row.eventId === id)?.evaluationStatus;
+        if (localStatus !== 'accepted') {
+          throw new Error(
+            'Local membership event must be accepted by Rust historical authorization; '
+            + `received ${localStatus ?? 'missing'}.`,
+          );
         }
         plan.report.appendedEvents = 1;
       }
