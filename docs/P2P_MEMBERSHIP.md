@@ -144,6 +144,7 @@ The current Windows and Android implementations are native platform providers, n
 - Keys use `secp256r1` / P-256 and SHA-256. Android uses `PURPOSE_SIGN`; Windows CNG uses `ECDSA_P256` with private-key export explicitly disabled. Private keys remain in their platform provider and are never returned to JavaScript or the Windows UI.
 - Public keys are exported as the 65-byte uncompressed SEC1 point required by membership v1.
 - Android's DER ECDSA result and Windows CNG's fixed-width result are normalized to low-S 64-byte IEEE-P1363 before leaving the native provider.
+- Key creation is an explicit provisioning operation; public-key lookup and signing never create replacement keys. If a key is missing after restore/profile loss, signing fails closed and the authenticated recovery procedure is required.
 - The bridge accepts bounded canonical signing bytes (maximum 32 KiB). It does not accept or expose private-key bytes, PAKE PINs or session keys.
 - Android Keystore material is installation/device-bound; app uninstall, device reset or Keystore invalidation can make the key unavailable. Windows CNG material is scoped to the Windows user profile and may be unavailable after profile loss/reset. Restoration must use the separate authenticated recovery procedure, never silent key regeneration under an existing membership identity.
 
