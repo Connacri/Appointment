@@ -334,6 +334,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartJoin<'lo
         let handle = insert_handle(NativeHandle::Joiner {
             session: joiner,
             expires_at: native_handle_expiry(),
+            context_wire,
+            share_p: share_p.clone(),
         })
         .map_err(|error| map_bridge_error(env, error))?;
 
