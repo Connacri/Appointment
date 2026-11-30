@@ -500,7 +500,10 @@ mod tests {
         let inviter_confirmation = inviter
             .finish_verifier(&verifier_hello.session_id, &join_confirmation.confirm_p)
             .unwrap();
-        assert_eq!(join_confirmation.transcript_hash, inviter_confirmation.transcript_hash);
+        assert_eq!(
+            join_confirmation.transcript_hash,
+            inviter_confirmation.transcript_hash
+        );
 
         let joiner_key = joiner
             .take_session_key(&join_confirmation.session_key_id)
