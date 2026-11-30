@@ -46,7 +46,7 @@ pub fn build_local_membership_event(
     }
 
     draft.admin_set_digest =
-        membership_admin_set_digest(administrator_keys).map_err(|error| error.to_string())?;
+        membership_admin_set_digest(administrator_keys).map_err(|error| format!("{error:?}"))?;
     let requires_recovery_key = matches!(
         draft.kind,
         MembershipEventKind::Genesis | MembershipEventKind::RotateRecovery
@@ -56,10 +56,10 @@ pub fn build_local_membership_event(
     }
 
     let recovery_public_key = draft.recovery_public_key;
-    let event = MembershipEvent::from_draft(draft).map_err(|error| error.to_string())?;
+    let event = MembershipEvent::from_draft(draft).map_err(|error| format!("{error:?}"))?;
     let signing_bytes = event
         .signing_bytes()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("{error:?}"))?;
     let local_signature = sign_membership_bytes(
         workspace_id,
         establishment_id,
@@ -68,7 +68,7 @@ pub fn build_local_membership_event(
     )?;
     let mut event = event
         .with_signature(local_admin.device_id.clone(), local_signature)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("{error:?}"))?;
 
     for signature in additional_signatures {
         event = event
@@ -76,7 +76,7 @@ pub fn build_local_membership_event(
                 signature.signer_device_id.clone(),
                 signature.signature,
             )
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format!("{error:?}"))?;
     }
 
     if let Some(recovery_key_id) = recovery_key_id {
@@ -97,12 +97,12 @@ pub fn build_local_membership_event(
         )?;
         event = event
             .with_recovery_proof(recovery_signature)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format!("{error:?}"))?;
     }
 
     event
         .verify_signatures(administrator_keys)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!("{error:?}"))?;
     event.encode().map_err(|error| error.to_string())
 }
 
