@@ -1355,7 +1355,6 @@ mod repository_tests {
             .encode()
             .unwrap()
     }
-
     #[test]
     fn local_membership_genesis_append_is_atomic_and_idempotent() {
         let mut db = database();
@@ -1440,13 +1439,8 @@ mod repository_tests {
             MembershipAnchorSource::LocalCreation,
         )
         .unwrap();
-        db.append_local_membership_event(
-            "workspace-1",
-            "hotel-1",
-            b"owner-device",
-            &genesis_wire,
-        )
-        .unwrap();
+        db.append_local_membership_event("workspace-1", "hotel-1", b"owner-device", &genesis_wire)
+            .unwrap();
 
         let pending_wire = pending_admission(&owner, &genesis_wire);
         let inbound = db
@@ -1462,16 +1456,12 @@ mod repository_tests {
         assert_eq!(inbound.pending_events, 1);
 
         let error = db
-            .append_local_membership_event(
-                "workspace-1",
-                "hotel-1",
-                b"owner-device",
-                &pending_wire,
-            )
+            .append_local_membership_event("workspace-1", "hotel-1", b"owner-device", &pending_wire)
             .unwrap_err();
         assert!(error.contains("stored status is pending"));
         assert_eq!(
-            db.count_membership_events("workspace-1", "hotel-1").unwrap(),
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
             2
         );
         assert_eq!(
