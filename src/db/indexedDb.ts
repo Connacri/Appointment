@@ -495,8 +495,10 @@ class IndexedDbStore {
         }
         if (!db.objectStoreNames.contains('membershipEventEquivocations')) {
           const equivocations = db.createObjectStore('membershipEventEquivocations', {
-            keyPath: 'evidenceId',
-            autoIncrement: true,
+            // Deterministic identity makes retries idempotent. The repository
+            // computes SHA-256 over observedEnvelope and verifies exact bytes
+            // if a digest key already exists.
+            keyPath: ['workspaceId', 'establishmentId', 'eventId', 'observedEnvelopeHash'],
           });
           equivocations.createIndex(
             'workspaceEvent',
