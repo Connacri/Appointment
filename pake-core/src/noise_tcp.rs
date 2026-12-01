@@ -119,7 +119,7 @@ impl NoiseTcpConnection {
             return Err("Noise TCP accept requires a responder handshake.".into());
         }
         configure_stream(&stream, timeout)?;
-        Self::complete_handshake(stream, handshake, timeout)
+        Self::complete_handshake(stream, handshake)
     }
 
     fn complete_handshake(
