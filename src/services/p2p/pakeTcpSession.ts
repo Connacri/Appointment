@@ -13,7 +13,7 @@ import {
   encodePakeWireMessage,
   type PakeWireMessage,
 } from './pakeTcpWireCodec';
-import type { EnrollmentBinding } from './pakeEnrollmentCodec';
+import { assertPakeContextMatches, type EnrollmentBinding } from './pakeEnrollmentCodec';
 
 const MAX_TIMEOUT_MS = 30_000;
 
@@ -73,7 +73,6 @@ export interface PakeTcpJoinOptions {
 
 export interface PakeTcpSessionResult extends ConfirmedPakeSession {
   remoteAddress: string;
-  remotePort: number;
 }
 
 /** Bind the PAKE transport to one explicit IPv4 LAN interface. */
@@ -103,6 +102,11 @@ export async function acceptPakeTcpInvitation(
   let sessionKeyHandle: string | undefined;
   let inviteConsumed = false;
   try {
+    assertPakeContextMatches(decodeBase64(options.invite.contextWireBase64), {
+      joiningDeviceId: options.joiningDeviceId,
+      inviterDeviceId: options.inviterDeviceId,
+      binding: options.binding,
+    });
     const accepted = await PakeCoreBridge.acceptPakeConnection({
       listenerHandle,
       expectedRemoteAddress: options.expectedRemoteAddress,
@@ -150,7 +154,6 @@ export async function acceptPakeTcpInvitation(
     const result = {
       ...confirmed,
       remoteAddress: accepted.remoteAddress,
-      remotePort: accepted.remotePort,
     };
     sessionKeyHandle = undefined;
     return result;
@@ -236,7 +239,6 @@ export async function joinPakeTcpInvitation(
     return {
       ...confirmed,
       remoteAddress: options.remoteAddress,
-      remotePort: options.port,
     };
   } catch (error) {
     if (joinerHandle) {
