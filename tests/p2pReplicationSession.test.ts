@@ -71,6 +71,12 @@ function repository(overrides: Partial<P2pReplicationRepository> = {}): P2pRepli
       appendedEvents: 0, appliedRecords: 0, conflicts: 0, blockedByPendingLocal: 0,
     }),
     isP2pInboundBatchAlreadyApplied: async () => false,
+    getP2pLocalNodeId: async () => 'local-node',
+    getP2pContiguousNodeSequence: async () => 0,
+    getP2pEventsByNodeRange: async () => [],
+    applyReceivedP2pRepairRange: async () => ({
+      appendedEvents: 0, appliedRecords: 0, conflicts: 0, blockedByPendingLocal: 0,
+    }),
     ...overrides,
   };
 }
@@ -98,6 +104,14 @@ function transport(overrides: Partial<P2pReplicationTransport> = {}): P2pReplica
     }),
     receiveEvents: async (_session, afterCursor) => emptyPage(afterCursor),
     acknowledgeEvents: async () => undefined,
+    getRemoteContiguousNodeSequence: async () => 0,
+    fetchP2pRepairRange: async () => [],
+    sendP2pRepairRange: async (currentSession, range, events) => ({
+      workspaceId: currentSession.workspaceId,
+      ...range,
+      eventIds: events.map((item) => item.eventId),
+    }),
+    acknowledgeP2pRepairRange: async () => undefined,
     ...overrides,
   };
 }
@@ -179,7 +193,7 @@ test('revalidates the live cryptographic channel before every replication page',
   await replicateP2pSession({
     session, repository: repository(), transport: wire, authorizePeer,
   });
-  assert.equal(bindingChecks, 4);
+  assert.equal(bindingChecks, 9);
 });
 
 test('rejects a revoked or mismatched peer before touching replication storage', async () => {
@@ -450,7 +464,7 @@ test('revalidates membership before every outbound and inbound page', async () =
       return authorization;
     },
   });
-  assert.equal(authorizationCalls, 5);
+  assert.equal(authorizationCalls, 10);
   assert.equal(inboundRequested, true);
 });
 
@@ -534,6 +548,132 @@ test('stops before receiving a page when membership is revoked mid-session', asy
   }), /not authorized/);
   assert.equal(authorizationCalls, 3);
   assert.equal(inboundRequested, false);
+});
+
+test('repairs missing remote-origin ranges after local durable apply and before repair ACK', async () => {
+  const order: string[] = [];
+  const repaired = [event(3), event(4)];
+  let receivedBatch: Record<string, unknown> | undefined;
+  const repo = repository({
+    getP2pContiguousNodeSequence: async (_workspaceId, nodeId) => nodeId === session.peerId ? 2 : 0,
+    applyReceivedP2pRepairRange: async (batch) => {
+      receivedBatch = batch as unknown as Record<string, unknown>;
+      order.push('repair-commit');
+      return { appendedEvents: 2, appliedRecords: 2, conflicts: 0, blockedByPendingLocal: 0 };
+    },
+  });
+  const wire = transport({
+    getRemoteContiguousNodeSequence: async (_session, nodeId) => nodeId === session.peerId ? 4 : 0,
+    fetchP2pRepairRange: async (_session, range) => {
+      assert.deepEqual(range, { nodeId: session.peerId, fromSequence: 3, toSequence: 4 });
+      return repaired;
+    },
+    acknowledgeP2pRepairRange: async (_session, ack) => {
+      assert.deepEqual(ack.eventIds, repaired.map((item) => item.eventId));
+      order.push('repair-ack');
+    },
+  });
+
+  const report = await replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  });
+  assert.deepEqual(order, ['repair-commit', 'repair-ack']);
+  assert.equal(receivedBatch?.peerMembershipDeviceId, session.peerMembershipDeviceId);
+  assert.deepEqual(receivedBatch?.range, { nodeId: session.peerId, fromSequence: 3, toSequence: 4 });
+  assert.equal(report.antiEntropyRangesReceived, 1);
+  assert.equal(report.antiEntropyEventsReceived, 2);
+});
+
+test('sends exact locally-authored missing ranges and requires a matching durable remote ACK', async () => {
+  const sent: P2pEvent[][] = [];
+  const localEvents = [2, 3].map((sequence) => createP2pEvent({
+    nodeId: 'local-node',
+    workspaceId: session.workspaceId,
+    entity: 'booking',
+    entityId: 'local-booking-' + sequence,
+    operation: 'upsert',
+    payload: { id: 'local-booking-' + sequence },
+    createdAt: '2026-11-30T10:00:00.000Z',
+    observedClock: sequence === 2 ? { 'local-node': 1 } : { 'local-node': 2 },
+  }));
+  const repo = repository({
+    getP2pContiguousNodeSequence: async (_workspaceId, nodeId) => nodeId === 'local-node' ? 3 : 0,
+    getP2pEventsByNodeRange: async (_workspaceId, nodeId, from, to) => {
+      assert.equal(nodeId, 'local-node');
+      assert.equal(from, 2);
+      assert.equal(to, 3);
+      return localEvents;
+    },
+  });
+  const wire = transport({
+    getRemoteContiguousNodeSequence: async (_session, nodeId) => nodeId === 'local-node' ? 1 : 0,
+    sendP2pRepairRange: async (currentSession, range, events) => {
+      sent.push([...events]);
+      return {
+        workspaceId: currentSession.workspaceId,
+        ...range,
+        eventIds: events.map((item) => item.eventId),
+      };
+    },
+  });
+
+  const report = await replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  });
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].map((item) => item.sequence), [2, 3]);
+  assert.equal(report.antiEntropyRangesSent, 1);
+  assert.equal(report.antiEntropyEventsSent, 2);
+});
+
+test('rejects an invalid remote repair range before applying or acknowledging it', async () => {
+  let applied = false;
+  let acked = false;
+  const repo = repository({
+    getP2pContiguousNodeSequence: async (_workspaceId, nodeId) => nodeId === session.peerId ? 1 : 0,
+    applyReceivedP2pRepairRange: async () => {
+      applied = true;
+      return { appendedEvents: 1, appliedRecords: 1, conflicts: 0, blockedByPendingLocal: 0 };
+    },
+  });
+  const wire = transport({
+    getRemoteContiguousNodeSequence: async (_session, nodeId) => nodeId === session.peerId ? 2 : 0,
+    fetchP2pRepairRange: async () => [event(3)],
+    acknowledgeP2pRepairRange: async () => { acked = true; },
+  });
+  await assert.rejects(replicateP2pSession({
+    session, repository: repo, transport: wire, authorizePeer,
+  }), /does not match its bounded requested range/);
+  assert.equal(applied, false);
+  assert.equal(acked, false);
+});
+
+test('does not apply a fetched repair range if membership is revoked during range transfer', async () => {
+  let authorizationCalls = 0;
+  let applied = false;
+  const repo = repository({
+    getP2pContiguousNodeSequence: async (_workspaceId, nodeId) => nodeId === session.peerId ? 1 : 0,
+    applyReceivedP2pRepairRange: async () => {
+      applied = true;
+      return { appendedEvents: 1, appliedRecords: 1, conflicts: 0, blockedByPendingLocal: 0 };
+    },
+  });
+  const wire = transport({
+    getRemoteContiguousNodeSequence: async (_session, nodeId) => nodeId === session.peerId ? 2 : 0,
+    fetchP2pRepairRange: async () => [event(2)],
+  });
+  await assert.rejects(replicateP2pSession({
+    session,
+    repository: repo,
+    transport: wire,
+    authorizePeer: async () => {
+      authorizationCalls += 1;
+      return authorizationCalls >= 9
+        ? { ...authorization, authorization: 'revoked' }
+        : authorization;
+    },
+  }), /not authorized/);
+  assert.equal(applied, false);
 });
 
 test('passes the authenticated membership epoch and key fingerprint into the atomic inbound commit', async () => {
