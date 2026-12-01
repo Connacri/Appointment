@@ -5,10 +5,16 @@
 //! holds that lock while waiting for network input.
 
 use crate::database::PmsDatabase;
+use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
+use crate::p2p_pake_session::serve_pake_invite;
 use crate::p2p_transport::P2pNoiseReplicationConnection;
-use appointment_pake_core::{NoiseHandshake, NoiseRole, NoiseTcpConnection, NoiseTcpListener};
-use std::net::{IpAddr, Shutdown, TcpStream};
-use std::time::Duration;
+use appointment_pake_core::{
+    NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTcpConnection, NoiseTcpListener,
+    PakeContext,
+};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 fn validate_discovered_peer_endpoint(
     expected_peer_ip: IpAddr,
@@ -68,6 +74,148 @@ pub fn accept_noise_responder_for_discovered_peer(
     }
 
     Ok((connection, remote_addr))
+}
+
+/// Parameters binding one invitation to the selected, untrusted discovery candidate.
+pub struct P2pInviteAcceptRequest<'a> {
+    pub offer: &'a InviteOffer,
+    pub enrollment_binding: &'a EnrollmentBinding,
+    /// All fields except session_id and pake_transcript_hash must be final.
+    /// Those two fields are derived from the mutually confirmed PAKE transcript.
+    pub noise_binding_template: &'a NoiseSessionBinding,
+    pub expected_peer_ip: IpAddr,
+    pub expected_peer_node_id: &'a str,
+    pub expected_joining_device_id: &'a str,
+    pub expected_local_node_id: &'a str,
+    pub expected_local_device_id: &'a str,
+}
+
+/// Accept one PAKE invitation and continue directly into Noise on the same TCP stream.
+///
+/// The listener must be bound to one explicit LAN interface. Discovery is not trusted:
+/// source IP, PAKE context, Noise identity and the durable signed-membership projection
+/// are independently checked. No replication worker is started unless all checks pass.
+pub fn accept_one_authenticated_invitation(
+    listener: &TcpListener,
+    request: P2pInviteAcceptRequest<'_>,
+    enrollment: &Mutex<WindowsPakeEnrollment>,
+    database: Arc<Mutex<PmsDatabase>>,
+    timeout: Duration,
+) -> Result<(P2pNoiseResponderWorker, std::net::SocketAddr), String> {
+    if timeout.is_zero() || timeout > Duration::from_secs(30) {
+        return Err("P2P invitation timeout must be between 1 ms and 30 seconds.".into());
+    }
+
+    let local_addr = listener
+        .local_addr()
+        .map_err(|_| "Could not inspect the P2P invitation listener.".to_string())?;
+    validate_discovered_peer_endpoint(local_addr.ip(), request.expected_local_node_id)?;
+    validate_discovered_peer_endpoint(
+        request.expected_peer_ip,
+        request.expected_peer_node_id,
+    )?;
+
+    let context = PakeContext::decode(&request.offer.context_wire)
+        .map_err(|_| "Stored PAKE invitation context is invalid.".to_string())?;
+    let expected_binding = request.enrollment_binding.encode()?;
+    if context.id_prover() != request.expected_joining_device_id.as_bytes()
+        || context.id_verifier() != request.expected_local_device_id.as_bytes()
+        || context.binding_context() != expected_binding.as_slice()
+    {
+        return Err("PAKE invitation context does not match the selected device and establishment.".into());
+    }
+
+    let template = request.noise_binding_template;
+    if !template.session_id.is_empty()
+        || template.pake_transcript_hash != [0; 32]
+        || template.protocol_version != 1
+        || template.initiator_node_id != request.expected_peer_node_id
+        || template.responder_node_id != request.expected_local_node_id
+        || template.initiator_device_id != request.expected_joining_device_id
+        || template.responder_device_id != request.expected_local_device_id
+        || template.workspace_id != request.enrollment_binding.workspace_id
+        || template.establishment_id != request.enrollment_binding.establishment_id
+        || template.membership_frontier_digest
+            != request.enrollment_binding.membership_frontier_digest
+        || template.membership_epoch == 0
+    {
+        return Err("Noise binding template does not match the PAKE invitation scope.".into());
+    }
+
+    listener
+        .set_nonblocking(true)
+        .map_err(|_| "Could not configure the P2P invitation listener.".to_string())?;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| "P2P invitation timeout overflow.".to_string())?;
+    let mut rejected_sources = 0usize;
+    let (mut stream, remote_addr) = loop {
+        match listener.accept() {
+            Ok((stream, remote_addr)) if remote_addr.ip() == request.expected_peer_ip => {
+                break (stream, remote_addr);
+            }
+            Ok((stream, _)) => {
+                let _ = stream.shutdown(Shutdown::Both);
+                rejected_sources += 1;
+                if rejected_sources >= 8 {
+                    return Err("Too many incoming connections from unselected LAN sources.".into());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err("P2P invitation accept timed out.".into());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(_) => return Err("P2P invitation accept failed.".into()),
+        }
+    };
+
+    let (session_key_id, transcript_hash) =
+        serve_pake_invite(&mut stream, enrollment, request.offer, timeout)?;
+
+    let mut noise_binding = template.clone();
+    noise_binding.pake_transcript_hash = transcript_hash;
+    noise_binding.session_id = digest_hex(&transcript_hash);
+    noise_binding.encode()?;
+
+    let handshake = enrollment
+        .lock()
+        .map_err(|_| "PAKE enrollment service lock is poisoned.".to_string())?
+        .take_noise_handshake(
+            &session_key_id,
+            NoiseRole::Responder,
+            &noise_binding,
+        )?;
+
+    let (connection, _handshake_hash) =
+        NoiseTcpConnection::accept(stream, handshake, timeout)?;
+    if connection.role() != NoiseRole::Responder
+        || connection.binding().initiator_node_id != request.expected_peer_node_id
+        || connection.binding().responder_node_id != request.expected_local_node_id
+    {
+        let _ = connection.shutdown();
+        return Err("Authenticated Noise identities differ from the selected invitation.".into());
+    }
+
+    // This constructor rechecks the durable membership anchor, frontier, active
+    // registry entries and both public-key fingerprints before a worker can start.
+    let worker = P2pNoiseResponderWorker::start(
+        connection,
+        database,
+        request.expected_local_node_id,
+    )?;
+    Ok((worker, remote_addr))
+}
+
+fn digest_hex(value: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(64);
+    for byte in value {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 use std::sync::atomic::{AtomicBool, Ordering};

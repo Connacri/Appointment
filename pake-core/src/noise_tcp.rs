@@ -107,6 +107,22 @@ impl NoiseTcpConnection {
         }
         let stream = TcpStream::connect_timeout(&address, timeout)
             .map_err(|_| "Could not connect to the Noise TCP peer.".to_string())?;
+        Self::initiate(stream, handshake, timeout)
+    }
+
+    /// Complete the initiator-side Noise handshake on an existing TCP stream.
+    ///
+    /// This allows an authenticated PAKE exchange and the subsequent Noise
+    /// handshake to share one TCP connection without opening a second port.
+    pub fn initiate(
+        stream: TcpStream,
+        handshake: NoiseHandshake,
+        timeout: Duration,
+    ) -> Result<(Self, [u8; 32]), String> {
+        validate_timeout(timeout)?;
+        if handshake.role() != NoiseRole::Initiator {
+            return Err("Noise TCP initiation requires an initiator handshake.".into());
+        }
         configure_stream(&stream, timeout)?;
         Self::complete_handshake(stream, handshake)
     }
