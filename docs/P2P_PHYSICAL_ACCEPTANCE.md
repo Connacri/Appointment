@@ -157,3 +157,12 @@ No physical acceptance runs have been supplied or completed as of this document'
 | PMS business invariants | NOT RUN | — |
 | Persistence/recovery/parity | NOT RUN | — |
 | Independent security review | NOT RUN | — |
+
+
+### 2026-12-01 — PAKE TCP and endpoint-discovery candidate
+
+- Candidate source commit: `e77c9587206b35b1f545002a7ee8c4bd12b0de77`.
+- [Quality Checks, run 46669045310](https://github.com/Connacri/Appointment/actions/runs/46669045310): all required jobs passed, including Windows native Rust format/tests/Clippy, TypeScript typecheck, regression tests, Android JNI bridge tests/lint/audit, PAKE core tests/lint/audit and production build.
+- [Windows Native, run 46669045319](https://github.com/Connacri/Appointment/actions/runs/46669045319): Rust format, native tests, Clippy, Release executable, installer syntax validation and installer build passed.
+- [Web Deploy, run 46669045578](https://github.com/Connacri/Appointment/actions/runs/46669045578): in progress when this evidence entry was written.
+- This evidence verifies automated compilation and tests only. No physical Windows↔Android LAN session was executed. HW-01..HW-04, PA-01..PA-10 and TR-01..TR-10 remain NOT RUN. Production remains `SINGLE_DEVICE`.
