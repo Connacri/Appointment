@@ -524,6 +524,7 @@ export async function replicateP2pSession(
       eventIds: events.map((event) => event.eventId),
     };
     await transport.acknowledgeP2pRepairRange(session, ack);
+    await assertCurrentAuthorization();
     report.antiEntropyRangesReceived += 1;
     report.antiEntropyEventsReceived += events.length;
     report.conflicts += applyReport.conflicts;
@@ -569,6 +570,7 @@ export async function replicateP2pSession(
       || ack.nodeId !== range.nodeId
       || ack.fromSequence !== range.fromSequence
       || ack.toSequence !== range.toSequence
+      || !Array.isArray(ack.eventIds)
       || ack.eventIds.length !== expectedIds.length
       || ack.eventIds.some((eventId, index) => eventId !== expectedIds[index])) {
       throw new Error('Remote P2P repair acknowledgement does not match the exact offered range.');
