@@ -556,3 +556,12 @@ This addendum supersedes any earlier snapshot in this file where the recorded br
 6. Progress Android migration #35–#39 independently without replacing the shipping runtime or touching production data before migration acceptance.
 
 Status changes require a source diff, named test result and CI/device evidence. A passing compile or closed PR is not an end-to-end acceptance result.
+
+
+### 2026-12-01 — anti-entropy session integration (candidate)
+
+- Connected bounded contiguous-prefix reconciliation to `replicateP2pSession` in both directions. The session now requests remote-origin missing ranges, sends locally-authored missing ranges, validates exact event order/scope, and requires durable exact-range ACKs.
+- Added an IndexedDB repair apply entry point that reuses the strict inbound transaction, membership revision/key/device fences, event merge, projections and booking conflict logic while preserving the ordinary peer page cursor and replay receipt.
+- Added regression coverage for inbound repair commit-before-ACK, outbound exact ACK, malformed repair rejection and revocation during range transfer. Added anti-entropy planner/storage tests to the standard `npm test` command.
+- This candidate does not implement a production network adapter. Windows SQLite has read-side anti-entropy primitives only; native repair apply and Windows session orchestration remain open. The current contiguous-prefix planner does not detect arbitrary sparse holes after an equal common prefix. Tombstone retention, physical fault injection and Windows↔Android conformance remain open.
+- Keep `SINGLE_DEVICE` as the only production-enabled topology. Do not enable multi-device on the basis of mocked transport tests or CI.
