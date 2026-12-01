@@ -73,9 +73,7 @@ pub fn accept_noise_responder_for_discovered_peer(
                 let _ = stream.shutdown(Shutdown::Both);
                 rejected_sources += 1;
                 if rejected_sources >= 8 {
-                    return Err(
-                        "Too many Noise connections from unselected LAN sources.".into(),
-                    );
+                    return Err("Too many Noise connections from unselected LAN sources.".into());
                 }
             }
             Err(error) => return Err(error),
