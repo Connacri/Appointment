@@ -1,7 +1,8 @@
 # Appointment PMS — P2P Physical Device Acceptance
 
 Status: **NOT RUN — no physical-device interoperability result is claimed.**
-Release policy: production remains `SINGLE_DEVICE`; PR #44 must remain unmerged until every mandatory gate in this document passes on the supported physical hardware.
+Merge waiver (project owner instruction, 2026-12-01): PR #44 may be merged as non-production replication infrastructure without physical-device validation. This waiver applies to code integration only; it does not waive any production-release or `MULTI_DEVICE` activation gate.
+Release policy: production remains `SINGLE_DEVICE`. All physical hardware tests in this document remain mandatory before enabling multi-device operation or advertising P2P as production-ready.
 
 This document is the execution record for the final Windows/Android P2P acceptance. CI, unit tests, emulators, mocked transports, source inspection and APK compilation are necessary but do not satisfy physical acceptance.
 
@@ -106,7 +107,7 @@ Never capture or retain PINs, PAKE scalars, verifier material, session keys, Noi
 
 ## 8. Final release gate
 
-All of the following are mandatory:
+All of the following are mandatory before production multi-device activation (they are not prerequisites for merging PR #44 as non-production scaffolding under the explicit waiver above):
 
 1. All hardware rows HW-01 through HW-04 pass.
 2. All pairing, transport, fault, business-invariant and recovery tests pass; no unresolved blocker is waived by CI.
@@ -116,7 +117,7 @@ All of the following are mandatory:
 6. CI is green on the exact candidate commit and the exact candidate release artifacts are the artifacts physically tested.
 7. The release owner explicitly approves the evidence package.
 
-Until then: keep production `SINGLE_DEVICE`; keep PR #44 draft/unmerged; do not advertise multi-device replication as available.
+Until production gates pass: keep production `SINGLE_DEVICE`; do not advertise multi-device replication as available. PR #44 may be merged under the merge-only waiver above without changing this release gate.
 
 ## 9. CI build evidence (not physical acceptance)
 
