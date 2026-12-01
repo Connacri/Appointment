@@ -614,6 +614,22 @@ impl PmsDatabase {
         Ok(())
     }
 
+    /// Return the durable inbound page cursor for one peer, defaulting to zero.
+    pub fn get_p2p_peer_cursor(&self, workspace_id: &str, peer_id: &str) -> Result<i64, String> {
+        if workspace_id.trim().is_empty() || peer_id.trim().is_empty() || peer_id.len() > 128 {
+            return Err("Invalid P2P peer cursor scope.".into());
+        }
+        self.connection
+            .query_row(
+                "SELECT cursor FROM p2p_peer_cursors WHERE workspace_id=?1 AND peer_id=?2",
+                params![workspace_id, peer_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+            .map(|cursor| cursor.unwrap_or(0))
+            .map_err(|error| error.to_string())
+    }
+
     pub fn p2p_event_count(&self, workspace_id: &str) -> rusqlite::Result<u64> {
         self.connection.query_row(
             "SELECT COUNT(*) FROM p2p_events WHERE workspace_id=?1",

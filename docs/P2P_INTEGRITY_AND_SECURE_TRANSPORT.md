@@ -72,3 +72,11 @@ Snow 0.10.0 currently resolves curve25519-dalek 4.1.3 for its X25519 Diffie-Hell
 
 
 - The established Noise TCP stream now uses a bounded 120-second idle timeout after the handshake; connect/accept/handshake timeouts remain independently bounded to 30 seconds. This avoids inheriting the short connection-establishment timeout as the application-session idle timeout. A timed-out stream is discarded and must be re-established with a fresh PAKE exchange.
+
+
+## 2026-12-01 — Windows native Noise replication RPC adapter
+
+- Added `windows-native/src/p2p_transport.rs` with the same sequential APPNSV02 RPC operations as the Android TypeScript adapter: page fetch/apply/ACK, contiguous frontier, exact repair-range fetch/apply and exact repair ACK.
+- The adapter binds its local node ID, device IDs, workspace and establishment to the live Noise channel. It derives both P-256 public keys from the trusted SQLite membership registry, verifies their SHA-256 fingerprints against the Noise prologue, and checks the accepted membership frontier. Membership is re-read before every request and server operation; SQLite rechecks it inside inbound event transactions.
+- The Noise initiator is the only RPC requester; the responder serves one request per `serve_one` call. The caller must run responder servicing on a dedicated worker thread. The new database peer-cursor read supports repair transactions without changing the normal cursor.
+- This adds the native protocol adapter API, not GUI listener/accept orchestration or production pairing UX. It has not yet been validated by a physical Windows↔Android transfer. Keep production `SINGLE_DEVICE`.
