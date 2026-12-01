@@ -31,6 +31,10 @@ struct Announcement {
     /// Optional for wire compatibility with older discovery peers.
     #[serde(default)]
     peer_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pake_port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    noise_port: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +42,8 @@ pub struct DiscoveredPeer {
     pub peer_id: String,
     pub peer_name: String,
     pub address: SocketAddr,
+    pub pake_port: Option<u16>,
+    pub noise_port: Option<u16>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,8 +60,28 @@ pub struct LanDiscovery {
 }
 
 impl LanDiscovery {
-    /// Starts discovery using the same JSON announcement consumed by the Android plugin.
+    /// Starts presence-only discovery using the same JSON announcement consumed by Android.
     pub fn start(peer_id: &str) -> Result<Self, String> {
+        Self::start_inner(peer_id, None, None)
+    }
+
+    /// Advertises the active PAKE and Noise TCP endpoints after both listeners are bound.
+    pub fn start_with_transport(
+        peer_id: &str,
+        pake_port: u16,
+        noise_port: u16,
+    ) -> Result<Self, String> {
+        if pake_port == 0 || noise_port == 0 || pake_port == noise_port {
+            return Err("P2P discovery requires two distinct, non-zero TCP listener ports.".into());
+        }
+        Self::start_inner(peer_id, Some(pake_port), Some(noise_port))
+    }
+
+    fn start_inner(
+        peer_id: &str,
+        pake_port: Option<u16>,
+        noise_port: Option<u16>,
+    ) -> Result<Self, String> {
         let peer_id = Uuid::parse_str(peer_id)
             .map_err(|_| "LAN peer identity must be a UUID.".to_string())?
             .hyphenated()
@@ -80,6 +106,8 @@ impl LanDiscovery {
             protocol_version: DISCOVERY_PROTOCOL_VERSION,
             peer_id: peer_id.clone(),
             peer_name: local_peer_name(),
+            pake_port,
+            noise_port,
         };
         let packet = serde_json::to_vec(&announcement)
             .map_err(|error| format!("Cannot serialize LAN announcement: {error}"))?;
@@ -235,6 +263,13 @@ fn validate_announcement(
     {
         return None;
     }
+    let (pake_port, noise_port) = match (message.pake_port, message.noise_port) {
+        (None, None) => (None, None),
+        (Some(pake), Some(noise)) if pake != 0 && noise != 0 && pake != noise => {
+            (Some(pake), Some(noise))
+        }
+        _ => return None,
+    };
     let peer_id = Uuid::parse_str(&message.peer_id)
         .ok()?
         .hyphenated()
@@ -246,6 +281,8 @@ fn validate_announcement(
         peer_id,
         peer_name: sanitize_peer_name(&message.peer_name),
         address: source,
+        pake_port,
+        noise_port,
     })
 }
 
@@ -258,6 +295,8 @@ mod tests {
             protocol_version: DISCOVERY_PROTOCOL_VERSION,
             peer_id: peer_id.into(),
             peer_name: "Reception-PC".into(),
+            pake_port: None,
+            noise_port: None,
         }
     }
 
@@ -315,6 +354,34 @@ mod tests {
             SocketAddr::from(([100, 96, 0, 2], DISCOVERY_PORT))
         )
         .is_some());
+    }
+
+    #[test]
+    fn discovery_accepts_only_a_complete_distinct_transport_port_pair() {
+        let own = "a1b2c3d4-e5f6-47a8-9012-1234567890ab";
+        let remote = "b1b2c3d4-e5f6-47a8-9012-1234567890ab";
+        let source = SocketAddr::from(([192, 168, 1, 10], DISCOVERY_PORT));
+
+        let mut valid = announcement(remote);
+        valid.pake_port = Some(45872);
+        valid.noise_port = Some(45873);
+        let peer = validate_announcement(valid, own, source).unwrap();
+        assert_eq!(peer.pake_port, Some(45872));
+        assert_eq!(peer.noise_port, Some(45873));
+
+        let mut missing = announcement(remote);
+        missing.pake_port = Some(45872);
+        assert!(validate_announcement(missing, own, source).is_none());
+
+        let mut duplicate = announcement(remote);
+        duplicate.pake_port = Some(45872);
+        duplicate.noise_port = Some(45872);
+        assert!(validate_announcement(duplicate, own, source).is_none());
+
+        let mut zero = announcement(remote);
+        zero.pake_port = Some(0);
+        zero.noise_port = Some(45873);
+        assert!(validate_announcement(zero, own, source).is_none());
     }
 
     #[test]
