@@ -331,8 +331,11 @@ mod tests {
         let joiner_id = "pake-joiner-node";
         let inviter = Arc::new(Mutex::new(WindowsPakeEnrollment::new()));
         let joiner = Mutex::new(WindowsPakeEnrollment::new());
-        let offer = inviter.lock().unwrap()
-            .create_invite(pin, joiner_id, inviter_id, &binding()).unwrap();
+        let offer = inviter
+            .lock()
+            .unwrap()
+            .create_invite(pin, joiner_id, inviter_id, &binding())
+            .unwrap();
         let (mut client, mut server) = connected_pair();
 
         let server_inviter = Arc::clone(&inviter);
