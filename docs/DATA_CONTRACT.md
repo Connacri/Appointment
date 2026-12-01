@@ -352,3 +352,19 @@ Repair reads MUST:
 The shared planner limits one pass to 16 ranges of at most 500 events each. A truncated plan reports that more repair work remains; it is not a complete-sync signal.
 
 Current implementation alignment: IndexedDB and Windows SQLite expose matching contiguous-prefix and exact-range read primitives, with planner and regression coverage. The primitives are not yet connected to an authenticated transport, a transactional inbound repair apply path, or repair-specific ACK/cursor recovery. They are an anti-entropy foundation only and do not authorize multi-device production operation. Production remains `SINGLE_DEVICE`.
+
+
+### P2P anti-entropy repair application and cursor isolation (2026-12-01)
+
+An anti-entropy repair range is not an ordinary transport page. It fills an exact missing origin-sequence interval and MUST NOT advance the normal per-peer page cursor or replace its last-page replay receipt.
+
+The IndexedDB repair-apply path follows these invariants:
+
+1. The range must contain exactly every sequence from `fromSequence` through `toSequence`, for the authenticated peer node and exact workspace. It is limited to 500 events and 4 MiB.
+2. The receiver reads the current normal peer cursor, then checks that the same cursor is still present inside the strict write transaction. A concurrent normal page commit aborts the repair; the caller retries in a later session.
+3. Repair events, vector-clock merge, immutable event-ID/equivocation checks, materialized projections, record frontiers and booking-conflict processing use the same strict transaction and membership/device/key/epoch fences as an ordinary inbound page.
+4. Re-delivery is idempotent only when the immutable event identity and contents match. A conflicting reuse of an event ID aborts the transaction.
+5. The repair transaction does not write `p2pPeerCursors`; in particular, it does not change `cursor` or overwrite `lastPage`. The normal page replay receipt therefore remains valid after an independent range repair.
+6. A receiver may ACK an inbound repair only after the strict transaction commits. A sender may treat an outbound repair as complete only after the remote returns an ACK matching the exact workspace, origin, sequence interval and ordered event IDs.
+
+Current implementation alignment: the TypeScript IndexedDB repository now exposes this repair-apply entry point and the bounded replication-session orchestrator performs contiguous-prefix repair in both directions. The Windows SQLite side still has bounded frontier/range reads but no corresponding native repair-apply/session adapter. The transport methods remain injected interfaces; this change does not implement authenticated TLS/Noise networking, arbitrary sparse-hole inventory, tombstone compaction or physical-device recovery testing. Production topology remains `SINGLE_DEVICE`.

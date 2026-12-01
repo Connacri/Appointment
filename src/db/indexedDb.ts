@@ -51,6 +51,7 @@ import {
   type P2pEvent,
   type P2pOperation,
 } from '../services/p2p/protocol';
+import { validateP2pRepairRange, type P2pSequenceRange } from '../services/p2p/antiEntropy';
 import {
   getNativeLanNodeIdentity,
   resetNativeLanNodeIdentity,
@@ -190,6 +191,8 @@ export interface P2pInboundBatch {
   expectedCursor: number;
   nextCursor: number;
   events: P2pEvent[];
+  /** Repair ranges commit events/projections without advancing the normal transport cursor. */
+  repairRange?: P2pSequenceRange;
 }
 export interface P2pApplyReport {
   appendedEvents: number;
@@ -1604,10 +1607,59 @@ class IndexedDbStore {
   }
 
   /**
+   * Apply an exact anti-entropy repair range under the same membership fence,
+   * strict transaction and business projection rules as ordinary inbound pages.
+   * The normal transport cursor is read optimistically and is never advanced by
+   * repair; a concurrent page commit therefore aborts this repair rather than
+   * corrupting the page/replay cursor.
+   */
+  public async applyReceivedP2pRepairRange(batch: {
+    workspaceId: string;
+    establishmentId: string;
+    peerId: string;
+    localMembershipDeviceId: string;
+    peerMembershipDeviceId: string;
+    membershipEpoch: number;
+    localPublicKeyFingerprint: string;
+    peerPublicKeyFingerprint: string;
+    range: P2pSequenceRange;
+    events: P2pEvent[];
+  }): Promise<P2pApplyReport> {
+    const expectedCursor = await this.getP2pPeerCursor(batch.workspaceId, batch.peerId);
+    return this.applyReceivedP2pBatch({
+      workspaceId: batch.workspaceId,
+      establishmentId: batch.establishmentId,
+      peerId: batch.peerId,
+      localMembershipDeviceId: batch.localMembershipDeviceId,
+      peerMembershipDeviceId: batch.peerMembershipDeviceId,
+      membershipEpoch: batch.membershipEpoch,
+      localPublicKeyFingerprint: batch.localPublicKeyFingerprint,
+      peerPublicKeyFingerprint: batch.peerPublicKeyFingerprint,
+      expectedCursor,
+      nextCursor: expectedCursor,
+      events: batch.events,
+      repairRange: batch.range,
+    });
+  }
+
+  /**
    * Apply one authenticated transport page. Event log, vector clock, materialized
    * records, conflict frontier and peer cursor commit in one IndexedDB transaction.
+   * Repair ranges use the same transaction but leave the page cursor untouched.
    */
   public async applyReceivedP2pBatch(batch: P2pInboundBatch): Promise<P2pApplyReport> {
+    let validCursor = false;
+    if (batch.repairRange) {
+      try {
+        validateP2pRepairRange(batch.repairRange, batch.workspaceId, batch.events);
+        validCursor = batch.expectedCursor === batch.nextCursor
+          && batch.repairRange.nodeId === batch.peerId;
+      } catch {
+        validCursor = false;
+      }
+    } else {
+      validCursor = validateP2pCursorAdvance(batch.expectedCursor, batch.nextCursor, batch.events.length);
+    }
     if (
       !batch.workspaceId.trim()
       || !batch.establishmentId.trim()
@@ -1622,7 +1674,7 @@ class IndexedDbStore {
       || !Number.isSafeInteger(batch.expectedCursor)
       || !Number.isSafeInteger(batch.nextCursor)
       || batch.events.length > 500
-      || !validateP2pCursorAdvance(batch.expectedCursor, batch.nextCursor, batch.events.length)
+      || !validCursor
     ) throw new Error('Invalid P2P inbound batch identity, cursor or page size.');
     let batchBytes = 0;
     const seenEventIds = new Set<string>();
@@ -2011,17 +2063,19 @@ class IndexedDbStore {
                               ])];
                               const applyResolutionNext = (resolutionIndex: number): void => {
                                 if (resolutionIndex >= conflictIds.length) {
-                                  tx.objectStore('p2pPeerCursors').put({
-                                    workspaceId: batch.workspaceId,
-                                    peerId: batch.peerId,
-                                    cursor: batch.nextCursor,
-                                    lastPage: {
-                                      expectedCursor: batch.expectedCursor,
-                                      nextCursor: batch.nextCursor,
-                                      eventIds: batch.events.map((event) => event.eventId),
-                                    },
-                                    updatedAt: new Date().toISOString(),
-                                  });
+                                  if (!batch.repairRange) {
+                                    tx.objectStore('p2pPeerCursors').put({
+                                      workspaceId: batch.workspaceId,
+                                      peerId: batch.peerId,
+                                      cursor: batch.nextCursor,
+                                      lastPage: {
+                                        expectedCursor: batch.expectedCursor,
+                                        nextCursor: batch.nextCursor,
+                                        eventIds: batch.events.map((event) => event.eventId),
+                                      },
+                                      updatedAt: new Date().toISOString(),
+                                    });
+                                  }
                                   return;
                                 }
                                 applyResolution(conflictIds[resolutionIndex], () =>

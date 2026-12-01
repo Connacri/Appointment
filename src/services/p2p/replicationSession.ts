@@ -1,4 +1,9 @@
 import {
+  planP2pMissingRanges,
+  validateP2pRepairRange,
+  type P2pSequenceRange,
+} from './antiEntropy';
+import {
   validateP2pCursorAdvance,
   validateP2pEvent,
   type P2pEvent,
@@ -47,6 +52,11 @@ export interface P2pRemotePage extends P2pReplicationAck {
   hasMore: boolean;
 }
 
+export interface P2pRepairAck extends P2pSequenceRange {
+  workspaceId: string;
+  eventIds: readonly string[];
+}
+
 export interface P2pAuthenticatedChannelBinding {
   sessionId: string;
   peerId: string;
@@ -80,6 +90,27 @@ export interface P2pReplicationTransport {
   ): Promise<P2pRemotePage>;
   /** Acknowledge an inbound page only after local durable commit. */
   acknowledgeEvents(session: AuthenticatedP2pSession, ack: P2pReplicationAck): Promise<void>;
+  /** Read the remote's contiguous stored-event prefix for an origin node. */
+  getRemoteContiguousNodeSequence(
+    session: AuthenticatedP2pSession,
+    originNodeId: string,
+  ): Promise<number>;
+  /** Fetch one exact, bounded range from the authenticated remote. */
+  fetchP2pRepairRange(
+    session: AuthenticatedP2pSession,
+    range: P2pSequenceRange,
+  ): Promise<readonly P2pEvent[]>;
+  /** Resolve only after the remote has durably applied the exact repair range. */
+  sendP2pRepairRange(
+    session: AuthenticatedP2pSession,
+    range: P2pSequenceRange,
+    events: readonly P2pEvent[],
+  ): Promise<P2pRepairAck>;
+  /** ACK a received repair only after its local transaction has committed. */
+  acknowledgeP2pRepairRange(
+    session: AuthenticatedP2pSession,
+    ack: P2pRepairAck,
+  ): Promise<void>;
 }
 
 export interface P2pReplicationRepository {
@@ -133,6 +164,31 @@ export interface P2pReplicationRepository {
     nextCursor: number;
     events: readonly P2pEvent[];
   }): Promise<boolean>;
+  getP2pLocalNodeId(): Promise<string>;
+  getP2pContiguousNodeSequence(workspaceId: string, nodeId: string): Promise<number>;
+  getP2pEventsByNodeRange(
+    workspaceId: string,
+    nodeId: string,
+    fromSequence: number,
+    toSequence: number,
+  ): Promise<P2pEvent[]>;
+  applyReceivedP2pRepairRange(batch: {
+    workspaceId: string;
+    establishmentId: string;
+    peerId: string;
+    localMembershipDeviceId: string;
+    peerMembershipDeviceId: string;
+    membershipEpoch: number;
+    localPublicKeyFingerprint: string;
+    peerPublicKeyFingerprint: string;
+    range: P2pSequenceRange;
+    events: P2pEvent[];
+  }): Promise<{
+    appendedEvents: number;
+    appliedRecords: number;
+    conflicts: number;
+    blockedByPendingLocal: number;
+  }>;
 }
 
 export interface P2pReplicationSessionOptions {
@@ -157,6 +213,11 @@ export interface P2pReplicationSessionReport {
   blockedByPendingLocal: number;
   outboundHasMore: boolean;
   inboundHasMore: boolean;
+  antiEntropyRangesReceived: number;
+  antiEntropyEventsReceived: number;
+  antiEntropyRangesSent: number;
+  antiEntropyEventsSent: number;
+  antiEntropyHasMore: boolean;
 }
 
 function validateSession(session: AuthenticatedP2pSession): void {
@@ -291,6 +352,11 @@ export async function replicateP2pSession(
     blockedByPendingLocal: 0,
     outboundHasMore: false,
     inboundHasMore: false,
+    antiEntropyRangesReceived: 0,
+    antiEntropyEventsReceived: 0,
+    antiEntropyRangesSent: 0,
+    antiEntropyEventsSent: 0,
+    antiEntropyHasMore: false,
   };
 
   for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
@@ -403,6 +469,114 @@ export async function replicateP2pSession(
 
     report.inboundHasMore = page.hasMore;
     if (!page.hasMore) break;
+  }
+
+  // Reconcile the stored-event prefixes in both directions. Repair traffic is
+  // independent of the normal page cursor: missing historical sequences must
+  // never advance or overwrite the transport page/replay receipt.
+  await assertCurrentAuthorization();
+  const localNodeId = await repository.getP2pLocalNodeId();
+  if (!localNodeId.trim() || localNodeId.length > 128 || localNodeId === session.peerId) {
+    throw new Error('P2P anti-entropy requires a distinct, bounded local node identity.');
+  }
+
+  const localPeerFrontier = await repository.getP2pContiguousNodeSequence(
+    session.workspaceId,
+    session.peerId,
+  );
+  await assertCurrentAuthorization();
+  const remotePeerFrontier = await transport.getRemoteContiguousNodeSequence(
+    session,
+    session.peerId,
+  );
+  if (!Number.isSafeInteger(remotePeerFrontier) || remotePeerFrontier < 0) {
+    throw new Error('Remote P2P anti-entropy frontier is invalid.');
+  }
+  await assertCurrentAuthorization();
+
+  const receivePlan = planP2pMissingRanges(
+    session.peerId,
+    localPeerFrontier,
+    remotePeerFrontier,
+  );
+  report.antiEntropyHasMore ||= receivePlan.truncated;
+  for (const range of receivePlan.missingRanges) {
+    await assertCurrentAuthorization();
+    const events = await transport.fetchP2pRepairRange(session, range);
+    await assertCurrentAuthorization();
+    validateP2pRepairRange(range, session.workspaceId, events);
+    const applyReport = await repository.applyReceivedP2pRepairRange({
+      workspaceId: session.workspaceId,
+      establishmentId: session.establishmentId,
+      peerId: session.peerId,
+      localMembershipDeviceId: session.localMembershipDeviceId,
+      peerMembershipDeviceId: session.peerMembershipDeviceId,
+      membershipEpoch: session.membershipEpoch,
+      localPublicKeyFingerprint: session.localPublicKeyFingerprint,
+      peerPublicKeyFingerprint: session.publicKeyFingerprint,
+      range,
+      events: [...events],
+    });
+    await assertCurrentAuthorization();
+    const ack: P2pRepairAck = {
+      workspaceId: session.workspaceId,
+      ...range,
+      eventIds: events.map((event) => event.eventId),
+    };
+    await transport.acknowledgeP2pRepairRange(session, ack);
+    await assertCurrentAuthorization();
+    report.antiEntropyRangesReceived += 1;
+    report.antiEntropyEventsReceived += events.length;
+    report.conflicts += applyReport.conflicts;
+    report.blockedByPendingLocal += applyReport.blockedByPendingLocal;
+  }
+
+  // Repair the remote's copy of locally-authored events. The remote ACK is
+  // returned only after its platform repository has durably applied the range.
+  const localFrontier = await repository.getP2pContiguousNodeSequence(
+    session.workspaceId,
+    localNodeId,
+  );
+  await assertCurrentAuthorization();
+  const remoteLocalFrontier = await transport.getRemoteContiguousNodeSequence(
+    session,
+    localNodeId,
+  );
+  if (!Number.isSafeInteger(remoteLocalFrontier) || remoteLocalFrontier < 0) {
+    throw new Error('Remote P2P anti-entropy frontier is invalid.');
+  }
+  await assertCurrentAuthorization();
+
+  const sendPlan = planP2pMissingRanges(
+    localNodeId,
+    remoteLocalFrontier,
+    localFrontier,
+  );
+  report.antiEntropyHasMore ||= sendPlan.truncated;
+  for (const range of sendPlan.missingRanges) {
+    await assertCurrentAuthorization();
+    const events = await repository.getP2pEventsByNodeRange(
+      session.workspaceId,
+      range.nodeId,
+      range.fromSequence,
+      range.toSequence,
+    );
+    validateP2pRepairRange(range, session.workspaceId, events);
+    await assertCurrentAuthorization();
+    const ack = await transport.sendP2pRepairRange(session, range, events);
+    await assertCurrentAuthorization();
+    const expectedIds = events.map((event) => event.eventId);
+    if (ack.workspaceId !== session.workspaceId
+      || ack.nodeId !== range.nodeId
+      || ack.fromSequence !== range.fromSequence
+      || ack.toSequence !== range.toSequence
+      || !Array.isArray(ack.eventIds)
+      || ack.eventIds.length !== expectedIds.length
+      || ack.eventIds.some((eventId, index) => eventId !== expectedIds[index])) {
+      throw new Error('Remote P2P repair acknowledgement does not match the exact offered range.');
+    }
+    report.antiEntropyRangesSent += 1;
+    report.antiEntropyEventsSent += events.length;
   }
 
   return report;
