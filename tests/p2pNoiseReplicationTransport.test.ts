@@ -6,6 +6,7 @@ import {
   type P2pNoiseMessageChannel,
 } from '../src/services/p2p/noiseReplicationTransport';
 import type { NoiseSessionBinding } from '../src/services/p2p/noiseTransportCodec';
+import { replicateP2pSession } from '../src/services/p2p/replicationSession';
 import type {
   AuthenticatedP2pSession,
   P2pPeerAuthorization,
@@ -116,14 +117,19 @@ function makeEvent(nodeId: string, sequence: number): P2pEvent {
   });
 }
 
-function makeRepository(localNodeId: string, initialEvents: P2pEvent[]): P2pReplicationRepository {
+function makeRepository(
+  localNodeId: string,
+  initialEvents: P2pEvent[],
+  initialCursors: { outbound?: Record<string, number>; inbound?: Record<string, number> } = {},
+): P2pReplicationRepository & { snapshotEvents: () => P2pEvent[] } {
   const events = [...initialEvents];
-  const outboundCursor = new Map<string, number>();
+  const outboundCursor = new Map<string, number>(Object.entries(initialCursors.outbound ?? {}));
   const offeredCursor = new Map<string, number>();
-  const inboundCursor = new Map<string, number>();
+  const inboundCursor = new Map<string, number>(Object.entries(initialCursors.inbound ?? {}));
   const key = (peerId: string) => peerId;
 
-  return {
+  const repository: P2pReplicationRepository & { snapshotEvents: () => P2pEvent[] } = {
+    snapshotEvents: () => [...events],
     getP2pOutboundPage: async (workspaceId, peerId, limit) => {
       const expectedCursor = outboundCursor.get(key(peerId)) ?? 0;
       const authored = events.filter((event) => event.nodeId === localNodeId
@@ -173,6 +179,7 @@ function makeRepository(localNodeId: string, initialEvents: P2pEvent[]): P2pRepl
       return { appendedEvents: batch.events.length, appliedRecords: batch.events.length, conflicts: 0, blockedByPendingLocal: 0 };
     },
   };
+  return repository;
 }
 
 test('Noise replication RPC connects bounded pages, exact ACKs and anti-entropy over one authenticated channel', async () => {
@@ -236,6 +243,52 @@ test('Noise replication RPC connects bounded pages, exact ACKs and anti-entropy 
     });
 
     assert.equal(await transportB.getRemoteContiguousNodeSequence(sessionB, 'node-a').catch(() => -1), -1);
+  } finally {
+    await transportA.close();
+  }
+});
+
+test('Noise RPC plus the replication-session engine repairs already-acknowledged missing event rows', async () => {
+  const sessionA = makeSession('a');
+  const sessionB = makeSession('b');
+  const eventA = makeEvent('node-a', 1);
+  const eventB = makeEvent('node-b', 1);
+  // Both normal page cursors already claim receipt, while the event rows are
+  // deliberately absent on the other peer. Anti-entropy must repair without
+  // rewinding or advancing those ordinary cursors.
+  const repoA = makeRepository('node-a', [eventA], {
+    outbound: { 'node-b': 1 }, inbound: { 'node-b': 1 },
+  });
+  const repoB = makeRepository('node-b', [eventB], {
+    outbound: { 'node-a': 1 }, inbound: { 'node-a': 1 },
+  });
+  const [channelA, channelB] = createChannelPair();
+  const transportA = new P2pNoiseReplicationTransport({
+    session: sessionA, repository: repoA, authorizePeer: async () => makeAuthorization(sessionA), channel: channelA,
+  });
+  const transportB = new P2pNoiseReplicationTransport({
+    session: sessionB, repository: repoB, authorizePeer: async () => makeAuthorization(sessionB), channel: channelB,
+  });
+  assert.equal(await transportA.start(), 'initiator');
+  assert.equal(await transportB.start(), 'responder');
+  try {
+    const report = await replicateP2pSession({
+      session: sessionA,
+      repository: repoA,
+      transport: transportA,
+      authorizePeer: async () => makeAuthorization(sessionA),
+      pageSize: 10,
+      maxPagesPerDirection: 4,
+    });
+    assert.equal(report.antiEntropyRangesReceived, 1);
+    assert.equal(report.antiEntropyEventsReceived, 1);
+    assert.equal(report.antiEntropyRangesSent, 1);
+    assert.equal(report.antiEntropyEventsSent, 1);
+    assert.equal(report.antiEntropyHasMore, false);
+    assert.deepEqual(repoA.snapshotEvents().map((event) => event.eventId).sort(), ['node-a:1', 'node-b:1']);
+    assert.deepEqual(repoB.snapshotEvents().map((event) => event.eventId).sort(), ['node-a:1', 'node-b:1']);
+    assert.equal(await repoA.getP2pPeerCursor(sessionA.workspaceId, 'node-b'), 1);
+    assert.equal(await repoB.getP2pPeerCursor(sessionB.workspaceId, 'node-a'), 1);
   } finally {
     await transportA.close();
   }

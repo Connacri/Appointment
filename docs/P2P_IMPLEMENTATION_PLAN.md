@@ -1022,8 +1022,8 @@ Merged into `main` in PR #49 (merge commit `214a4e522d2f10884e03fe9827f7bc6671dd
 
 Important limits:
 
-- This is a transport-independent orchestration contract plus the IndexedDB application path. It does not create a TLS/Noise socket or implement the Windows/Android transport adapter. The injected adapter must implement the new frontier, range fetch/send and repair-ACK methods over the already authenticated channel.
-- Windows SQLite has matching bounded contiguous-frontier and exact-range read primitives. Its authenticated transactional repair-apply entry point was added separately in commit `f33f1f17cb1316183a00b7ff9a067f97a7303e4a`; Windows session orchestration and transport remain open.
+- This section now has platform adapters: Android TypeScript RPC over the native Noise handle and a Windows native Rust RPC/database adapter. The adapters use the same sequential APPNSV02 request/response operations. GUI pairing/listener orchestration and physical cross-platform validation remain separate gates.
+- Windows SQLite has bounded contiguous-frontier/exact-range reads and authenticated transactional repair apply. The Windows RPC adapter now dispatches those operations over the shared Noise TCP channel; GUI accept/serve orchestration remains open.
 - The current planner compares contiguous prefixes. It repairs tail divergence from the first missing sequence; it does not discover arbitrary sparse holes beyond an equal common prefix. A later inventory/checkpoint protocol is needed for full sparse-gap discovery.
 - Tombstone retention/compaction, physical crash/reconnect tests and Windows↔Android conformance remain open.
 - Keep production topology `SINGLE_DEVICE`. Mock transport tests and CI do not authorize production multi-device activation.
@@ -1061,4 +1061,15 @@ Remaining: TCP listener/client adapters, binding discovered peer addresses to si
 - APPNSV02 now binds session ID, P2P protocol version, both node IDs, both membership device IDs, workspace/establishment scope, membership epoch/frontier, signing-key fingerprints and PAKE transcript hash into the Noise prologue.
 - The TypeScript codec has strict encode/decode and canonical round-trip tests. Android JNI exposes the binding retained by the live Noise TCP connection so `verifyAuthenticatedChannel` can validate actual channel state rather than trusting a session object supplied by the caller.
 - Windows PAKE enrollment exposes initiator-connect and responder-accept helpers over the same bounded Noise TCP implementation. A Windows regression test verifies a real localhost TCP handshake and chunked message exchange.
-- Remaining: construct the authenticated session from the PAKE/membership records, implement the TypeScript request/response replication adapter and responder dispatcher, advertise TCP endpoints through LAN discovery, persist pairwise credentials with Android Keystore/Windows DPAPI, then run physical Windows↔Android acceptance. Production stays `SINGLE_DEVICE`.
+- Remaining: wire the authenticated session into Windows/Android pairing UX and the Windows listener/accept worker, advertise the real TCP endpoint through LAN discovery, persist pairwise credentials with Android Keystore/Windows DPAPI, and run physical Windows↔Android acceptance. Production stays `SINGLE_DEVICE`.
+
+
+## 2026-12-01 — cross-platform Noise RPC and full session-engine simulation
+
+- Android now has `P2pNoiseReplicationTransport` plus `runP2pNoiseReplicationSession`, which binds the opaque native Noise handle to the existing bounded replication-session engine.
+- Windows native now has `P2pNoiseReplicationConnection`, a matching APPNSV02 sequential RPC client/responder API. It checks the live Noise role and binding, resolves local/peer P-256 keys from the SQLite membership registry, checks the accepted membership frontier on every request, and delegates inbound page/repair writes to the existing membership-fenced SQLite transactions.
+- The RPC operations are common across both implementations: `get_page`, `apply_page`, `ack_page`, `get_frontier`, `get_range`, `apply_repair`, `ack_repair`. The joiner/initiator issues requests; the inviter/responder calls `serve_one` on a dedicated worker.
+- A new end-to-end in-memory test runs the actual `replicateP2pSession` engine over paired RPC transports with deliberately missing, previously acknowledged event rows. It verifies bidirectional anti-entropy convergence and unchanged normal peer cursors.
+- CI on commit `cfdc51174c4200af6f65938bc6d238b59e517708`: Quality Checks green; Windows Native green with 147 tests, formatting, Clippy, executable and installer build; Web Deploy green. Published release `v1.2.89`.
+
+Still open: GUI/worker lifecycle, LAN TCP endpoint advertisement, actual pairing/session creation from the UI, persistent pairwise credential wrapping, physical Windows↔Android interoperability, sparse-gap inventory beyond contiguous prefixes, tombstone compaction and fault-injected disconnect/restart/revocation tests. Production remains `SINGLE_DEVICE`.

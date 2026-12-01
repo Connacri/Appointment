@@ -6,7 +6,7 @@
 
 ## 1. Current verified repository snapshot
 
-**P2P implementation commit: `f33f1f17cb1316183a00b7ff9a067f97a7303e4a`; release version commit: `e7bfa4dbc7927749c50b24284d1f25b0b0d640bd` (`v1.2.84`); package version `1.2.84`.** Published release: [Appointment PMS v1.2.84](https://github.com/Connacri/Appointment/releases/tag/v1.2.84), with signed Android APK/AAB and native Windows executable/installer. The React Native migration commits are documentation/issues only; no application runtime or data schema was changed.
+**P2P implementation baseline: `cfdc51174c4200af6f65938bc6d238b59e517708` on `main`; release version: `1.2.89`.** Published [Appointment PMS v1.2.89](https://github.com/Connacri/Appointment/releases/tag/v1.2.89) with signed Android APK/AAB and native Windows executable/installer. The release includes the shared Noise RPC adapters and Windows native SQLite integration. The React Native migration commits are documentation/issues only; no application runtime or data schema was changed.
 
 - Current Android runtime is still **Capacitor 8 / WebView**. `MainActivity` extends `BridgeActivity`; Gradle includes `:capacitor-android`; PAKE and LAN integrations are Capacitor plugins. No React Native application, dependency or CI target has been implemented.
 - Owner decision: migrate Android UI to **React Native + Hermes + native Android Views**. Keep the Web/PWA as React DOM + Vite. Share only platform-neutral domain/application contracts and Rust cores, not DOM components or CSS.
@@ -579,11 +579,11 @@ Status changes require a source diff, named test result and CI/device evidence. 
 ### 2026-12-01 — PAKE-bound Noise channel engine
 
 - Added a shared Rust Noise channel engine in pake-core, pinned to Snow 0.10.0 and Noise_NNpsk0_25519_ChaChaPoly_SHA256. The Noise PSK is derived from the mutually confirmed SPAKE2+ session key and never crosses a native boundary.
-- Canonical APPNSV01 prologue binds initiator/responder device IDs, workspace, establishment, membership epoch/frontier, both membership signing-key fingerprints and the PAKE transcript hash. Initiator/responder ordering is fixed: joining device initiates; inviter responds.
+- Canonical APPNSV02 prologue binds initiator/responder node IDs and membership device IDs, workspace, establishment, membership epoch/frontier, both membership signing-key fingerprints and the PAKE transcript hash. Initiator/responder ordering is fixed: joining device initiates; inviter responds.
 - Added bounded two-message handshake with encrypted responder confirmation and a first initiator transport confirmation. Application frames are blocked until mutual key confirmation; tamper/replay and bounded-frame tests cover the channel.
 - Windows PAKE can consume its one-use session-key handle into the shared Noise handshake. Android JNI exposes opaque Noise handles and bounded handshake/encrypt/decrypt methods; JavaScript receives no PSK or transport key.
-- TypeScript APPNSV01 encoder and codec tests added. The release preparation workflow will resolve and commit all three Rust lockfiles before tagging a release.
-- This does not yet provide a TCP listener/client, platform socket lifecycle, signed-membership authorization adapter, replication session/ACK loop or physical device proof. Snow has no independent formal audit; review of transport-state key zeroization is outstanding. Keep production SINGLE_DEVICE.
+- TypeScript APPNSV02 encoder and codec tests added. The release preparation workflow resolves and commits all three Rust lockfiles before tagging a release.
+- The shared Noise TCP engine, Android opaque-handle bridge, TypeScript replication RPC adapter, Windows native RPC/database adapter and bounded replication-session engine now exist. Application-level pairing/listener orchestration, LAN endpoint advertisement, secure persistent pairwise credentials and physical device proof remain open. Snow has no independent formal audit; review of transport-state key zeroization is outstanding. Keep production SINGLE_DEVICE.
 
 
 - Security audit note: RUSTSEC-2026-0620 is narrowly ignored in .cargo/audit.toml because Snow's X25519 path uses MontgomeryPoint x-only multiplication, which the advisory explicitly marks unaffected; CI uses stable Rust without AVX-512 build flags. Revisit this exception when the upstream dependency graph is patched.
@@ -595,4 +595,15 @@ Status changes require a source diff, named test result and CI/device evidence. 
 - Rust and TypeScript codecs enforce canonical UTF-8 identities, exact digest sizes, protocol version, unique node/device identities and no trailing bytes. Encoded binding is capped at 2 KiB.
 - `NoiseHandshake` and `NoiseTcpConnection` retain the authenticated binding and local role. Android JNI now returns binding bytes from the live connection handle for strict session/channel comparison.
 - Windows PAKE enrollment connects and accepts through the shared Noise TCP adapter; regression coverage includes localhost authentication and multi-frame transfer.
-- Outstanding: replication RPC adapter/server, LAN TCP-port advertisement, secure persistent pairwise-key storage, physical Android↔Windows tests, fault/restart/revocation recovery. Reconnect currently requires a fresh PAKE exchange because session keys are single-use. Keep production `SINGLE_DEVICE`.
+- Outstanding: wire the adapters into Windows/Android pairing and sync UX, advertise the actual TCP endpoint through LAN discovery, persist pairwise credentials securely, and run physical Android↔Windows tests plus fault/restart/revocation recovery. Reconnect currently requires a fresh PAKE exchange because session keys are single-use. Keep production `SINGLE_DEVICE`.
+
+
+### 2026-12-01 — cross-platform Noise replication RPC and session convergence
+
+- Added `src/services/p2p/noiseReplicationTransport.ts`: bounded sequential RPC for page fetch/apply/ACK, contiguous frontiers, exact repair-range fetch/apply and repair ACK. The PAKE joiner is the sole requester; the inviter serves requests. The native handle API is deliberately serialized because it exposes one mutable TCP stream operation at a time.
+- Added `runP2pNoiseReplicationSession` to bind a completed Android Noise connection to the existing `replicateP2pSession` engine. The responder remains in its request dispatcher; the initiator runs the bounded session pass.
+- Added `windows-native/src/p2p_transport.rs` with the same APPNSV02 wire operations, role checks, live membership-frontier/key checks and SQLite transaction dispatch. Added a durable peer-cursor read for repair apply and exact event-ID ACK verification.
+- Added an in-memory two-peer end-to-end test using the real replication-session engine over the new RPC adapter. It seeds asymmetric already-acknowledged missing rows, repairs both directions and proves both peers converge without changing ordinary inbound cursors.
+- Quality Checks [46643360200](https://github.com/Connacri/Appointment/actions/runs/46643360200) passed all required jobs. Windows Native [46643360219](https://github.com/Connacri/Appointment/actions/runs/46643360219) passed formatting, 147 tests, Clippy, native executable and installer packaging. Web Deploy [46643360002](https://github.com/Connacri/Appointment/actions/runs/46643360002) passed.
+- Published release: [Appointment PMS v1.2.89](https://github.com/Connacri/Appointment/releases/tag/v1.2.89).
+- This remains an in-memory two-peer test, not physical Windows↔Android acceptance. Windows GUI listener/accept lifecycle, LAN endpoint advertisement, Android/Windows pairing UX, secure persistent pairwise credentials, idle-timeout/reconnect behavior and real device fault injection remain open. Production remains `SINGLE_DEVICE`.

@@ -6,8 +6,9 @@ import {
   validateP2pEvent,
   type P2pEvent,
 } from './protocol';
-import type {
-  AuthenticatedP2pSession,
+import {
+  replicateP2pSession,
+  type AuthenticatedP2pSession,
   P2pAuthenticatedChannelBinding,
   P2pPeerAuthorization,
   P2pRemotePage,
@@ -15,6 +16,7 @@ import type {
   P2pReplicationAck,
   P2pReplicationRepository,
   P2pReplicationTransport,
+  P2pReplicationSessionReport,
 } from './replicationSession';
 
 const MAX_RPC_BYTES = 4 * 1024 * 1024;
@@ -660,4 +662,58 @@ export function createPakeCoreNoiseMessageChannel(connectionHandle: string): P2p
       await PakeCoreBridge.releaseHandle({ handle: connectionHandle });
     },
   };
+}
+
+
+export interface RunP2pNoiseReplicationSessionOptions
+  extends Omit<P2pNoiseReplicationTransportOptions, 'channel'> {
+  connectionHandle: string;
+  pageSize?: number;
+  maxPagesPerDirection?: number;
+}
+
+export interface P2pNoiseReplicationSessionController {
+  role: 'initiator' | 'responder';
+  report: P2pReplicationSessionReport | null;
+  close: () => Promise<void>;
+}
+
+/**
+ * Bind a completed native PAKE/Noise connection to the existing bounded
+ * replication-session engine. The initiator runs one sync pass; the responder
+ * remains in its request dispatcher until the caller closes the controller.
+ */
+export async function runP2pNoiseReplicationSession(
+  options: RunP2pNoiseReplicationSessionOptions,
+): Promise<P2pNoiseReplicationSessionController> {
+  const transport = new P2pNoiseReplicationTransport({
+    session: options.session,
+    repository: options.repository,
+    authorizePeer: options.authorizePeer,
+    channel: createPakeCoreNoiseMessageChannel(options.connectionHandle),
+  });
+  let role: 'initiator' | 'responder';
+  try {
+    role = await transport.start();
+  } catch (error) {
+    await transport.close().catch(() => undefined);
+    throw error;
+  }
+  if (role === 'responder') {
+    return { role, report: null, close: () => transport.close() };
+  }
+  try {
+    const report = await replicateP2pSession({
+      session: options.session,
+      repository: options.repository,
+      transport,
+      authorizePeer: options.authorizePeer,
+      pageSize: options.pageSize,
+      maxPagesPerDirection: options.maxPagesPerDirection,
+    });
+    return { role, report, close: () => transport.close() };
+  } catch (error) {
+    await transport.close().catch(() => undefined);
+    throw error;
+  }
 }
