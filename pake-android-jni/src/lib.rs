@@ -155,6 +155,25 @@ fn insert_noise_connection_locked(
     }
 }
 
+fn reinsert_noise_connection_locked(
+    registry: &mut HashMap<i64, NativeHandle>,
+    handle: i64,
+    connection: NoiseTcpConnection,
+) -> NativeResult<()> {
+    let interrupts = lock_noise_interrupts()?;
+    if !interrupts.contains_key(&handle) {
+        return Err(BridgeError::InvalidHandle);
+    }
+    registry.insert(
+        handle,
+        NativeHandle::NoiseConnection {
+            connection: Box::new(connection),
+            expires_at: native_handle_expiry(),
+        },
+    );
+    Ok(())
+}
+
 fn lock_handles() -> NativeResult<MutexGuard<'static, HashMap<i64, NativeHandle>>> {
     match handles().lock() {
         Ok(guard) => Ok(guard),
@@ -1219,17 +1238,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseSendMess
             }
         };
         let mut connection = connection;
-        connection
-            .send_message(&message)
-            .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
+        if connection.send_message(&message).is_err() {
+            let _ = interrupt_noise_handle(connection_handle);
+            return Err(map_bridge_error(env, BridgeError::Noise));
+        }
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
-        registry.insert(
-            connection_handle,
-            NativeHandle::NoiseConnection {
-                connection,
-                expires_at: native_handle_expiry(),
-            },
-        );
+        reinsert_noise_connection_locked(&mut registry, connection_handle, *connection)
+            .map_err(|error| map_bridge_error(env, error))?;
         env.byte_array_from_slice(&[1])
     })
 }
@@ -1254,19 +1269,16 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReceiveM
             }
         };
         let mut connection = connection;
-        let message = Zeroizing::new(
-            connection
-                .receive_message()
-                .map_err(|_| map_bridge_error(env, BridgeError::Noise))?,
-        );
+        let message = match connection.receive_message() {
+            Ok(message) => Zeroizing::new(message),
+            Err(_) => {
+                let _ = interrupt_noise_handle(connection_handle);
+                return Err(map_bridge_error(env, BridgeError::Noise));
+            }
+        };
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
-        registry.insert(
-            connection_handle,
-            NativeHandle::NoiseConnection {
-                connection,
-                expires_at: native_handle_expiry(),
-            },
-        );
+        reinsert_noise_connection_locked(&mut registry, connection_handle, *connection)
+            .map_err(|error| map_bridge_error(env, error))?;
         env.byte_array_from_slice(&message)
     })
 }
