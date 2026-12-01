@@ -6,7 +6,7 @@
 
 use appointment_pake_core::{
     compute_pake_transcript_hash, PakeContext, PakeInvite, PakeJoinerSession, PakeVerifierSession,
-    SessionKey, MAX_BINDING_CONTEXT_LENGTH,
+    NoiseHandshake, NoiseRole, NoiseSessionBinding, SessionKey, MAX_BINDING_CONTEXT_LENGTH,
 };
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -459,6 +459,22 @@ impl WindowsPakeEnrollment {
             .remove(session_key_id)
             .map(|entry| entry.value)
     }
+
+    /// Consume a PAKE session-key handle directly into the shared Noise handshake.
+    /// The PSK is derived and retained only inside the Rust transport state.
+    pub fn take_noise_handshake(
+        &mut self,
+        session_key_id: &str,
+        role: NoiseRole,
+        binding: &NoiseSessionBinding,
+    ) -> Result<NoiseHandshake, String> {
+        self.prune_expired_handles();
+        let entry = self
+            .session_keys
+            .remove(session_key_id)
+            .ok_or_else(|| "PAKE session-key handle is unknown, expired or already consumed.".to_string())?;
+        NoiseHandshake::new(entry.value, role, binding)
+    }
 }
 
 #[cfg(test)]
@@ -613,6 +629,76 @@ mod tests {
             assert!(ensure_capacity(limit - 1, limit, kind).is_ok());
             assert!(ensure_capacity(limit, limit, kind).is_err());
         }
+    }
+
+
+    #[test]
+    fn windows_pake_session_key_is_consumed_directly_into_noise_handshake() {
+        let pin = b"0123456789";
+        let mut inviter = WindowsPakeEnrollment::new();
+        let mut joiner = WindowsPakeEnrollment::new();
+        let offer = inviter
+            .create_invite(pin, "joiner", "inviter", &binding())
+            .unwrap();
+        let join_hello = joiner
+            .start_join(pin, &offer.context_wire, "joiner", "inviter", &binding())
+            .unwrap();
+        let verifier_hello = inviter
+            .start_verifier(&offer.invite_id, &join_hello.share_p)
+            .unwrap();
+        let join_confirmation = joiner
+            .finish_join(
+                &join_hello.session_id,
+                &verifier_hello.share_v,
+                &verifier_hello.confirm_v,
+            )
+            .unwrap();
+        let inviter_confirmation = inviter
+            .finish_verifier(&verifier_hello.session_id, &join_confirmation.confirm_p)
+            .unwrap();
+        assert_eq!(
+            join_confirmation.transcript_hash,
+            inviter_confirmation.transcript_hash
+        );
+
+        let noise_binding = NoiseSessionBinding {
+            initiator_device_id: "joiner".into(),
+            responder_device_id: "inviter".into(),
+            workspace_id: "workspace-1".into(),
+            establishment_id: "hotel-1".into(),
+            membership_epoch: 1,
+            membership_frontier_digest: [7; 32],
+            initiator_public_key_fingerprint: [8; 32],
+            responder_public_key_fingerprint: [9; 32],
+            pake_transcript_hash: join_confirmation.transcript_hash,
+        };
+        let mut initiator = joiner
+            .take_noise_handshake(
+                &join_confirmation.session_key_id,
+                NoiseRole::Initiator,
+                &noise_binding,
+            )
+            .unwrap();
+        let mut responder = inviter
+            .take_noise_handshake(
+                &inviter_confirmation.session_key_id,
+                NoiseRole::Responder,
+                &noise_binding,
+            )
+            .unwrap();
+
+        let first = initiator.write_handshake_message().unwrap();
+        assert!(!responder.read_handshake_message(&first).unwrap());
+        let second = responder.write_handshake_message().unwrap();
+        assert!(initiator.read_handshake_message(&second).unwrap());
+        assert!(initiator.into_transport().is_ok());
+        assert!(joiner
+            .take_noise_handshake(
+                &join_confirmation.session_key_id,
+                NoiseRole::Initiator,
+                &noise_binding,
+            )
+            .is_err());
     }
 
     #[test]
