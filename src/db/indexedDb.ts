@@ -1352,17 +1352,20 @@ class IndexedDbStore {
           return;
         }
         const event = cursor.value as P2pEvent;
-        if (event.workspaceId !== workspaceId || event.nodeId !== nodeId
-          || !Number.isSafeInteger(event.sequence) || event.sequence < 1) {
-          reject(new Error('Stored P2P event has an invalid anti-entropy identity.'));
-          return;
+        try {
+          validateP2pEvent(event);
+          if (event.workspaceId !== workspaceId || event.nodeId !== nodeId) {
+            throw new Error('Stored P2P event has an invalid anti-entropy identity.');
+          }
+          if (event.sequence !== expected) {
+            resolve(expected - 1);
+            return;
+          }
+          expected += 1;
+          cursor.continue();
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error('Invalid stored P2P anti-entropy event.'));
         }
-        if (event.sequence !== expected) {
-          resolve(expected - 1);
-          return;
-        }
-        expected += 1;
-        cursor.continue();
       };
       request.onerror = () => reject(request.error ?? new Error('Could not scan P2P event frontier.'));
     });
