@@ -1116,3 +1116,14 @@ Security and integration constraints:
 - The Windows listener-pair API is not yet wired into the Win32 pairing UI, and the Android listener helper is a native service API rather than a completed pairing screen. The exact ports must be advertised only while the listeners are active.
 - Automated CI and localhost tests do not prove physical Windows↔Android interoperability. No physical acceptance run is recorded here. Keep production topology `SINGLE_DEVICE`.
 
+
+
+## 2026-12-01 — atomic IndexedDB Genesis bootstrap slice
+
+Source committed on `main` through `aa3a54d8754e07e0d0cc5816a4f438f8b817220b`:
+
+- The IndexedDB membership repository now exposes `provisionTrustedGenesis`, which evaluates the canonical event with Rust before persistence and commits the trusted anchor, accepted Genesis event, owner registry projection and evaluation state in one strict transaction.
+- The command boundary `buildAndProvisionLocalMembershipGenesis` validates the initial owner-only event shape and delegates signing to the existing Rust/WASM event builder plus platform signing identity. It does not duplicate canonical encoding or authorize the event independently.
+- Regression tests cover accepted provisioning, rejection without partial state, repeated initialization and invalid draft rejection.
+
+CI evidence is pending and must be checked before marking this slice verified. The Windows SQLite equivalent is not implemented by this change. Next: port the atomic Genesis transaction to Windows SQLite with shared canonical fixtures, then implement the two-sided signed admission transaction bound to the confirmed PAKE transcript. Production remains `SINGLE_DEVICE`.
