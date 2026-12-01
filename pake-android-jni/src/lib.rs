@@ -5,9 +5,9 @@ use appointment_pake_core::{
     compute_pake_transcript_hash, NoiseHandshake, NoiseRole, NoiseSessionBinding,
     NoiseTcpConnection, NoiseTcpListener, NoiseTransportSession, PakeContext, PakeCoreError,
     PakeInvite, PakeJoinerSession, PakeVerifierSession, SessionKey, CONFIRMATION_LENGTH,
-    MAX_NOISE_MESSAGE_BYTES, MAX_BINDING_CONTEXT_LENGTH,
-    MAX_CONTEXT_WIRE_LENGTH, MAX_IDENTITY_LENGTH, MAX_NOISE_BINDING_BYTES,
-    MAX_NOISE_CIPHERTEXT_FRAME_BYTES, MAX_NOISE_HANDSHAKE_MESSAGE_BYTES,
+    MAX_BINDING_CONTEXT_LENGTH, MAX_CONTEXT_WIRE_LENGTH, MAX_IDENTITY_LENGTH,
+    MAX_NOISE_BINDING_BYTES, MAX_NOISE_CIPHERTEXT_FRAME_BYTES,
+    MAX_NOISE_HANDSHAKE_MESSAGE_BYTES, MAX_NOISE_MESSAGE_BYTES,
     MAX_NOISE_PLAINTEXT_FRAME_BYTES, P256_POINT_LENGTH, PIN_LENGTH,
 };
 use getrandom::fill;
@@ -933,7 +933,6 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReadPeer
     })
 }
 
-
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeBindNoiseListener<'local>(
     unowned_env: EnvUnowned<'local>,
@@ -945,11 +944,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeBindNoiseList
         let address_bytes = env.convert_byte_array(&address_array)?;
         let address_text = std::str::from_utf8(&address_bytes)
             .map_err(|_| map_bridge_error(env, BridgeError::InvalidArrayLength))?;
-        let address = address_text.parse::<SocketAddr>()
+        let address = address_text
+            .parse::<SocketAddr>()
             .map_err(|_| map_bridge_error(env, BridgeError::InvalidArrayLength))?;
         let listener = NoiseTcpListener::bind(address)
             .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
-        let port = listener.local_addr()
+        let port = listener
+            .local_addr()
             .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
             .port();
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
@@ -969,7 +970,9 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeBindNoiseList
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeConnectNoiseConnection<'local>(
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeConnectNoiseConnection<
+    'local,
+>(
     unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     address_array: JByteArray<'local>,
@@ -984,7 +987,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeConnectNoiseC
         let address_bytes = env.convert_byte_array(&address_array)?;
         let address_text = std::str::from_utf8(&address_bytes)
             .map_err(|_| map_bridge_error(env, BridgeError::InvalidArrayLength))?;
-        let address = address_text.parse::<SocketAddr>()
+        let address = address_text
+            .parse::<SocketAddr>()
             .map_err(|_| map_bridge_error(env, BridgeError::InvalidArrayLength))?;
         let handshake = {
             let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
@@ -1141,7 +1145,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseSendMess
             }
         };
         let mut connection = connection;
-        connection.send_message(&message)
+        connection
+            .send_message(&message)
             .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         registry.insert(
@@ -1176,7 +1181,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReceiveM
         };
         let mut connection = connection;
         let message = Zeroizing::new(
-            connection.receive_message()
+            connection
+                .receive_message()
                 .map_err(|_| map_bridge_error(env, BridgeError::Noise))?,
         );
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
