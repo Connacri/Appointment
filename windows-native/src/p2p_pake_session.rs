@@ -177,25 +177,43 @@ pub fn join_pake_invite(
     Ok((confirmation.session_key_id.clone(), accepted))
 }
 
+/// Inputs for the joining side of a PAKE + Noise invitation.
+pub struct P2pNoiseJoinRequest<'a> {
+    pub pake_address: SocketAddr,
+    pub noise_address: SocketAddr,
+    pub pin: &'a [u8],
+    pub expected_joining_device_id: &'a str,
+    pub expected_inviter_device_id: &'a str,
+    pub expected_inviter_node_id: &'a str,
+    pub expected_binding: &'a EnrollmentBinding,
+    /// All fields except session_id and pake_transcript_hash must be final.
+    pub noise_binding_template: &'a NoiseSessionBinding,
+    pub expected_local_node_id: &'a str,
+}
+
 /// Join an invitation over the PAKE endpoint, then establish Noise on the
 /// inviter's separate authenticated-transport endpoint.
 ///
 /// The returned RPC connection is created only after the local SQLite membership
 /// anchor, frontier, both active registry entries and public-key fingerprints pass.
 pub fn join_pake_noise_invitation(
-    pake_address: SocketAddr,
-    noise_address: SocketAddr,
+    request: P2pNoiseJoinRequest<'_>,
     enrollment: &Mutex<WindowsPakeEnrollment>,
-    pin: &[u8],
-    expected_joining_device_id: &str,
-    expected_inviter_device_id: &str,
-    expected_inviter_node_id: &str,
-    expected_binding: &EnrollmentBinding,
-    noise_binding_template: &NoiseSessionBinding,
     timeout: Duration,
     database: &PmsDatabase,
-    expected_local_node_id: &str,
 ) -> Result<P2pNoiseReplicationConnection, String> {
+    let P2pNoiseJoinRequest {
+        pake_address,
+        noise_address,
+        pin,
+        expected_joining_device_id,
+        expected_inviter_device_id,
+        expected_inviter_node_id,
+        expected_binding,
+        noise_binding_template,
+        expected_local_node_id,
+    } = request;
+
     validate_lan_endpoint(pake_address)?;
     validate_lan_endpoint(noise_address)?;
     if pake_address.ip() != noise_address.ip()
@@ -203,7 +221,10 @@ pub fn join_pake_noise_invitation(
         || timeout.is_zero()
         || timeout > MAX_PAKE_IO_TIMEOUT
     {
-        return Err("PAKE and Noise endpoints must use distinct ports on the same LAN peer and a bounded timeout.".into());
+        return Err(
+            "PAKE and Noise endpoints must use distinct ports on the same LAN peer and a bounded timeout."
+                .into(),
+        );
     }
 
     if !noise_binding_template.session_id.is_empty()
@@ -257,7 +278,7 @@ pub fn join_pake_noise_invitation(
         NoiseTcpConnection::connect(noise_address, handshake, timeout)?;
     if connection.role() != NoiseRole::Initiator
         || connection.binding().initiator_node_id != expected_local_node_id
-        || connection.binding().responder_node_id != noise_binding_template.responder_node_id
+        || connection.binding().responder_node_id != expected_inviter_node_id
     {
         let _ = connection.shutdown();
         return Err("Authenticated Noise identities differ from the selected invitation.".into());
