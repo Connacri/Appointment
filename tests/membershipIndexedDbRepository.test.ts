@@ -149,6 +149,61 @@ async function provision(repository: MembershipIndexedDbRepository): Promise<voi
   );
 }
 
+test('trusted Genesis, owner projection and evaluation state commit atomically', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+
+  const report = await repository.provisionTrustedGenesis(
+    workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, envelope(41),
+  );
+
+  assert.equal(report.appendedEvents, 1);
+  assert.equal(report.acceptedEvents, 1);
+  assert.equal(report.pendingEvents, 0);
+  assert.equal(report.disputedEvents, 0);
+  assert.equal(report.rejectedEvents, 0);
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 1);
+
+  const snapshot = await repository.getSnapshot(workspaceId, establishmentId);
+  assert.equal(snapshot.anchor.anchorSource, 'local_creation');
+  assert.equal(snapshot.evaluationState.revision, 1);
+  assert.deepEqual(snapshot.anchor.ownerDeviceId, ownerDeviceId);
+  assert.deepEqual(snapshot.anchor.ownerPublicKey, ownerPublicKey);
+
+  const registry = await repository.listRegistry(workspaceId, establishmentId);
+  assert.equal(registry.length, 1);
+  assert.equal(registry[0].deviceId, '6f776e65722d646576696365');
+  assert.equal(registry[0].status, 'active');
+  assert.equal(registry[0].role, 2);
+
+  await assert.rejects(
+    repository.provisionTrustedGenesis(
+      workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, envelope(42),
+    ),
+    /scope already contains trust or ledger data/i,
+  );
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 1);
+});
+
+test('rejected Genesis leaves no trusted anchor or partial membership state', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+
+  await assert.rejects(
+    repository.provisionTrustedGenesis(
+      workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, envelope(43, 99),
+    ),
+    /did not accept an isolated owner Genesis projection/i,
+  );
+
+  assert.equal(await repository.countEvents(workspaceId, establishmentId), 0);
+  await assert.rejects(
+    repository.getSnapshot(workspaceId, establishmentId),
+    /trusted membership snapshot is incomplete/i,
+  );
+  assert.deepEqual(await repository.listRegistry(workspaceId, establishmentId), []);
+});
+
 test('trusted anchor mutation during WASM evaluation aborts the ledger commit', async (t) => {
   let signalEvaluationStarted!: () => void;
   let releaseEvaluation!: () => void;
