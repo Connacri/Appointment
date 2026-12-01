@@ -66,3 +66,25 @@ test('SQLite repair reads reject missing, out-of-scope, unordered and oversized 
   assert.match(method, /total_bytes > MAX_P2P_BATCH_BYTES/);
   assert.match(method, /events\.len\(\) != expected_count/);
 });
+
+test('IndexedDB repair application preserves the normal page cursor and uses the shared atomic apply path', () => {
+  const wrapper = body(
+    indexedDb,
+    'public async applyReceivedP2pRepairRange(',
+    'public async applyReceivedP2pBatch(',
+  );
+  assert.match(wrapper, /getP2pPeerCursor\(batch\.workspaceId, batch\.peerId\)/);
+  assert.match(wrapper, /expectedCursor,\s*nextCursor: expectedCursor/);
+  assert.match(wrapper, /repairRange: batch\.range/);
+
+  const apply = indexedDb.slice(
+    indexedDb.indexOf('public async applyReceivedP2pBatch('),
+    indexedDb.indexOf('public async resolveP2pBookingConflict('),
+  );
+  assert.match(apply, /validateP2pRepairRange\(batch\.repairRange, batch\.workspaceId, batch\.events\)/);
+  assert.match(apply, /batch\.repairRange\.nodeId === batch\.peerId/);
+  assert.match(apply, /if \(!batch\.repairRange\)\s*\{\s*tx\.objectStore\('p2pPeerCursors'\)\.put/);
+  assert.match(apply, /membershipRegistry/);
+  assert.match(apply, /createStrictTransaction/);
+});
+
