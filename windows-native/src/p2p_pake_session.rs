@@ -9,7 +9,7 @@ use crate::p2p_pake_wire::PakeWireMessage;
 use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
 use crate::p2p_transport::P2pNoiseReplicationConnection;
 use appointment_pake_core::{NoiseRole, NoiseSessionBinding, NoiseTcpConnection};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -196,6 +196,16 @@ pub fn join_pake_noise_invitation(
     database: &PmsDatabase,
     expected_local_node_id: &str,
 ) -> Result<P2pNoiseReplicationConnection, String> {
+    validate_lan_endpoint(pake_address)?;
+    validate_lan_endpoint(noise_address)?;
+    if pake_address.ip() != noise_address.ip()
+        || pake_address.port() == noise_address.port()
+        || timeout.is_zero()
+        || timeout > MAX_PAKE_IO_TIMEOUT
+    {
+        return Err("PAKE and Noise endpoints must use distinct ports on the same LAN peer and a bounded timeout.".into());
+    }
+
     if !noise_binding_template.session_id.is_empty()
         || noise_binding_template.pake_transcript_hash != [0; 32]
         || noise_binding_template.protocol_version != 1
@@ -225,6 +235,7 @@ pub fn join_pake_noise_invitation(
         expected_binding,
         timeout,
     )?;
+    drop(stream);
     let mut key_guard = SessionKeyGuard {
         enrollment,
         session_key_id: session_key_id.clone(),
@@ -253,6 +264,24 @@ pub fn join_pake_noise_invitation(
     }
 
     P2pNoiseReplicationConnection::new(connection, database, expected_local_node_id)
+}
+
+fn validate_lan_endpoint(address: SocketAddr) -> Result<(), String> {
+    let IpAddr::V4(ip) = address.ip() else {
+        return Err("P2P transport currently requires an IPv4 LAN endpoint.".into());
+    };
+    let octets = ip.octets();
+    let shared_address_space = octets[0] == 100 && (64..=127).contains(&octets[1]);
+    if ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_loopback()
+        || !(ip.is_private() || ip.is_link_local() || shared_address_space)
+        || address.port() == 0
+    {
+        return Err("P2P transport endpoint is not a valid IPv4 LAN address and port.".into());
+    }
+    Ok(())
 }
 
 fn digest_hex(value: &[u8; 32]) -> String {
