@@ -590,9 +590,7 @@ mod tests {
         let mut responder =
             NoiseHandshake::new(inviting_key, NoiseRole::Responder, &shared_binding).unwrap();
         let first = initiator.write_handshake_message().unwrap();
-        responder.read_handshake_message(&first).unwrap();
-        let second = responder.write_handshake_message().unwrap();
-        assert!(initiator.read_handshake_message(&second).is_err());
+        assert!(responder.read_handshake_message(&first).is_err());
     }
 
     #[test]
