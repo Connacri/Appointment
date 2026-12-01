@@ -211,6 +211,11 @@ impl NoiseHandshake {
         Ok(Self { state, role })
     }
 
+    /// Return the role bound to this handshake.
+    pub(crate) fn role(&self) -> NoiseRole {
+        self.role
+    }
+
     /// True only after all handshake messages have been authenticated.
     pub fn is_finished(&self) -> bool {
         self.state.is_handshake_finished()
