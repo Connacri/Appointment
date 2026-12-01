@@ -6,9 +6,7 @@
 
 use crate::database::PmsDatabase;
 use crate::p2p_transport::P2pNoiseReplicationConnection;
-use appointment_pake_core::{
-    NoiseHandshake, NoiseRole, NoiseTcpConnection, NoiseTcpListener,
-};
+use appointment_pake_core::{NoiseHandshake, NoiseRole, NoiseTcpConnection, NoiseTcpListener};
 use std::net::{IpAddr, Shutdown, TcpStream};
 use std::time::Duration;
 
@@ -38,18 +36,18 @@ pub fn accept_noise_responder_for_discovered_peer(
     let (stream, remote_addr) = listener.accept_stream(timeout)?;
     if remote_addr.ip() != expected_peer_ip {
         let _ = stream.shutdown(Shutdown::Both);
-        return Err("Incoming P2P connection does not match the selected discovered peer IP.".into());
+        return Err(
+            "Incoming P2P connection does not match the selected discovered peer IP.".into(),
+        );
     }
 
-    let (connection, _handshake_hash) =
-        NoiseTcpConnection::accept(stream, handshake, timeout)?;
+    let (connection, _handshake_hash) = NoiseTcpConnection::accept(stream, handshake, timeout)?;
     if connection.role() != NoiseRole::Responder
         || connection.binding().initiator_node_id != expected_peer_node_id
     {
         let _ = connection.shutdown();
         return Err(
-            "Authenticated Noise peer identity does not match the selected discovered peer."
-                .into(),
+            "Authenticated Noise peer identity does not match the selected discovered peer.".into(),
         );
     }
 
