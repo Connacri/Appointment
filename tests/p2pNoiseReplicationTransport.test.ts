@@ -216,6 +216,7 @@ test('Noise replication RPC connects bounded pages, exact ACKs and anti-entropy 
       workspaceId: sessionA.workspaceId, peerId: 'node-b', expectedCursor: 0, nextCursor: 1,
     });
 
+    assert.equal(await repoB.getP2pContiguousNodeSequence(sessionB.workspaceId, 'node-a'), 1);
     assert.equal(await transportA.getRemoteContiguousNodeSequence(sessionA, 'node-b'), 1);
     const fetched = await transportA.fetchP2pRepairRange(sessionA, {
       nodeId: 'node-b', fromSequence: 1, toSequence: 1,
@@ -256,8 +257,8 @@ test('Noise replication RPC rejects local database node identity that differs fr
   assert.equal(await transportB.start(), 'responder');
   try {
     await assert.rejects(
-      transportA.getRemoteContiguousNodeSequence(sessionA, 'node-b'),
-      /Remote P2P request rejected/,
+      transportA.verifyAuthenticatedChannel(sessionA),
+      /database node identity differs/,
     );
   } finally {
     await transportA.close();

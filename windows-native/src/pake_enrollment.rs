@@ -472,8 +472,7 @@ impl WindowsPakeEnrollment {
         address: SocketAddr,
         timeout: Duration,
     ) -> Result<(NoiseTcpConnection, [u8; 32]), String> {
-        let handshake =
-            self.take_noise_handshake(session_key_id, NoiseRole::Initiator, binding)?;
+        let handshake = self.take_noise_handshake(session_key_id, NoiseRole::Initiator, binding)?;
         NoiseTcpConnection::connect(address, handshake, timeout)
     }
 
@@ -485,8 +484,7 @@ impl WindowsPakeEnrollment {
         binding: &NoiseSessionBinding,
         timeout: Duration,
     ) -> Result<(NoiseTcpConnection, [u8; 32], SocketAddr), String> {
-        let handshake =
-            self.take_noise_handshake(session_key_id, NoiseRole::Responder, binding)?;
+        let handshake = self.take_noise_handshake(session_key_id, NoiseRole::Responder, binding)?;
         listener.accept_connection(handshake, timeout)
     }
 
@@ -702,8 +700,7 @@ mod tests {
             responder_public_key_fingerprint: [9; 32],
             pake_transcript_hash: join_confirmation.transcript_hash,
         };
-        let listener =
-            NoiseTcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let listener = NoiseTcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
         let address = listener.local_addr().unwrap();
         let server_binding = noise_binding.clone();
         let server_key_id = inviter_confirmation.session_key_id.clone();
@@ -713,7 +710,9 @@ mod tests {
                 .accept_noise_tcp(&listener, &server_key_id, &server_binding, timeout)
                 .unwrap();
             let message = connection.receive_message().unwrap();
-            connection.send_message(b"windows-native-noise-ack").unwrap();
+            connection
+                .send_message(b"windows-native-noise-ack")
+                .unwrap();
             (message, handshake_hash, peer)
         });
 

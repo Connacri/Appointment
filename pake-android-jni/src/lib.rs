@@ -1122,7 +1122,9 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeAcceptNoiseCo
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeGetNoiseChannelBinding<'local>(
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeGetNoiseChannelBinding<
+    'local,
+>(
     unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     connection_handle: i64,

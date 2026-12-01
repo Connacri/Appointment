@@ -389,7 +389,15 @@ export class P2pNoiseReplicationTransport implements P2pReplicationTransport {
         || session.peerMembershipDeviceId !== this.options.session.peerMembershipDeviceId)) {
       throw new Error('P2P Noise transport cannot verify a different session.');
     }
-    return channelBinding(session, await this.options.channel.getBinding());
+    const liveBinding = await this.options.channel.getBinding();
+    const verified = channelBinding(session, liveBinding);
+    const localNodeId = liveBinding.initiatorDeviceId === session.localMembershipDeviceId
+      ? liveBinding.initiatorNodeId : liveBinding.responderNodeId;
+    const repositoryNodeId = await this.options.repository.getP2pLocalNodeId();
+    if (repositoryNodeId !== localNodeId) {
+      throw new Error('Local P2P database node identity differs from the authenticated Noise channel.');
+    }
+    return verified;
   }
 
   public async sendEvents(
