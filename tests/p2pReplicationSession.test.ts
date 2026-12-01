@@ -464,7 +464,7 @@ test('revalidates membership before every outbound and inbound page', async () =
       return authorization;
     },
   });
-  assert.equal(authorizationCalls, 9);
+  assert.equal(authorizationCalls, 10);
   assert.equal(inboundRequested, true);
 });
 
@@ -643,7 +643,7 @@ test('rejects an invalid remote repair range before applying or acknowledging it
   });
   await assert.rejects(replicateP2pSession({
     session, repository: repo, transport: wire, authorizePeer,
-  }), /does not match its bounded requested range/);
+  }), /scope mismatch, duplicate or sequence gap/);
   assert.equal(applied, false);
   assert.equal(acked, false);
 });
