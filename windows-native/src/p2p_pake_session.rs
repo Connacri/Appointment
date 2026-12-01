@@ -207,7 +207,9 @@ pub fn join_pake_noise_invitation(
             != expected_binding.membership_frontier_digest
         || noise_binding_template.membership_epoch == 0
     {
-        return Err("Noise binding template does not match the local PAKE invitation scope.".into());
+        return Err(
+            "Noise binding template does not match the local PAKE invitation scope.".into(),
+        );
     }
 
     let mut stream = TcpStream::connect_timeout(&address, timeout)
@@ -238,8 +240,7 @@ pub fn join_pake_noise_invitation(
         .take_noise_handshake(&session_key_id, NoiseRole::Initiator, &noise_binding)?;
     key_guard.armed = false;
 
-    let (connection, _handshake_hash) =
-        NoiseTcpConnection::initiate(stream, handshake, timeout)?;
+    let (connection, _handshake_hash) = NoiseTcpConnection::initiate(stream, handshake, timeout)?;
     if connection.role() != NoiseRole::Initiator
         || connection.binding().initiator_node_id != expected_local_node_id
         || connection.binding().responder_node_id != noise_binding_template.responder_node_id

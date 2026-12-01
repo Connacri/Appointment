@@ -109,10 +109,7 @@ pub fn accept_one_authenticated_invitation(
         .local_addr()
         .map_err(|_| "Could not inspect the P2P invitation listener.".to_string())?;
     validate_discovered_peer_endpoint(local_addr.ip(), request.expected_local_node_id)?;
-    validate_discovered_peer_endpoint(
-        request.expected_peer_ip,
-        request.expected_peer_node_id,
-    )?;
+    validate_discovered_peer_endpoint(request.expected_peer_ip, request.expected_peer_node_id)?;
 
     let context = PakeContext::decode(&request.offer.context_wire)
         .map_err(|_| "Stored PAKE invitation context is invalid.".to_string())?;
@@ -121,7 +118,9 @@ pub fn accept_one_authenticated_invitation(
         || context.id_verifier() != request.expected_local_device_id.as_bytes()
         || context.binding_context() != expected_binding.as_slice()
     {
-        return Err("PAKE invitation context does not match the selected device and establishment.".into());
+        return Err(
+            "PAKE invitation context does not match the selected device and establishment.".into(),
+        );
     }
 
     let template = request.noise_binding_template;
@@ -186,17 +185,12 @@ pub fn accept_one_authenticated_invitation(
     let handshake = enrollment
         .lock()
         .map_err(|_| "PAKE enrollment service lock is poisoned.".to_string())?
-        .take_noise_handshake(
-            &session_key_id,
-            NoiseRole::Responder,
-            &noise_binding,
-        )?;
+        .take_noise_handshake(&session_key_id, NoiseRole::Responder, &noise_binding)?;
     // The key handle has been consumed into the Noise handshake. Its guard is
     // now disarmed; on every earlier error it releases the still-pending key.
     session_key_guard.armed = false;
 
-    let (connection, _handshake_hash) =
-        NoiseTcpConnection::accept(stream, handshake, timeout)?;
+    let (connection, _handshake_hash) = NoiseTcpConnection::accept(stream, handshake, timeout)?;
     if connection.role() != NoiseRole::Responder
         || connection.binding().initiator_node_id != request.expected_peer_node_id
         || connection.binding().responder_node_id != request.expected_local_node_id
@@ -207,11 +201,8 @@ pub fn accept_one_authenticated_invitation(
 
     // This constructor rechecks the durable membership anchor, frontier, active
     // registry entries and both public-key fingerprints before a worker can start.
-    let worker = P2pNoiseResponderWorker::start(
-        connection,
-        database,
-        request.expected_local_node_id,
-    )?;
+    let worker =
+        P2pNoiseResponderWorker::start(connection, database, request.expected_local_node_id)?;
     Ok((worker, remote_addr))
 }
 
