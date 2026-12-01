@@ -13,6 +13,7 @@ const MESSAGE_HEADER_BYTES: usize = 24;
 const CHUNK_PAYLOAD_BYTES: usize = MAX_NOISE_PLAINTEXT_FRAME_BYTES - MESSAGE_HEADER_BYTES;
 const MAX_MESSAGE_CHUNKS: usize = MAX_NOISE_MESSAGE_BYTES.div_ceil(CHUNK_PAYLOAD_BYTES);
 const MAX_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Maximum application message accepted by the bounded chunk assembler (4 MiB).
 pub const MAX_NOISE_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -158,6 +159,7 @@ impl NoiseTcpConnection {
                 }
             }
         }
+        configure_session_stream(&stream)?;
         let connection = Self {
             stream,
             transport,
@@ -342,6 +344,14 @@ fn configure_stream(stream: &TcpStream, timeout: Duration) -> Result<(), String>
         .and_then(|_| stream.set_read_timeout(Some(timeout)))
         .and_then(|_| stream.set_write_timeout(Some(timeout)))
         .map_err(|_| "Could not configure the Noise TCP stream.".to_string())
+}
+
+/// Bound idle reads/writes after the handshake separately from connect/handshake timeouts.
+fn configure_session_stream(stream: &TcpStream) -> Result<(), String> {
+    stream
+        .set_read_timeout(Some(SESSION_IDLE_TIMEOUT))
+        .and_then(|_| stream.set_write_timeout(Some(SESSION_IDLE_TIMEOUT)))
+        .map_err(|_| "Could not configure the Noise TCP session idle timeout.".to_string())
 }
 
 #[cfg(test)]

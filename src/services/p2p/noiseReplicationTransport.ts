@@ -186,13 +186,20 @@ class P2pNoiseRpc {
   }
 
   public async close(): Promise<void> {
-    if (this.closed) return;
     this.closed = true;
-    await this.channel.close();
+    await this.closeChannel();
   }
+
+  private closePromise: Promise<void> | null = null;
 
   private fail(): void {
     this.closed = true;
+    void this.closeChannel().catch(() => undefined);
+  }
+
+  private closeChannel(): Promise<void> {
+    if (!this.closePromise) this.closePromise = this.channel.close();
+    return this.closePromise;
   }
 
   private async readLoop(handler: (operation: string, payload: unknown) => Promise<unknown>): Promise<void> {
@@ -362,6 +369,9 @@ export class P2pNoiseReplicationTransport implements P2pReplicationTransport {
 
   public async start(): Promise<'initiator' | 'responder'> {
     if (this.started) throw new Error('P2P Noise replication transport already started.');
+    await this.verifyAuthenticatedChannel(this.options.session);
+    const initialAuthorization = await this.options.authorizePeer(this.options.session);
+    assertAuthorization(this.options.session, initialAuthorization);
     const binding = await this.options.channel.getBinding();
     const isInitiator = binding.initiatorDeviceId === this.options.session.localMembershipDeviceId;
     const isResponder = binding.responderDeviceId === this.options.session.localMembershipDeviceId;

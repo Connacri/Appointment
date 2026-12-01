@@ -253,16 +253,11 @@ test('Noise replication RPC rejects local database node identity that differs fr
     session: sessionB, repository: makeRepository('node-b', []),
     authorizePeer: async () => makeAuthorization(sessionB), channel: channelB,
   });
-  assert.equal(await transportA.start(), 'initiator');
-  assert.equal(await transportB.start(), 'responder');
-  try {
-    await assert.rejects(
-      transportA.verifyAuthenticatedChannel(sessionA),
-      /database node identity differs/,
-    );
-  } finally {
-    await transportA.close();
-  }
+  await assert.rejects(
+    transportA.start(),
+    /database node identity differs/,
+  );
+  await transportA.close();
 });
 
 test('Noise replication responder cannot initiate a competing RPC stream', async () => {

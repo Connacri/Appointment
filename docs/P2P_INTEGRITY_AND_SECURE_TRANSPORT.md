@@ -69,3 +69,6 @@ Snow 0.10.0 currently resolves curve25519-dalek 4.1.3 for its X25519 Diffie-Hell
 - Every inbound RPC re-reads the live APPNSV02 binding, checks the local database node ID against the bound node identity, and re-evaluates signed membership before accessing the repository. Event scope, page cursors, repair ranges and exact event-ID ACKs are checked before responding.
 - The Android adapter uses opaque native connection handles; Noise keys remain in Rust. The in-memory transport tests cover the RPC operations and role constraints but do not prove Android↔Windows physical interoperability.
 - Remaining: Windows native must implement the same RPC wire contract and database dispatch; Android native socket blocking/timeout lifecycle requires device validation; connection teardown/reconnect and physical fault-injection remain open. Production topology remains `SINGLE_DEVICE`.
+
+
+- The established Noise TCP stream now uses a bounded 120-second idle timeout after the handshake; connect/accept/handshake timeouts remain independently bounded to 30 seconds. This avoids inheriting the short connection-establishment timeout as the application-session idle timeout. A timed-out stream is discarded and must be re-established with a fresh PAKE exchange.
