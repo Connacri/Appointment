@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 const MESSAGE_MAGIC: &[u8; 8] = b"APPMSG01";
 const MESSAGE_HEADER_BYTES: usize = 24;
 const CHUNK_PAYLOAD_BYTES: usize = MAX_NOISE_PLAINTEXT_FRAME_BYTES - MESSAGE_HEADER_BYTES;
-const MAX_MESSAGE_CHUNKS: usize =
-    (MAX_NOISE_MESSAGE_BYTES + CHUNK_PAYLOAD_BYTES - 1) / CHUNK_PAYLOAD_BYTES;
+const MAX_MESSAGE_CHUNKS: usize = MAX_NOISE_MESSAGE_BYTES.div_ceil(CHUNK_PAYLOAD_BYTES);
 const MAX_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Maximum application message accepted by the bounded chunk assembler (4 MiB).
