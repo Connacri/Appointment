@@ -445,7 +445,10 @@ mod tests {
         let mut stream = Cursor::new(Vec::new());
         initiator.send_frame(&mut stream, b"bounded page").unwrap();
         stream.set_position(0);
-        assert_eq!(responder.receive_frame(&mut stream).unwrap(), b"bounded page");
+        assert_eq!(
+            responder.receive_frame(&mut stream).unwrap(),
+            b"bounded page"
+        );
         let mut oversized = Cursor::new(u32::MAX.to_be_bytes().to_vec());
         assert!(responder.receive_frame(&mut oversized).is_err());
     }
@@ -468,7 +471,8 @@ mod tests {
         let expected = binding(transcript);
         let mut other = expected.clone();
         other.workspace_id = "different-workspace".into();
-        let mut initiator = NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &expected).unwrap();
+        let mut initiator =
+            NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &expected).unwrap();
         let mut responder = NoiseHandshake::new(inviter_key, NoiseRole::Responder, &other).unwrap();
         let first = initiator.write_handshake_message().unwrap();
         responder.read_handshake_message(&first).unwrap();
