@@ -6,7 +6,7 @@
 
 ## 1. Current verified repository snapshot
 
-**Current `main` head: `e7bfa4dbc7927749c50b24284d1f25b0b0d640bd` (`chore(release): v1.2.84`). P2P implementation commit: `f33f1f17cb1316183a00b7ff9a067f97a7303e4a`; package version `1.2.84`.** The React Native migration commits are documentation/issues only; no application runtime or data schema was changed.
+**P2P implementation commit: `f33f1f17cb1316183a00b7ff9a067f97a7303e4a`; release version commit: `e7bfa4dbc7927749c50b24284d1f25b0b0d640bd` (`v1.2.84`); package version `1.2.84`.** Published release: [Appointment PMS v1.2.84](https://github.com/Connacri/Appointment/releases/tag/v1.2.84), with signed Android APK/AAB and native Windows executable/installer. The React Native migration commits are documentation/issues only; no application runtime or data schema was changed.
 
 - Current Android runtime is still **Capacitor 8 / WebView**. `MainActivity` extends `BridgeActivity`; Gradle includes `:capacitor-android`; PAKE and LAN integrations are Capacitor plugins. No React Native application, dependency or CI target has been implemented.
 - Owner decision: migrate Android UI to **React Native + Hermes + native Android Views**. Keep the Web/PWA as React DOM + Vite. Share only platform-neutral domain/application contracts and Rust cores, not DOM components or CSS.
