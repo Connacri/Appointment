@@ -71,8 +71,10 @@ fn find_active_member<'a>(
 ) -> Result<&'a MembershipRegistryEntry, String> {
     let entry = registry
         .iter()
-        .find(|entry| entry.device_id == device_id)
-        .ok_or_else(|| "Noise endpoint is absent from the trusted membership registry.".to_string())?;
+        .find(|entry| entry.device_id.as_slice() == device_id)
+        .ok_or_else(|| {
+            "Noise endpoint is absent from the trusted membership registry.".to_string()
+        })?;
     if entry.revoked {
         return Err("Noise endpoint is revoked in the trusted membership registry.".into());
     }
@@ -129,7 +131,8 @@ impl P2pNoiseReplicationConnection {
         if snapshot.frontier_digest != binding.membership_frontier_digest {
             return Err("Noise channel membership frontier is stale.".into());
         }
-        let registry = database.list_membership_registry(&binding.workspace_id, &binding.establishment_id)?;
+        let registry =
+            database.list_membership_registry(&binding.workspace_id, &binding.establishment_id)?;
         let local_device_id = local_device.as_bytes().to_vec();
         let peer_device_id = peer_device.as_bytes().to_vec();
         let local_member = find_active_member(&registry, &local_device_id)?;
@@ -179,7 +182,9 @@ impl P2pNoiseReplicationConnection {
     ) -> Result<Value, String> {
         self.validate_current_membership(database)?;
         if self.connection.role() != NoiseRole::Initiator {
-            return Err("Only the authenticated Noise initiator may issue P2P replication requests.".into());
+            return Err(
+                "Only the authenticated Noise initiator may issue P2P replication requests.".into(),
+            );
         }
         if self.next_request_id > MAX_RPC_REQUESTS {
             return Err("P2P RPC per-session request limit reached.".into());
@@ -221,7 +226,9 @@ impl P2pNoiseReplicationConnection {
     /// Noise session idle timeout.
     pub fn serve_one(&mut self, database: &mut PmsDatabase) -> Result<(), String> {
         if self.connection.role() != NoiseRole::Responder {
-            return Err("Only the authenticated Noise responder may serve P2P RPC requests.".into());
+            return Err(
+                "Only the authenticated Noise responder may serve P2P RPC requests.".into(),
+            );
         }
         let request_bytes = self.connection.receive_message()?;
         let request: Value = serde_json::from_slice(&request_bytes)
@@ -268,13 +275,13 @@ impl P2pNoiseReplicationConnection {
         if snapshot.frontier_digest != self.peer.membership_frontier_digest {
             return Err("P2P membership frontier changed during the Noise session.".into());
         }
-        let registry = database.list_membership_registry(
-            &self.peer.workspace_id,
-            &self.peer.establishment_id,
-        )?;
+        let registry = database
+            .list_membership_registry(&self.peer.workspace_id, &self.peer.establishment_id)?;
         let local = find_active_member(&registry, &self.peer.local_device_id)?;
         let remote = find_active_member(&registry, &self.peer.peer_device_id)?;
-        if local.public_key != self.peer.local_public_key || remote.public_key != self.peer.peer_public_key {
+        if local.public_key != self.peer.local_public_key
+            || remote.public_key != self.peer.peer_public_key
+        {
             return Err("P2P membership signing key changed during the Noise session.".into());
         }
         Ok(())
@@ -325,9 +332,19 @@ impl P2pNoiseReplicationConnection {
                 let expected = required_u64(payload, "expectedCursor", 0, i64::MAX as u64)? as i64;
                 let next = required_u64(payload, "nextCursor", 0, i64::MAX as u64)? as i64;
                 let events: Vec<P2pEvent> = serde_json::from_value(
-                    payload.get("events").cloned().ok_or("P2P page events are missing")?,
-                ).map_err(|_| "P2P page event envelope is invalid.".to_string())?;
-                validate_page_events(&workspace_id, &self.peer.peer_node_id, expected, next, &events)?;
+                    payload
+                        .get("events")
+                        .cloned()
+                        .ok_or("P2P page events are missing")?,
+                )
+                .map_err(|_| "P2P page event envelope is invalid.".to_string())?;
+                validate_page_events(
+                    &workspace_id,
+                    &self.peer.peer_node_id,
+                    expected,
+                    next,
+                    &events,
+                )?;
                 database.apply_authenticated_p2p_batch(AuthenticatedP2pInboundBatch {
                     batch: P2pInboundBatch {
                         workspace_id: &workspace_id,
@@ -357,16 +374,22 @@ impl P2pNoiseReplicationConnection {
                 let expected = required_u64(payload, "expectedCursor", 0, i64::MAX as u64)? as i64;
                 let next = required_u64(payload, "nextCursor", 0, i64::MAX as u64)? as i64;
                 database.acknowledge_p2p_outbound_page(
-                    &workspace_id, &self.peer.peer_node_id, expected, next,
+                    &workspace_id,
+                    &self.peer.peer_node_id,
+                    expected,
+                    next,
                 )?;
                 Ok(json!({ "accepted": true }))
             }
             "get_frontier" => {
                 let node_id = required_string(payload, "nodeId", 128)?;
                 if node_id != self.peer.local_node_id && node_id != self.peer.peer_node_id {
-                    return Err("P2P frontier query is outside the authenticated peer scope.".into());
+                    return Err(
+                        "P2P frontier query is outside the authenticated peer scope.".into(),
+                    );
                 }
-                let sequence = database.get_p2p_contiguous_node_sequence(&workspace_id, &node_id)?;
+                let sequence =
+                    database.get_p2p_contiguous_node_sequence(&workspace_id, &node_id)?;
                 Ok(json!({ "sequence": sequence }))
             }
             "get_range" => {
@@ -376,7 +399,8 @@ impl P2pNoiseReplicationConnection {
                 }
                 let from = required_u64(payload, "fromSequence", 1, u64::MAX)?;
                 let to = required_u64(payload, "toSequence", from, u64::MAX)?;
-                let events = database.get_p2p_events_by_node_range(&workspace_id, &node_id, from, to)?;
+                let events =
+                    database.get_p2p_events_by_node_range(&workspace_id, &node_id, from, to)?;
                 validate_repair_events(&workspace_id, &node_id, from, to, &events)?;
                 Ok(json!({ "events": events }))
             }
@@ -388,10 +412,15 @@ impl P2pNoiseReplicationConnection {
                 let from = required_u64(payload, "fromSequence", 1, u64::MAX)?;
                 let to = required_u64(payload, "toSequence", from, u64::MAX)?;
                 let events: Vec<P2pEvent> = serde_json::from_value(
-                    payload.get("events").cloned().ok_or("P2P repair events are missing")?,
-                ).map_err(|_| "P2P repair event envelope is invalid.".to_string())?;
+                    payload
+                        .get("events")
+                        .cloned()
+                        .ok_or("P2P repair events are missing")?,
+                )
+                .map_err(|_| "P2P repair event envelope is invalid.".to_string())?;
                 validate_repair_events(&workspace_id, &node_id, from, to, &events)?;
-                let cursor = database.get_p2p_peer_cursor(&workspace_id, &self.peer.peer_node_id)?;
+                let cursor =
+                    database.get_p2p_peer_cursor(&workspace_id, &self.peer.peer_node_id)?;
                 database.apply_authenticated_p2p_repair_range(
                     AuthenticatedP2pInboundBatch {
                         batch: P2pInboundBatch {
@@ -414,7 +443,10 @@ impl P2pNoiseReplicationConnection {
                         to_sequence: to,
                     },
                 )?;
-                let event_ids = events.iter().map(|event| event.event_id.clone()).collect::<Vec<_>>();
+                let event_ids = events
+                    .iter()
+                    .map(|event| event.event_id.clone())
+                    .collect::<Vec<_>>();
                 Ok(json!({
                     "workspaceId": workspace_id, "nodeId": node_id,
                     "fromSequence": from, "toSequence": to, "eventIds": event_ids,
@@ -428,9 +460,14 @@ impl P2pNoiseReplicationConnection {
                 let from = required_u64(payload, "fromSequence", 1, u64::MAX)?;
                 let to = required_u64(payload, "toSequence", from, u64::MAX)?;
                 let event_ids: Vec<String> = serde_json::from_value(
-                    payload.get("eventIds").cloned().ok_or("P2P repair ACK IDs are missing")?,
-                ).map_err(|_| "P2P repair ACK IDs are invalid.".to_string())?;
-                let events = database.get_p2p_events_by_node_range(&workspace_id, &node_id, from, to)?;
+                    payload
+                        .get("eventIds")
+                        .cloned()
+                        .ok_or("P2P repair ACK IDs are missing")?,
+                )
+                .map_err(|_| "P2P repair ACK IDs are invalid.".to_string())?;
+                let events =
+                    database.get_p2p_events_by_node_range(&workspace_id, &node_id, from, to)?;
                 validate_repair_events(&workspace_id, &node_id, from, to, &events)?;
                 if event_ids.len() != events.len()
                     || events.iter().zip(event_ids.iter()).any(|(event, id)| &event.event_id != id)
@@ -532,8 +569,8 @@ mod tests {
     }
 
     fn sample_event(node_id: &str, workspace_id: &str, sequence: u64) -> P2pEvent {
-        use std::collections::BTreeMap;
         use crate::p2p::P2pOperation;
+        use std::collections::BTreeMap;
         let mut clock = BTreeMap::new();
         clock.insert(node_id.to_string(), sequence);
         P2pEvent {
