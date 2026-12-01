@@ -388,12 +388,22 @@ impl NoiseTransportSession {
     }
 
     /// Send the initiator key-confirmation record over a reliable stream.
-    pub fn write_peer_confirmation_frame<W: Write>(&mut self, stream: &mut W) -> Result<(), String> {
-        write_frame(stream, &self.write_peer_confirmation()?, MAX_NOISE_CIPHERTEXT_FRAME_BYTES)
+    pub fn write_peer_confirmation_frame<W: Write>(
+        &mut self,
+        stream: &mut W,
+    ) -> Result<(), String> {
+        write_frame(
+            stream,
+            &self.write_peer_confirmation()?,
+            MAX_NOISE_CIPHERTEXT_FRAME_BYTES,
+        )
     }
 
     /// Receive and verify the initiator key-confirmation record over a reliable stream.
-    pub fn read_peer_confirmation_frame<R: Read>(&mut self, stream: &mut R) -> Result<bool, String> {
+    pub fn read_peer_confirmation_frame<R: Read>(
+        &mut self,
+        stream: &mut R,
+    ) -> Result<bool, String> {
         self.read_peer_confirmation(&read_frame(stream, MAX_NOISE_CIPHERTEXT_FRAME_BYTES)?)
     }
 
@@ -493,7 +503,9 @@ mod tests {
         let (mut responder_transport, responder_hash) = responder.into_transport().unwrap();
         assert_eq!(initiator_hash, responder_hash);
         let confirmation = initiator_transport.write_peer_confirmation().unwrap();
-        assert!(responder_transport.read_peer_confirmation(&confirmation).unwrap());
+        assert!(responder_transport
+            .read_peer_confirmation(&confirmation)
+            .unwrap());
         assert!(initiator_transport.is_mutually_confirmed());
         assert!(responder_transport.is_mutually_confirmed());
         (initiator_transport, responder_transport)
@@ -522,8 +534,10 @@ mod tests {
     fn application_frames_are_blocked_until_both_peers_confirm_the_pake_psk() {
         let (joiner_key, inviter_key, transcript) = confirmed_keys();
         let binding = binding(transcript);
-        let mut initiator = NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &binding).unwrap();
-        let mut responder = NoiseHandshake::new(inviter_key, NoiseRole::Responder, &binding).unwrap();
+        let mut initiator =
+            NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &binding).unwrap();
+        let mut responder =
+            NoiseHandshake::new(inviter_key, NoiseRole::Responder, &binding).unwrap();
         let first = initiator.write_handshake_message().unwrap();
         responder.read_handshake_message(&first).unwrap();
         let second = responder.write_handshake_message().unwrap();
@@ -564,6 +578,21 @@ mod tests {
         assert!(responder.decrypt(&tampered).is_err());
         assert_eq!(responder.decrypt(&ciphertext).unwrap(), b"authentic");
         assert!(responder.decrypt(&ciphertext).is_err());
+    }
+
+    #[test]
+    fn different_pake_psks_fail_during_encrypted_responder_confirmation() {
+        let (joining_key, _, _) = confirmed_keys();
+        let (_, inviting_key, _) = confirmed_keys();
+        let shared_binding = binding([12; 32]);
+        let mut initiator =
+            NoiseHandshake::new(joining_key, NoiseRole::Initiator, &shared_binding).unwrap();
+        let mut responder =
+            NoiseHandshake::new(inviting_key, NoiseRole::Responder, &shared_binding).unwrap();
+        let first = initiator.write_handshake_message().unwrap();
+        responder.read_handshake_message(&first).unwrap();
+        let second = responder.write_handshake_message().unwrap();
+        assert!(initiator.read_handshake_message(&second).is_err());
     }
 
     #[test]

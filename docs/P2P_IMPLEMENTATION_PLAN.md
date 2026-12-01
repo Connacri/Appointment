@@ -1048,7 +1048,7 @@ Implemented directly on main:
 
 - Added the shared Rust Noise engine to pake-core, pinned to Snow 0.10.0 and the standard Noise_NNpsk0_25519_ChaChaPoly_SHA256 suite.
 - The engine consumes the PAKE session-key object, derives the domain-separated Noise PSK in Rust and uses the strict APPNSV01 prologue to bind both device IDs, workspace, establishment, membership epoch/frontier, both P-256 signing-key fingerprints and the confirmed PAKE transcript.
-- Added a two-message handshake state machine, matching channel-binding hash, ordered authenticated record encryption/decryption, replay/tamper tests and bounded four-byte length-prefixed stream framing.
+- Added a two-message handshake with encrypted responder key confirmation, an initiator transport confirmation, a matching channel-binding hash and a hard gate blocking application frames until both sides confirm. Added ordered authenticated record encryption/decryption, replay/tamper tests and bounded four-byte length-prefixed stream framing.
 - Windows PAKE now has a single-use helper to move the confirmed session-key handle directly into the shared Noise handshake.
 - Android JNI now owns Noise handshake and transport handles and exposes only bounded public handshake messages, ciphertext and authenticated application plaintext. No PSK or transport key is returned.
 - Added a TypeScript APPNSV01 encoder and Rust/TypeScript codec coverage.

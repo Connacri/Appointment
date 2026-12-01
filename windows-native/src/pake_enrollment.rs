@@ -690,7 +690,12 @@ mod tests {
         assert!(!responder.read_handshake_message(&first).unwrap());
         let second = responder.write_handshake_message().unwrap();
         assert!(initiator.read_handshake_message(&second).unwrap());
-        assert!(initiator.into_transport().is_ok());
+        let (mut initiator_transport, _) = initiator.into_transport().unwrap();
+        let (mut responder_transport, _) = responder.into_transport().unwrap();
+        let confirmation = initiator_transport.write_peer_confirmation().unwrap();
+        assert!(responder_transport.read_peer_confirmation(&confirmation).unwrap());
+        assert!(initiator_transport.is_mutually_confirmed());
+        assert!(responder_transport.is_mutually_confirmed());
         assert!(joiner
             .take_noise_handshake(
                 &join_confirmation.session_key_id,

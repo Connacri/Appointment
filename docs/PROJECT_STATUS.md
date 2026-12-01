@@ -580,7 +580,7 @@ Status changes require a source diff, named test result and CI/device evidence. 
 
 - Added a shared Rust Noise channel engine in pake-core, pinned to Snow 0.10.0 and Noise_NNpsk0_25519_ChaChaPoly_SHA256. The Noise PSK is derived from the mutually confirmed SPAKE2+ session key and never crosses a native boundary.
 - Canonical APPNSV01 prologue binds initiator/responder device IDs, workspace, establishment, membership epoch/frontier, both membership signing-key fingerprints and the PAKE transcript hash. Initiator/responder ordering is fixed: joining device initiates; inviter responds.
-- Added bounded two-message handshake, channel-binding hash, ordered record encryption/decryption, tamper/replay rejection tests and bounded reliable-stream frame helpers.
+- Added bounded two-message handshake with encrypted responder confirmation and a first initiator transport confirmation. Application frames are blocked until mutual key confirmation; tamper/replay and bounded-frame tests cover the channel.
 - Windows PAKE can consume its one-use session-key handle into the shared Noise handshake. Android JNI exposes opaque Noise handles and bounded handshake/encrypt/decrypt methods; JavaScript receives no PSK or transport key.
 - TypeScript APPNSV01 encoder and codec tests added. The release preparation workflow will resolve and commit all three Rust lockfiles before tagging a release.
 - This does not yet provide a TCP listener/client, platform socket lifecycle, signed-membership authorization adapter, replication session/ACK loop or physical device proof. Snow has no independent formal audit; review of transport-state key zeroization is outstanding. Keep production SINGLE_DEVICE.
