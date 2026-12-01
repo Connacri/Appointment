@@ -115,7 +115,10 @@ pub fn accept_one_authenticated_invitation(
     validate_discovered_peer_endpoint(local_addr.ip(), request.expected_local_node_id)?;
     validate_discovered_peer_endpoint(request.expected_peer_ip, request.expected_peer_node_id)?;
     if noise_local_addr.ip() != local_addr.ip() || noise_local_addr.port() == local_addr.port() {
-        return Err("PAKE and Noise listeners must use distinct ports on the same explicit LAN interface.".into());
+        return Err(
+            "PAKE and Noise listeners must use distinct ports on the same explicit LAN interface."
+                .into(),
+        );
     }
 
     let context = PakeContext::decode(&request.offer.context_wire)

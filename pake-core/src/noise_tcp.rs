@@ -375,7 +375,7 @@ mod tests {
         compute_pake_transcript_hash, NoiseSessionBinding, PakeContext, PakeInvite,
         PakeJoinerSession,
     };
-    use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
+    use std::net::{IpAddr, Ipv4Addr};
     use std::thread;
 
     fn confirmed_keys() -> (crate::SessionKey, crate::SessionKey, [u8; 32]) {
