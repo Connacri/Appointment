@@ -231,6 +231,19 @@ Every status change must cite a commit, test name/result, CI run or reproducible
 - Quality Checks, Windows Native, Web Deploy and Production Release passed on the pre-release source candidate e70709b8e6e4601cf0881c672513f53bcb29a994; release automation then created version commit d078d24d92230d287d76aab4cfef926666904380 (v1.2.99). The source change in this section is present on current main; subsequent changes require fresh CI.
 - Not yet wired to the Windows UI/discovery approval workflow or Android native UI. No signed membership admission event is created by PAKE itself. Physical Windows↔Android acceptance remains NOT RUN and production remains SINGLE_DEVICE.
 
+
+
+## 2026-12-01 — admission hardening and source filtering
+
+Implemented directly on `main`:
+
+- Windows PAKE admission now has a process-local per-source-IP budget of 10 attempts per 10-minute window, with a hard cap of 128 tracked source addresses. Expired entries are purged before capacity checks; a full limiter fails closed. The invite's independent five-attempt PAKE budget and bounded handle lifetime remain in force.
+- The Windows Noise acceptor no longer aborts the selected invitation on the first connection from an unrelated LAN address. It rejects and closes up to seven unselected-source connections, keeps one absolute accept deadline, and only starts the Noise handshake after accepting the expected discovery source IP.
+- Android `PakeCorePlugin` now caps concurrent PAKE listener handles at 4 and PAKE socket handles at 16. Registration is synchronized so concurrent plugin calls cannot exceed either limit. Existing `handleOnDestroy` cleanup closes all tracked PAKE sockets and listeners.
+- These controls bound native socket/handle growth and reduce off-path LAN connection interference. They do not authenticate discovery packets, prevent an attacker sharing the selected source IP from causing denial of service, or replace PAKE/Noise/membership verification.
+- Quality Checks, Windows Native, Web Deploy and Production Release are being rerun on the current source after these changes. The previous candidate `968edb06aefb2d749ed29b3c7dae14ac878bb850` passed Quality Checks and Web Deploy and was released as v1.3.0 before the Android handle caps and Noise source-filter correction.
+- Physical Windows↔Android acceptance remains NOT RUN. The listener/accept APIs are not yet wired into a complete Win32 pairing/approval UI, and no PAKE operation itself creates signed membership admission. Keep production `SINGLE_DEVICE`.
+
 ## Architecture and implementation history recovered from the former mixed data-contract document
 
 The following sections preserve the previous P2P architecture, implementation evidence and deployment-topology policy. They are separated from the normative data contract so that future data changes do not require navigating P2P project history.
