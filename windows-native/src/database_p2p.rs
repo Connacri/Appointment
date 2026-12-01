@@ -811,6 +811,68 @@ mod tests {
     }
 
     #[test]
+    fn anti_entropy_frontier_uses_contiguous_stored_events_not_vector_clock_maxima() {
+        let db = database();
+        for sequence in 1..=3 {
+            local_booking_event(
+                &db,
+                "workspace-a",
+                "node-a",
+                &format!("booking-{sequence}"),
+                P2pOperation::Upsert,
+                Some(json!({"sequence": sequence})),
+                "2026-11-23T08:00:00Z",
+            );
+        }
+
+        db.connection
+            .execute(
+                "DELETE FROM p2p_events WHERE workspace_id=?1 AND node_id=?2 AND sequence=?3",
+                params!["workspace-a", "node-a", 2],
+            )
+            .unwrap();
+
+        // p2p_clock still remembers sequence 3, but the durable event prefix ends at 1.
+        assert_eq!(
+            db.get_p2p_contiguous_node_sequence("workspace-a", "node-a")
+                .unwrap(),
+            1
+        );
+        assert!(db
+            .get_p2p_events_by_node_range("workspace-a", "node-a", 2, 3)
+            .is_err());
+    }
+
+    #[test]
+    fn anti_entropy_reads_only_exact_bounded_contiguous_event_ranges() {
+        let db = database();
+        for sequence in 1..=3 {
+            local_booking_event(
+                &db,
+                "workspace-a",
+                "node-a",
+                &format!("booking-{sequence}"),
+                P2pOperation::Upsert,
+                Some(json!({"sequence": sequence})),
+                "2026-11-23T08:00:00Z",
+            );
+        }
+
+        let events = db
+            .get_p2p_events_by_node_range("workspace-a", "node-a", 2, 3)
+            .unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].sequence, 2);
+        assert_eq!(events[1].sequence, 3);
+        assert!(db
+            .get_p2p_events_by_node_range("workspace-b", "node-a", 2, 3)
+            .is_err());
+        assert!(db
+            .get_p2p_events_by_node_range("workspace-a", "node-a", 1, 501)
+            .is_err());
+    }
+
+    #[test]
     fn local_events_are_durable_and_advance_workspace_vector_clock() {
         let db = database();
         let first = local_booking_event(
