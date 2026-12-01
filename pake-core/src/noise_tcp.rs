@@ -1,8 +1,7 @@
 //! Authenticated TCP adapter and bounded multi-frame message transport.
 
 use crate::noise_transport::{
-    NoiseHandshake, NoiseRole, NoiseTransportSession, MAX_NOISE_CIPHERTEXT_FRAME_BYTES,
-    MAX_NOISE_PLAINTEXT_FRAME_BYTES,
+    NoiseHandshake, NoiseRole, NoiseTransportSession, MAX_NOISE_PLAINTEXT_FRAME_BYTES,
 };
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread;
@@ -31,14 +30,16 @@ impl NoiseTcpListener {
         }
         let listener = TcpListener::bind(address)
             .map_err(|_| "Could not bind the Noise TCP listener.".to_string())?;
-        listener.set_nonblocking(true)
+        listener
+            .set_nonblocking(true)
             .map_err(|_| "Could not configure the Noise TCP listener.".to_string())?;
         Ok(Self { listener })
     }
 
     /// Return the actual bound address, including the selected port when port zero was used.
     pub fn local_addr(&self) -> Result<SocketAddr, String> {
-        self.listener.local_addr()
+        self.listener
+            .local_addr()
             .map_err(|_| "Could not read the Noise TCP listener address.".to_string())
     }
 
@@ -96,7 +97,10 @@ impl NoiseTcpConnection {
     ) -> Result<(Self, [u8; 32]), String> {
         validate_timeout(timeout)?;
         if address.ip().is_unspecified() || handshake.role() != NoiseRole::Initiator {
-            return Err("Noise TCP connect requires a concrete peer address and initiator handshake.".into());
+            return Err(
+                "Noise TCP connect requires a concrete peer address and initiator handshake."
+                    .into(),
+            );
         }
         let stream = TcpStream::connect_timeout(&address, timeout)
             .map_err(|_| "Could not connect to the Noise TCP peer.".to_string())?;
@@ -133,7 +137,9 @@ impl NoiseTcpConnection {
             }
             NoiseRole::Responder => {
                 if handshake.read_handshake_frame(&mut stream)? {
-                    return Err("Noise responder received an out-of-order handshake completion.".into());
+                    return Err(
+                        "Noise responder received an out-of-order handshake completion.".into(),
+                    );
                 }
                 handshake.write_handshake_frame(&mut stream)?;
                 if !handshake.is_finished() {
@@ -169,13 +175,15 @@ impl NoiseTcpConnection {
 
     /// Return the connected peer address.
     pub fn peer_addr(&self) -> Result<SocketAddr, String> {
-        self.stream.peer_addr()
+        self.stream
+            .peer_addr()
             .map_err(|_| "Could not read the Noise TCP peer address.".to_string())
     }
 
     /// Return the local socket address.
     pub fn local_addr(&self) -> Result<SocketAddr, String> {
-        self.stream.local_addr()
+        self.stream
+            .local_addr()
             .map_err(|_| "Could not read the Noise TCP local address.".to_string())
     }
 
@@ -187,7 +195,8 @@ impl NoiseTcpConnection {
         if message.is_empty() || message.len() > MAX_NOISE_MESSAGE_BYTES {
             return Err("Noise application message is empty or exceeds 4 MiB.".into());
         }
-        let next_id = self.next_outbound_message_id
+        let next_id = self
+            .next_outbound_message_id
             .checked_add(1)
             .ok_or_else(|| "Noise TCP outbound message counter exhausted.".to_string())?;
         let chunk_count = message.len().div_ceil(CHUNK_PAYLOAD_BYTES);
@@ -231,7 +240,8 @@ impl NoiseTcpConnection {
         if first.message_id != self.next_inbound_message_id || first.index != 0 {
             return Err("Noise TCP message ID or first chunk is out of order.".into());
         }
-        let next_id = self.next_inbound_message_id
+        let next_id = self
+            .next_inbound_message_id
             .checked_add(1)
             .ok_or_else(|| "Noise TCP inbound message counter exhausted.".to_string())?;
         let mut output = Vec::with_capacity(first.total_length);
@@ -244,7 +254,9 @@ impl NoiseTcpConnection {
                 || chunk.chunk_count != first.chunk_count
                 || chunk.total_length != first.total_length
             {
-                return Err("Noise TCP message chunks are reordered or belong to another message.".into());
+                return Err(
+                    "Noise TCP message chunks are reordered or belong to another message.".into(),
+                );
             }
             output.extend_from_slice(chunk.payload);
         }
@@ -257,7 +269,8 @@ impl NoiseTcpConnection {
 
     /// Shut down both directions and consume the connection.
     pub fn shutdown(self) -> Result<(), String> {
-        self.stream.shutdown(std::net::Shutdown::Both)
+        self.stream
+            .shutdown(std::net::Shutdown::Both)
             .map_err(|_| "Noise TCP shutdown failed.".to_string())
     }
 }
@@ -311,7 +324,8 @@ fn validate_timeout(timeout: Duration) -> Result<(), String> {
 }
 
 fn configure_stream(stream: &TcpStream, timeout: Duration) -> Result<(), String> {
-    stream.set_nodelay(true)
+    stream
+        .set_nodelay(true)
         .and_then(|_| stream.set_read_timeout(Some(timeout)))
         .and_then(|_| stream.set_write_timeout(Some(timeout)))
         .map_err(|_| "Could not configure the Noise TCP stream.".to_string())
@@ -320,7 +334,10 @@ fn configure_stream(stream: &TcpStream, timeout: Duration) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{compute_pake_transcript_hash, NoiseSessionBinding, PakeContext, PakeInvite, PakeJoinerSession};
+    use crate::{
+        compute_pake_transcript_hash, NoiseSessionBinding, PakeContext, PakeInvite,
+        PakeJoinerSession,
+    };
     use std::net::{IpAddr, Ipv4Addr};
     use std::thread;
 
@@ -330,16 +347,17 @@ mod tests {
             b"tcp-joiner",
             b"tcp-inviter",
             b"APPBIND1-workspace-establishment-frontier",
-        ).unwrap();
+        )
+        .unwrap();
         let wire = context.encode().unwrap();
         let (share_p, joiner) = PakeJoinerSession::start(pin, &context).unwrap();
         let invite = PakeInvite::create(pin, context).unwrap();
         let (share_v, confirm_v, verifier) = invite.start(&share_p).unwrap();
         let (confirm_p, joiner_key) = joiner.finish(&share_v, &confirm_v).unwrap();
         let inviter_key = verifier.finish(&confirm_p).unwrap();
-        let transcript = compute_pake_transcript_hash(
-            &wire, &share_p, &share_v, &confirm_v, &confirm_p,
-        ).unwrap();
+        let transcript =
+            compute_pake_transcript_hash(&wire, &share_p, &share_v, &confirm_v, &confirm_p)
+                .unwrap();
         (joiner_key, inviter_key, transcript)
     }
 
@@ -359,10 +377,8 @@ mod tests {
 
     #[test]
     fn localhost_tcp_handshake_and_chunked_message_round_trip() {
-        let listener = NoiseTcpListener::bind(SocketAddr::new(
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            0,
-        )).unwrap();
+        let listener =
+            NoiseTcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).unwrap();
         let address = listener.local_addr().unwrap();
         let (joiner_key, inviter_key, transcript) = confirmed_keys();
         let binding = binding(transcript);
@@ -391,10 +407,10 @@ mod tests {
 
     #[test]
     fn tcp_listener_rejects_wildcard_and_message_size_is_bounded() {
-        assert!(NoiseTcpListener::bind(SocketAddr::new(
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            0,
-        )).is_err());
+        assert!(
+            NoiseTcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0,))
+                .is_err()
+        );
         assert!(validate_timeout(Duration::ZERO).is_err());
         assert!(validate_timeout(Duration::from_secs(31)).is_err());
     }
