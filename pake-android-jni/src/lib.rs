@@ -74,11 +74,11 @@ enum NativeHandle {
         expires_at: Instant,
     },
     NoiseHandshake {
-        handshake: NoiseHandshake,
+        handshake: Box<NoiseHandshake>,
         expires_at: Instant,
     },
     NoiseTransport {
-        transport: NoiseTransportSession,
+        transport: Box<NoiseTransportSession>,
         expires_at: Instant,
     },
 }
@@ -703,7 +703,7 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartNoiseHan
         let handle = insert_handle_locked(
             &mut registry,
             NativeHandle::NoiseHandshake {
-                handshake,
+                handshake: Box::new(handshake),
                 expires_at: native_handle_expiry(),
             },
         )
@@ -786,13 +786,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishNoiseHa
             }
             None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
         };
-        let (transport, handshake_hash) = handshake
+        let (transport, handshake_hash) = (*handshake)
             .into_transport()
             .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
         let transport_handle = insert_handle_locked(
             &mut registry,
             NativeHandle::NoiseTransport {
-                transport,
+                transport: Box::new(transport),
                 expires_at: native_handle_expiry(),
             },
         )
