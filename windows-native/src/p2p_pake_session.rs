@@ -4,9 +4,12 @@
 //! session-key handle, which must be consumed by the PAKE-bound Noise handshake
 //! and followed by the existing signed-membership registry checks.
 
+use crate::database::PmsDatabase;
 use crate::p2p_pake_wire::PakeWireMessage;
 use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
-use std::net::TcpStream;
+use crate::p2p_transport::P2pNoiseReplicationConnection;
+use appointment_pake_core::{NoiseRole, NoiseSessionBinding, NoiseTcpConnection};
+use std::net::{SocketAddr, TcpStream};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -167,6 +170,88 @@ pub fn join_pake_invite(
 
     key_guard.keep();
     Ok((confirmation.session_key_id.clone(), accepted))
+}
+
+/// Join an invitation and complete PAKE followed by Noise on the same TCP stream.
+///
+/// The returned RPC connection is created only after the local SQLite membership
+/// anchor, frontier, both active registry entries and public-key fingerprints pass.
+pub fn join_pake_noise_invitation(
+    address: SocketAddr,
+    enrollment: &Mutex<WindowsPakeEnrollment>,
+    pin: &[u8],
+    expected_joining_device_id: &str,
+    expected_inviter_device_id: &str,
+    expected_binding: &EnrollmentBinding,
+    noise_binding_template: &NoiseSessionBinding,
+    timeout: Duration,
+    database: &PmsDatabase,
+    expected_local_node_id: &str,
+) -> Result<P2pNoiseReplicationConnection, String> {
+    if !noise_binding_template.session_id.is_empty()
+        || noise_binding_template.pake_transcript_hash != [0; 32]
+        || noise_binding_template.protocol_version != 1
+        || noise_binding_template.initiator_node_id != expected_local_node_id
+        || noise_binding_template.initiator_device_id != expected_joining_device_id
+        || noise_binding_template.responder_device_id != expected_inviter_device_id
+        || noise_binding_template.workspace_id != expected_binding.workspace_id
+        || noise_binding_template.establishment_id != expected_binding.establishment_id
+        || noise_binding_template.membership_frontier_digest
+            != expected_binding.membership_frontier_digest
+        || noise_binding_template.membership_epoch == 0
+    {
+        return Err("Noise binding template does not match the local PAKE invitation scope.".into());
+    }
+
+    let mut stream = TcpStream::connect_timeout(&address, timeout)
+        .map_err(|_| "Could not connect to the selected PAKE invitation endpoint.".to_string())?;
+    let (session_key_id, transcript_hash) = join_pake_invite(
+        &mut stream,
+        enrollment,
+        pin,
+        expected_joining_device_id,
+        expected_inviter_device_id,
+        expected_binding,
+        timeout,
+    )?;
+    let mut key_guard = SessionKeyGuard {
+        enrollment,
+        session_key_id: session_key_id.clone(),
+        armed: true,
+    };
+
+    let mut noise_binding = noise_binding_template.clone();
+    noise_binding.pake_transcript_hash = transcript_hash;
+    noise_binding.session_id = digest_hex(&transcript_hash);
+    noise_binding.encode()?;
+
+    let handshake = enrollment
+        .lock()
+        .map_err(|_| "PAKE enrollment service lock is poisoned.".to_string())?
+        .take_noise_handshake(&session_key_id, NoiseRole::Initiator, &noise_binding)?;
+    key_guard.armed = false;
+
+    let (connection, _handshake_hash) =
+        NoiseTcpConnection::initiate(stream, handshake, timeout)?;
+    if connection.role() != NoiseRole::Initiator
+        || connection.binding().initiator_node_id != expected_local_node_id
+        || connection.binding().responder_node_id != noise_binding_template.responder_node_id
+    {
+        let _ = connection.shutdown();
+        return Err("Authenticated Noise identities differ from the selected invitation.".into());
+    }
+
+    P2pNoiseReplicationConnection::new(connection, database, expected_local_node_id)
+}
+
+fn digest_hex(value: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(64);
+    for byte in value {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
 }
 
 /// Run the inviter side for one already-created, single-use invite.
