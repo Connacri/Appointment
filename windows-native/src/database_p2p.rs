@@ -361,21 +361,31 @@ impl PmsDatabase {
         let mut statement = self
             .connection
             .prepare(
-                "SELECT sequence FROM p2p_events
+                "SELECT sequence, event_json FROM p2p_events
                  WHERE workspace_id=?1 AND node_id=?2
                  ORDER BY sequence ASC LIMIT 100001",
             )
             .map_err(|error| error.to_string())?;
         let rows = statement
-            .query_map(params![workspace_id, node_id], |row| row.get::<_, u64>(0))
+            .query_map(params![workspace_id, node_id], |row| {
+                Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+            })
             .map_err(|error| error.to_string())?;
         let mut expected = 1u64;
         let mut scanned = 0usize;
         for row in rows {
-            let sequence = row.map_err(|error| error.to_string())?;
+            let (sequence, json) = row.map_err(|error| error.to_string())?;
             scanned += 1;
             if scanned > 100_000 {
                 return Err("P2P contiguous frontier scan exceeded its safety bound.".into());
+            }
+            let event: P2pEvent = serde_json::from_str(&json)
+                .map_err(|error| format!("Corrupt P2P anti-entropy event: {error}"))?;
+            event.validate().map_err(|error| error.to_string())?;
+            validate_event_size(&event)?;
+            if event.workspace_id != workspace_id || event.node_id != node_id
+                || event.sequence != sequence {
+                return Err("Stored P2P event has an invalid anti-entropy identity.".into());
             }
             if sequence != expected {
                 break;
