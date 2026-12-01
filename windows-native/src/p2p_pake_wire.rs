@@ -3,7 +3,7 @@
 //! Frames carry public protocol messages only. Local opaque session handles,
 //! PINs, verifier state, PAKE secrets and Noise PSKs must never cross this wire.
 
-use appointment_pake_core::{MAX_CONTEXT_WIRE_LENGTH, P256_POINT_LENGTH, CONFIRMATION_LENGTH};
+use appointment_pake_core::{CONFIRMATION_LENGTH, MAX_CONTEXT_WIRE_LENGTH, P256_POINT_LENGTH};
 
 const MAGIC: &[u8; 8] = b"APPPAKE1";
 const VERSION: u16 = 1;
@@ -135,14 +135,18 @@ impl PakeWireMessage {
             return Err("PAKE frame magic is invalid.".into());
         }
         let version = u16::from_be_bytes(
-            frame[8..10].try_into().map_err(|_| "PAKE frame version is truncated.")?,
+            frame[8..10]
+                .try_into()
+                .map_err(|_| "PAKE frame version is truncated.")?,
         );
         if version != VERSION {
             return Err("Unsupported PAKE wire protocol version.".into());
         }
         let kind = frame[10];
         let payload_length = u32::from_be_bytes(
-            frame[11..15].try_into().map_err(|_| "PAKE frame length is truncated.")?,
+            frame[11..15]
+                .try_into()
+                .map_err(|_| "PAKE frame length is truncated.")?,
         ) as usize;
         if payload_length > MAX_CONTEXT_WIRE_LENGTH
             || HEADER_LENGTH.checked_add(payload_length) != Some(frame.len())
@@ -153,16 +157,30 @@ impl PakeWireMessage {
         validate_payload(kind, payload)?;
         match kind {
             1 => Ok(Self::InviteContext(payload.to_vec())),
-            2 => Ok(Self::JoinerShare(payload.try_into().map_err(|_| "Invalid joiner share length.")?)),
+            2 => Ok(Self::JoinerShare(
+                payload
+                    .try_into()
+                    .map_err(|_| "Invalid joiner share length.")?,
+            )),
             3 => {
-                let share_v = payload[..P256_POINT_LENGTH].try_into()
+                let share_v = payload[..P256_POINT_LENGTH]
+                    .try_into()
                     .map_err(|_| "Invalid verifier share length.")?;
-                let confirm_v = payload[P256_POINT_LENGTH..].try_into()
+                let confirm_v = payload[P256_POINT_LENGTH..]
+                    .try_into()
                     .map_err(|_| "Invalid verifier confirmation length.")?;
                 Ok(Self::VerifierProof { share_v, confirm_v })
             }
-            4 => Ok(Self::JoinerProof(payload.try_into().map_err(|_| "Invalid joiner confirmation length.")?)),
-            5 => Ok(Self::Accepted(payload.try_into().map_err(|_| "Invalid acceptance transcript length.")?)),
+            4 => Ok(Self::JoinerProof(
+                payload
+                    .try_into()
+                    .map_err(|_| "Invalid joiner confirmation length.")?,
+            )),
+            5 => Ok(Self::Accepted(
+                payload
+                    .try_into()
+                    .map_err(|_| "Invalid acceptance transcript length.")?,
+            )),
             _ => Err("Unknown PAKE wire message type.".into()),
         }
     }

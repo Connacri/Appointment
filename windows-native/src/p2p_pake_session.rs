@@ -5,9 +5,7 @@
 //! and followed by the existing signed-membership registry checks.
 
 use crate::p2p_pake_wire::PakeWireMessage;
-use crate::pake_enrollment::{
-    EnrollmentBinding, InviteOffer, WindowsPakeEnrollment,
-};
+use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -124,7 +122,10 @@ pub fn join_pake_invite(
     write_message(
         stream,
         &PakeWireMessage::JoinerShare(
-            hello.share_p.as_slice().try_into()
+            hello
+                .share_p
+                .as_slice()
+                .try_into()
                 .map_err(|_| "PAKE joiner share has an invalid length.")?,
         ),
     )?;
@@ -148,7 +149,10 @@ pub fn join_pake_invite(
     write_message(
         stream,
         &PakeWireMessage::JoinerProof(
-            confirmation.confirm_p.as_slice().try_into()
+            confirmation
+                .confirm_p
+                .as_slice()
+                .try_into()
                 .map_err(|_| "PAKE joiner confirmation has an invalid length.")?,
         ),
     )?;
@@ -200,9 +204,15 @@ pub fn serve_pake_invite(
     write_message(
         stream,
         &PakeWireMessage::VerifierProof {
-            share_v: verifier.share_v.as_slice().try_into()
+            share_v: verifier
+                .share_v
+                .as_slice()
+                .try_into()
                 .map_err(|_| "PAKE verifier share has an invalid length.")?,
-            confirm_v: verifier.confirm_v.as_slice().try_into()
+            confirm_v: verifier
+                .confirm_v
+                .as_slice()
+                .try_into()
                 .map_err(|_| "PAKE verifier confirmation has an invalid length.")?,
         },
     )?;
@@ -223,10 +233,7 @@ pub fn serve_pake_invite(
         armed: true,
     };
 
-    write_message(
-        stream,
-        &PakeWireMessage::Accepted(accepted.transcript_hash),
-    )?;
+    write_message(stream, &PakeWireMessage::Accepted(accepted.transcript_hash))?;
 
     key_guard.keep();
     Ok((accepted.session_key_id.clone(), accepted.transcript_hash))
@@ -261,8 +268,11 @@ mod tests {
         let joiner_id = "pake-joiner-node";
         let inviter = Arc::new(Mutex::new(WindowsPakeEnrollment::new()));
         let joiner = Mutex::new(WindowsPakeEnrollment::new());
-        let offer = inviter.lock().unwrap()
-            .create_invite(pin, joiner_id, inviter_id, &binding()).unwrap();
+        let offer = inviter
+            .lock()
+            .unwrap()
+            .create_invite(pin, joiner_id, inviter_id, &binding())
+            .unwrap();
         let (mut client, mut server) = connected_pair();
 
         let server_inviter = Arc::clone(&inviter);
@@ -283,20 +293,35 @@ mod tests {
             inviter_id,
             &binding(),
             Duration::from_secs(10),
-        ).unwrap();
+        )
+        .unwrap();
         let inviter_result = server_thread.join().unwrap().unwrap();
 
         assert_eq!(joiner_result.1, inviter_result.1);
-        let joiner_key = joiner.lock().unwrap()
-            .take_session_key(&joiner_result.0).unwrap();
-        let inviter_key = inviter.lock().unwrap()
-            .take_session_key(&inviter_result.0).unwrap();
+        let joiner_key = joiner
+            .lock()
+            .unwrap()
+            .take_session_key(&joiner_result.0)
+            .unwrap();
+        let inviter_key = inviter
+            .lock()
+            .unwrap()
+            .take_session_key(&inviter_result.0)
+            .unwrap();
         assert_eq!(
             joiner_key.derive_noise_psk().unwrap().as_ref(),
             inviter_key.derive_noise_psk().unwrap().as_ref()
         );
-        assert!(joiner.lock().unwrap().take_session_key(&joiner_result.0).is_none());
-        assert!(inviter.lock().unwrap().take_session_key(&inviter_result.0).is_none());
+        assert!(joiner
+            .lock()
+            .unwrap()
+            .take_session_key(&joiner_result.0)
+            .is_none());
+        assert!(inviter
+            .lock()
+            .unwrap()
+            .take_session_key(&inviter_result.0)
+            .is_none());
     }
 
     #[test]
@@ -329,8 +354,13 @@ mod tests {
             inviter_id,
             &binding(),
             Duration::from_secs(10),
-        ).is_err());
+        )
+        .is_err());
         assert!(server_thread.join().unwrap().is_err());
-        assert!(inviter.lock().unwrap().start_verifier(&offer.invite_id, &[0; 65]).is_err());
+        assert!(inviter
+            .lock()
+            .unwrap()
+            .start_verifier(&offer.invite_id, &[0; 65])
+            .is_err());
     }
 }
