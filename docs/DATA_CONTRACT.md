@@ -334,3 +334,21 @@ Inbound P2P page application is additionally fenced by the establishment's persi
 - the remote peer's stored signing-key fingerprint to match the authenticated session.
 
 A registry change racing an inbound page therefore aborts the event/projection/cursor commit. A peer revoked or moved to a newer registry epoch cannot continue writing through a previously established session. The transport session is revalidated before each bounded page as an additional early rejection; the transactional registry check is the final inbound write fence.
+
+
+### P2P anti-entropy contiguous event availability
+
+Vector-clock knowledge and locally stored event availability are different facts. A received event may carry a causal clock component for a predecessor whose immutable event envelope has not yet arrived. Therefore, a vector-clock maximum MUST NOT be used as proof that the corresponding event sequence is available for replay or repair.
+
+For a given workspace and origin node, the anti-entropy availability frontier is the highest contiguous sequence beginning at 1 for which every immutable event envelope is actually present in the local `p2p_events` / `p2pEvents` store. A hole terminates the contiguous prefix even if later sequence numbers or a larger vector-clock component are present.
+
+Repair reads MUST:
+1. Be scoped to one exact workspace and origin node.
+2. Request a positive, ordered sequence interval of at most 500 events.
+3. Return every sequence in the requested interval exactly once and in ascending order; a missing sequence, duplicate, wrong origin or wrong workspace is an error.
+4. Enforce the 4 MiB batch ceiling and the per-event validation/size ceiling before returning the page.
+5. Bound contiguous-prefix scans to 100,000 rows per call. Exceeding this limit fails closed rather than reporting an unverified complete frontier.
+
+The shared planner limits one pass to 16 ranges of at most 500 events each. A truncated plan reports that more repair work remains; it is not a complete-sync signal.
+
+Current implementation alignment: IndexedDB and Windows SQLite expose matching contiguous-prefix and exact-range read primitives, with planner and regression coverage. The primitives are not yet connected to an authenticated transport, a transactional inbound repair apply path, or repair-specific ACK/cursor recovery. They are an anti-entropy foundation only and do not authorize multi-device production operation. Production remains `SINGLE_DEVICE`.
