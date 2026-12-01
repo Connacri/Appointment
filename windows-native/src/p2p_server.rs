@@ -133,10 +133,10 @@ impl P2pSourceRateLimiter {
             !attempts.is_empty()
         });
 
-        if !self.attempts.contains_key(&source)
-            && self.attempts.len() >= MAX_TRACKED_P2P_SOURCES
-        {
-            return Err("P2P source admission capacity is full; retry after the rate window.".into());
+        if !self.attempts.contains_key(&source) && self.attempts.len() >= MAX_TRACKED_P2P_SOURCES {
+            return Err(
+                "P2P source admission capacity is full; retry after the rate window.".into(),
+            );
         }
 
         let attempts = self.attempts.entry(source).or_default();
