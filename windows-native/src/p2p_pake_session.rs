@@ -8,7 +8,6 @@ use crate::p2p_pake_wire::PakeWireMessage;
 use crate::pake_enrollment::{
     EnrollmentBinding, InviteOffer, WindowsPakeEnrollment,
 };
-use std::io;
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -60,12 +59,21 @@ impl Drop for VerifierHandleGuard<'_> {
 struct SessionKeyGuard<'a> {
     enrollment: &'a Mutex<WindowsPakeEnrollment>,
     session_key_id: String,
+    armed: bool,
+}
+
+impl SessionKeyGuard<'_> {
+    fn keep(&mut self) {
+        self.armed = false;
+    }
 }
 
 impl Drop for SessionKeyGuard<'_> {
     fn drop(&mut self) {
-        if let Ok(mut service) = self.enrollment.lock() {
-            service.release_session_key(&self.session_key_id);
+        if self.armed {
+            if let Ok(mut service) = self.enrollment.lock() {
+                service.release_session_key(&self.session_key_id);
+            }
         }
     }
 }
@@ -131,9 +139,10 @@ pub fn join_pake_invite(
         .map_err(|_| "PAKE enrollment service lock is poisoned.".to_string())?
         .finish_join(&hello.session_id, &share_v, &confirm_v)?;
 
-    let _key_guard = SessionKeyGuard {
+    let mut key_guard = SessionKeyGuard {
         enrollment,
         session_key_id: confirmation.session_key_id.clone(),
+        armed: true,
     };
 
     write_message(
@@ -152,6 +161,7 @@ pub fn join_pake_invite(
         _ => return Err("Inviter did not accept the PAKE transcript.".into()),
     };
 
+    key_guard.keep();
     Ok((confirmation.session_key_id.clone(), accepted))
 }
 
@@ -207,9 +217,10 @@ pub fn serve_pake_invite(
         .map_err(|_| "PAKE enrollment service lock is poisoned.".to_string())?
         .finish_verifier(&verifier.session_id, &confirm_p)?;
 
-    let _key_guard = SessionKeyGuard {
+    let mut key_guard = SessionKeyGuard {
         enrollment,
         session_key_id: accepted.session_key_id.clone(),
+        armed: true,
     };
 
     write_message(
@@ -217,6 +228,7 @@ pub fn serve_pake_invite(
         &PakeWireMessage::Accepted(accepted.transcript_hash),
     )?;
 
+    key_guard.keep();
     Ok((accepted.session_key_id.clone(), accepted.transcript_hash))
 }
 
