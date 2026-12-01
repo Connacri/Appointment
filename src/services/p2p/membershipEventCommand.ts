@@ -96,6 +96,8 @@ export async function buildAndProvisionLocalMembershipGenesis(
 ): Promise<MembershipLocalEventCommandResult> {
   const { workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, plan, repository } = command;
   const draft = plan.draft;
+  const genesisAdministrator = draft.administratorKeys.length === 1
+    ? draft.administratorKeys[0] : undefined;
   const encoder = new TextEncoder();
   if (draft.kind !== 1
     || draft.actorSequence !== 1n
@@ -109,9 +111,9 @@ export async function buildAndProvisionLocalMembershipGenesis(
     || !equalBytes(ownerPublicKey, draft.targetPublicKey)
     || !draft.recoveryPublicKey
     || draft.role !== 2
-    || draft.administratorKeys.length !== 1
-    || !equalBytes(draft.administratorKeys[0].deviceId, ownerDeviceId)
-    || !equalBytes(draft.administratorKeys[0].publicKey, ownerPublicKey)) {
+    || !genesisAdministrator
+    || !equalBytes(genesisAdministrator.deviceId, ownerDeviceId)
+    || !equalBytes(genesisAdministrator.publicKey, ownerPublicKey)) {
     throw new Error('Local Genesis draft must define one owner administrator in an empty establishment scope.');
   }
 
