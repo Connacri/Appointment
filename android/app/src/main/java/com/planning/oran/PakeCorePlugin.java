@@ -38,12 +38,36 @@ public final class PakeCorePlugin extends Plugin {
     private static final int MAX_NOISE_MESSAGE_BYTES = 4 * 1024 * 1024;
     private static final int PAKE_FRAME_HEADER_BYTES = 15;
     private static final int MAX_PAKE_FRAME_BYTES = PAKE_FRAME_HEADER_BYTES + MAX_CONTEXT_WIRE_BYTES;
+    private static final int MAX_PAKE_LISTENERS = 4;
+    private static final int MAX_PAKE_CONNECTIONS = 16;
     private static final byte[] PAKE_FRAME_MAGIC = new byte[] {
         'A', 'P', 'P', 'P', 'A', 'K', 'E', '1'
     };
 
     private final ConcurrentHashMap<String, ServerSocket> pakeListeners = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Socket> pakeConnections = new ConcurrentHashMap<>();
+
+    private void registerPakeListener(String handle, ServerSocket listener) {
+        synchronized (pakeListeners) {
+            if (pakeListeners.size() >= MAX_PAKE_LISTENERS) {
+                throw new IllegalStateException("PAKE listener capacity is full");
+            }
+            if (pakeListeners.putIfAbsent(handle, listener) != null) {
+                throw new IllegalStateException("PAKE listener handle collision");
+            }
+        }
+    }
+
+    private void registerPakeConnection(String handle, Socket socket) {
+        synchronized (pakeConnections) {
+            if (pakeConnections.size() >= MAX_PAKE_CONNECTIONS) {
+                throw new IllegalStateException("PAKE connection capacity is full");
+            }
+            if (pakeConnections.putIfAbsent(handle, socket) != null) {
+                throw new IllegalStateException("PAKE connection handle collision");
+            }
+        }
+    }
 
     private static String requiredString(PluginCall call, String key) {
         String value = call.getString(key);
@@ -640,7 +664,7 @@ public final class PakeCorePlugin extends Plugin {
             listener.bind(new InetSocketAddress(bindAddress, port), 16);
 
             String handle = UUID.randomUUID().toString();
-            pakeListeners.put(handle, listener);
+            registerPakeListener(handle, listener);
             JSObject result = new JSObject();
             result.put("listenerHandle", handle);
             result.put("boundPort", listener.getLocalPort());
@@ -694,7 +718,7 @@ public final class PakeCorePlugin extends Plugin {
             accepted.setTcpNoDelay(true);
             accepted.setSoTimeout(timeout);
             String connectionHandle = UUID.randomUUID().toString();
-            pakeConnections.put(connectionHandle, accepted);
+            registerPakeConnection(connectionHandle, accepted);
             JSObject result = new JSObject();
             result.put("connectionHandle", connectionHandle);
             result.put("remoteAddress", accepted.getInetAddress().getHostAddress());
@@ -726,7 +750,7 @@ public final class PakeCorePlugin extends Plugin {
             socket.setTcpNoDelay(true);
             socket.setSoTimeout(timeout);
             String connectionHandle = UUID.randomUUID().toString();
-            pakeConnections.put(connectionHandle, socket);
+            registerPakeConnection(connectionHandle, socket);
             JSObject result = new JSObject();
             result.put("connectionHandle", connectionHandle);
             call.resolve(result);
