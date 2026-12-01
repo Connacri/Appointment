@@ -6,8 +6,56 @@
 
 use crate::database::PmsDatabase;
 use crate::p2p_transport::P2pNoiseReplicationConnection;
-use appointment_pake_core::{NoiseRole, NoiseTcpConnection};
-use std::net::{Shutdown, TcpStream};
+use appointment_pake_core::{
+    NoiseHandshake, NoiseRole, NoiseTcpConnection, NoiseTcpListener,
+};
+use std::net::{IpAddr, Shutdown, TcpStream};
+use std::time::Duration;
+
+/// Accept one Noise responder connection from the IP address observed by LAN discovery.
+///
+/// Discovery packets are unauthenticated and their peer IDs are untrusted. The source
+/// IP is checked before performing the PAKE-bound Noise handshake; after mutual
+/// authentication, the initiator node ID inside the authenticated channel binding
+/// must match the selected discovered peer. The binding's membership keys and scope
+/// are subsequently checked by P2pNoiseReplicationConnection::new.
+pub fn accept_noise_responder_for_discovered_peer(
+    listener: &NoiseTcpListener,
+    handshake: NoiseHandshake,
+    expected_peer_ip: IpAddr,
+    expected_peer_node_id: &str,
+    timeout: Duration,
+) -> Result<(NoiseTcpConnection, std::net::SocketAddr), String> {
+    if expected_peer_ip.is_unspecified()
+        || expected_peer_ip.is_multicast()
+        || expected_peer_node_id.trim().is_empty()
+        || expected_peer_node_id.trim() != expected_peer_node_id
+        || expected_peer_node_id.len() > 256
+    {
+        return Err("Invalid discovered P2P peer endpoint or identity.".into());
+    }
+
+    let (stream, remote_addr) = listener.accept_stream(timeout)?;
+    if remote_addr.ip() != expected_peer_ip {
+        let _ = stream.shutdown(Shutdown::Both);
+        return Err("Incoming P2P connection does not match the selected discovered peer IP.".into());
+    }
+
+    let (connection, _handshake_hash) =
+        NoiseTcpConnection::accept(stream, handshake, timeout)?;
+    if connection.role() != NoiseRole::Responder
+        || connection.binding().initiator_node_id != expected_peer_node_id
+    {
+        let _ = connection.shutdown();
+        return Err(
+            "Authenticated Noise peer identity does not match the selected discovered peer."
+                .into(),
+        );
+    }
+
+    Ok((connection, remote_addr))
+}
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
