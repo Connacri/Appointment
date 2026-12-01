@@ -2,16 +2,16 @@
 
 > **Canonical continuity record for every human, LLM, IDE agent and coding session.**
 > Read this file at the start of every Appointment session, then verify it against the current `main` branch before acting.
-> Last reviewed: 2026-11-30. Repository: `Connacri/Appointment`. Default branch: `main`.
+> Last reviewed: 2026-12-01. Repository: `Connacri/Appointment`. Default branch: `main`.
 
 ## 1. Current verified repository snapshot
 
-**Source/code baseline revalidated at `b13b6d2efeb868735b759829e4c1767ba04424a2`; status and migration documentation subsequently updated in commits `056af1572b69b17a11597d54a75ce04dc6569366` and `4f42cec424497bd27c46587a014384d55a6352e5`; package version `1.2.76`.** The React Native migration commits are documentation/issues only; no application runtime or data schema was changed.
+**Current `main` head: `e7bfa4dbc7927749c50b24284d1f25b0b0d640bd` (`chore(release): v1.2.84`). P2P implementation commit: `f33f1f17cb1316183a00b7ff9a067f97a7303e4a`; package version `1.2.84`.** The React Native migration commits are documentation/issues only; no application runtime or data schema was changed.
 
 - Current Android runtime is still **Capacitor 8 / WebView**. `MainActivity` extends `BridgeActivity`; Gradle includes `:capacitor-android`; PAKE and LAN integrations are Capacitor plugins. No React Native application, dependency or CI target has been implemented.
 - Owner decision: migrate Android UI to **React Native + Hermes + native Android Views**. Keep the Web/PWA as React DOM + Vite. Share only platform-neutral domain/application contracts and Rust cores, not DOM components or CSS.
 - The migration architecture and gates are documented in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md). This remains an architecture decision and a source/documentation audit, not an implementation.
-- Current Android PMS persistence is IndexedDB in WebView: `OmniBook_ObjectBox_Store`, schema v18 on the P2P membership branch (open PR #40); main remains v17 until merge, with seven additive membership stores. `src/db/indexedDb.ts` is approximately 4,260 lines and includes indexes, compound keys, transaction boundaries, Outbox, tombstones, archive and P2P state. Native persistence is not yet selected.
+- Current Android PMS persistence is IndexedDB in WebView: `OmniBook_ObjectBox_Store`, schema v18 on `main`, including the seven additive establishment-scoped membership stores. `src/db/indexedDb.ts` includes indexes, compound keys, transaction boundaries, Outbox, tombstones, archive and P2P state. The Windows native companion uses SQLite; the full cross-platform PMS migration/parity remains open.
 - Critical blockers: prove export/import from a real installed Capacitor APK; decide and implement the native SQLite contract; preserve package ID `com.planning.oran`, production signing identity and all existing user data. Never cut over to an empty or partially imported database.
 - Initial browser API inventory identifies React DOM, IndexedDB/network globals, DOM/localStorage/lifecycle behavior, WebHID, camera/QR, print/download/file APIs, clipboard/haptics and a document-based WASM loader. Exhaustive screen/import tracing remains open.
 - The exact UI skill path required by `AGENTS.md`, `.agents/skills/ui-ux-design-master/SKILL.md`, is absent (404). An alternate copy under `.claude/skills/` does not satisfy the repository's explicit canonical-path requirement. Resolve this before creating or porting UI.
@@ -551,17 +551,26 @@ This addendum supersedes any earlier snapshot in this file where the recorded br
 1. Complete P2P runtime conformance for the merged membership repository: real browser/WebView WASM harness, crash/reopen/concurrency/fault injection, cross-scope tests and parity against Windows SQLite using shared canonical fixtures.
 2. Wire trusted Genesis bootstrap and platform signing builders into actual Windows and Android application flows; complete PAKE admission with transcript and target-key binding, durable admission on both peers, expiry/lockout/restart behavior and revocation.
 3. Implement reviewed authenticated encrypted transport with explicit protocol negotiation, bounded framing, mutual peer identity, replay protection, cancellation/backpressure and session teardown. Discovery remains presence-only.
-4. Implement durable event-page exchange, exact-cursor ACK, retry/idempotency, missing-range repair and anti-entropy; then connect atomic business-event mutation/projection/outbox boundaries and conflict resolution.
+4. Implement the native Windows P2P session adapter over a cryptographically authenticated transport. Connect SQLite frontier/range reads and transactional repair apply to exact range fetch/send/ACK; preserve the same signed-membership and cursor-isolation rules on Android.
 5. Prove Windows↔Windows, Windows↔Android, Android↔Android and multi-peer convergence under partitions, reordering, duplication, process death and restart. Keep production `SINGLE_DEVICE` until every gate passes.
 6. Progress Android migration #35–#39 independently without replacing the shipping runtime or touching production data before migration acceptance.
 
 Status changes require a source diff, named test result and CI/device evidence. A passing compile or closed PR is not an end-to-end acceptance result.
 
 
-### 2026-12-01 — anti-entropy session integration (candidate)
+### 2026-12-01 — anti-entropy session integration
 
 - Connected bounded contiguous-prefix reconciliation to `replicateP2pSession` in both directions. The session now requests remote-origin missing ranges, sends locally-authored missing ranges, validates exact event order/scope, and requires durable exact-range ACKs.
 - Added an IndexedDB repair apply entry point that reuses the strict inbound transaction, membership revision/key/device fences, event merge, projections and booking conflict logic while preserving the ordinary peer page cursor and replay receipt.
 - Added regression coverage for inbound repair commit-before-ACK, outbound exact ACK, malformed repair rejection and revocation during range transfer. Added anti-entropy planner/storage tests to the standard `npm test` command. Added a two-peer in-memory session integration scenario that repairs both directions and verifies idempotent second-session convergence.
-- This candidate does not implement a production network adapter. Windows SQLite has read-side anti-entropy primitives only; native repair apply and Windows session orchestration remain open. The current contiguous-prefix planner does not detect arbitrary sparse holes after an equal common prefix. Tombstone retention, physical fault injection and Windows↔Android conformance remain open.
+- This transport-independent integration does not implement a production network adapter. Windows SQLite now has bounded frontier/range reads and an authenticated transactional repair-apply entry point; native session orchestration and transport remain open. The current contiguous-prefix planner does not detect arbitrary sparse holes after an equal common prefix. Tombstone retention, physical fault injection and Windows↔Android conformance remain open.
 - Keep `SINGLE_DEVICE` as the only production-enabled topology. Do not enable multi-device on the basis of mocked transport tests or CI.
+
+
+### 2026-12-01 — Windows native transactional anti-entropy repair apply
+
+- Added `PmsDatabase::apply_authenticated_p2p_repair_range` in `windows-native/src/database.rs`. It validates the exact origin node and contiguous sequence interval, applies the range through the existing SQLite inbound transaction, and reuses the signed-membership anchor, active-device, pinned-key and frontier checks.
+- The repair path reuses immutable event/equivocation checks, vector-clock merge, materialized projections and booking-conflict reconciliation. It checks the existing normal peer cursor inside the transaction but does not advance or overwrite it. The method returns only after SQLite commit; a future transport adapter must ACK only after this return succeeds.
+- Added tests for cursor preservation and idempotent replay, sequence-gap rejection before writes, and atomic rejection after peer revocation.
+- Windows Native run [46605414679](https://github.com/Connacri/Appointment/actions/runs/46605414679) passed, including all 144 native tests and Clippy. Quality Checks run [46605414737](https://github.com/Connacri/Appointment/actions/runs/46605414737) passed all required jobs. Web Deploy run [46605414884](https://github.com/Connacri/Appointment/actions/runs/46605414884) passed.
+- This is a native storage transaction, not a Windows replication session or transport. No production TLS/Noise adapter, native session orchestrator, physical Windows↔Android test or arbitrary sparse-hole inventory has been delivered. Keep production `SINGLE_DEVICE`.

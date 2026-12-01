@@ -1010,7 +1010,7 @@ No CI result, mock transport test, LAN discovery result or successful Web deploy
 
 ## 2026-12-01 — anti-entropy connected to bounded replication sessions
 
-Implemented on `feat/p2p-anti-entropy-session-integration`:
+Merged into `main` in PR #49 (merge commit `214a4e522d2f10884e03fe9827f7bc6671dd6d17`):
 
 - `replicateP2pSession` now compares the remote peer's contiguous stored-event prefix in both directions: remote-origin events missing locally, and locally-authored events missing remotely.
 - Each pass is bounded to 16 ranges per direction, with at most 500 events per range and the existing 4 MiB range-byte limit. Remaining work is surfaced in the session report; a later session can continue.
@@ -1023,7 +1023,20 @@ Implemented on `feat/p2p-anti-entropy-session-integration`:
 Important limits:
 
 - This is a transport-independent orchestration contract plus the IndexedDB application path. It does not create a TLS/Noise socket or implement the Windows/Android transport adapter. The injected adapter must implement the new frontier, range fetch/send and repair-ACK methods over the already authenticated channel.
-- Windows SQLite has matching bounded contiguous-frontier and exact-range read primitives, but no Windows repair-apply/session adapter has been added by this change.
+- Windows SQLite has matching bounded contiguous-frontier and exact-range read primitives. Its authenticated transactional repair-apply entry point was added separately in commit `f33f1f17cb1316183a00b7ff9a067f97a7303e4a`; Windows session orchestration and transport remain open.
 - The current planner compares contiguous prefixes. It repairs tail divergence from the first missing sequence; it does not discover arbitrary sparse holes beyond an equal common prefix. A later inventory/checkpoint protocol is needed for full sparse-gap discovery.
 - Tombstone retention/compaction, physical crash/reconnect tests and Windows↔Android conformance remain open.
 - Keep production topology `SINGLE_DEVICE`. Mock transport tests and CI do not authorize production multi-device activation.
+
+
+## 2026-12-01 — Windows SQLite transactional anti-entropy repair apply
+
+Implemented directly on `main` in commit `f33f1f17cb1316183a00b7ff9a067f97a7303e4a`:
+
+- Added public `P2pRepairRange` and `PmsDatabase::apply_authenticated_p2p_repair_range`.
+- The API accepts only a non-empty, bounded range for the authenticated peer node, with an exact count and ascending contiguous sequence. It rejects range gaps, wrong origin, invalid membership identity and any attempt to change the ordinary page cursor.
+- It delegates to the existing inbound SQLite transaction. Signed-membership anchor, active local/peer device rows, pinned public keys and the evaluated membership frontier are checked in the same transaction as event append, vector-clock updates, projections and booking-conflict reconciliation.
+- The existing peer page cursor is read and compared inside the transaction but is not updated by a repair. The method returns only after commit, defining the point after which a future native transport may ACK.
+- Three tests cover idempotent replay/cursor preservation, malformed sequence rejection and revoked-peer rejection. Windows Native run [46605414679](https://github.com/Connacri/Appointment/actions/runs/46605414679) passed all 144 tests, formatting, Clippy and native release packaging. Quality Checks run [46605414737](https://github.com/Connacri/Appointment/actions/runs/46605414737) passed all required jobs.
+
+Remaining: no native Windows session orchestrator connects these SQLite methods to an authenticated transport; no production TLS 1.3/Noise socket adapter; no physical cross-platform session; no sparse-gap inventory/checkpoint protocol; no tombstone compaction. The in-memory TypeScript session test is not a substitute for device-to-device acceptance. Keep production `SINGLE_DEVICE`.
