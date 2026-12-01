@@ -82,3 +82,10 @@ Snow 0.10.0 currently resolves curve25519-dalek 4.1.3 for its X25519 Diffie-Hell
 - The adapter binds its local node ID, device IDs, workspace and establishment to the live Noise channel. It derives both P-256 public keys from the trusted SQLite membership registry, verifies their SHA-256 fingerprints against the Noise prologue, and checks the accepted membership frontier. Membership is re-read before every request and server operation; SQLite rechecks it inside inbound event transactions.
 - The Noise initiator is the only RPC requester; the responder serves one request per `serve_one` call. The caller must run responder servicing on a dedicated worker thread. The new database peer-cursor read supports repair transactions without changing the normal cursor.
 - This adds the native protocol adapter API, not GUI listener/accept orchestration or production pairing UX. It has not yet been validated by a physical Windows↔Android transfer. Keep production `SINGLE_DEVICE`.
+
+
+## PAKE TCP and endpoint discovery
+
+The Android native bridge transports APPPAKE1 public PAKE messages over a bounded TCP socket. The frame header is validated before payload allocation: 8-byte magic, uint16 version, one-byte message type and uint32 payload length. Only the five defined PAKE message kinds and their exact lengths are accepted. The invitation context is bounded to 4,658 bytes. PAKE and Noise use distinct TCP ports bound to the same explicit IPv4 LAN interface; discovery may advertise those ports only as an optional complete pair.
+
+The TCP source address, the invitation context/device IDs, the PAKE transcript hash, the APPNSV02 Noise binding and the durable signed-membership registry are separate checks. A successful PAKE exchange does not add a device to membership and does not authorize replication. The native replication adapter must still verify the current membership anchor, frontier, active entries and signing-key fingerprints before starting a worker.

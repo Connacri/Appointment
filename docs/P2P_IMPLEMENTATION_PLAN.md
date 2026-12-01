@@ -1073,3 +1073,22 @@ Remaining: TCP listener/client adapters, binding discovered peer addresses to si
 - CI on commit `cfdc51174c4200af6f65938bc6d238b59e517708`: Quality Checks green; Windows Native green with 147 tests, formatting, Clippy, executable and installer build; Web Deploy green. Published release `v1.2.89`.
 
 Still open: GUI/worker lifecycle, LAN TCP endpoint advertisement, actual pairing/session creation from the UI, persistent pairwise credential wrapping, physical Windows↔Android interoperability, sparse-gap inventory beyond contiguous prefixes, tombstone compaction and fault-injected disconnect/restart/revocation tests. Production remains `SINGLE_DEVICE`.
+
+
+## 2026-12-01 — PAKE TCP orchestration and endpoint advertisement
+
+Implemented directly on `main`:
+
+- Android's native `PakeCorePlugin` now provides bounded TCP listener, accept, connect, framed send/receive and explicit close operations. It binds only to a concrete IPv4 LAN interface, validates the selected remote source address, applies bounded accept/read timeouts and validates APPPAKE1 frame magic, version, type and exact payload length before allocating or returning a frame.
+- Added the shared TypeScript APPPAKE1 codec with round-trip and malformed-frame tests. Added inviter and joiner PAKE-over-TCP orchestration using the existing native PAKE handles; the PIN, verifier state and session key remain in Rust/native memory. The inviter validates the invite context against device IDs and membership scope before accepting a connection. Both sides compare the confirmed transcript hash.
+- Added Android transport lifecycle helpers that bind PAKE and Noise listeners before discovery advertises their actual, distinct ports. The resulting PAKE session key is consumed by the native Noise handshake; no PSK or transport key crosses into TypeScript.
+- LAN discovery v1 now accepts an optional complete pair of `pakePort` and `noisePort`. Partial, zero or duplicate ports are rejected. Older presence-only peers remain compatible. Windows exposes a listener-pair binder on one explicit LAN interface and displays advertised endpoint ports without treating them as trusted.
+- Windows native now exposes inviter and joiner orchestration over separate PAKE and Noise TCP endpoints. The responder starts its replication worker only after Noise binding and the existing SQLite signed-membership checks succeed.
+
+Security and integration constraints:
+
+- PAKE success is not membership admission. Both devices must already have the appropriate durable signed membership entries, active registry state, matching membership frontier and registered signing-key fingerprints before the replication adapter will start.
+- Discovery remains unauthenticated metadata. Source IP, PAKE context, PAKE transcript, Noise identity and signed membership are checked independently.
+- The Windows listener-pair API is not yet wired into the Win32 pairing UI, and the Android listener helper is a native service API rather than a completed pairing screen. The exact ports must be advertised only while the listeners are active.
+- Automated CI and localhost tests do not prove physical Windows↔Android interoperability. No physical acceptance run is recorded here. Keep production topology `SINGLE_DEVICE`.
+
