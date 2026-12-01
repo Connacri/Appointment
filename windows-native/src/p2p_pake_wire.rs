@@ -98,8 +98,17 @@ impl PakeWireMessage {
         }
         let payload_length =
             u32::from_be_bytes([header[11], header[12], header[13], header[14]]) as usize;
-        if payload_length == 0 || payload_length > MAX_CONTEXT_WIRE_LENGTH {
-            return Err("PAKE frame payload length is outside the permitted range.".into());
+        let kind = header[10];
+        let valid_length = match kind {
+            1 => payload_length > 0 && payload_length <= MAX_CONTEXT_WIRE_LENGTH,
+            2 => payload_length == P256_POINT_LENGTH,
+            3 => payload_length == P256_POINT_LENGTH + CONFIRMATION_LENGTH,
+            4 => payload_length == CONFIRMATION_LENGTH,
+            5 => payload_length == 32,
+            _ => false,
+        };
+        if !valid_length {
+            return Err("PAKE frame type or payload length is invalid.".into());
         }
         let total_length = HEADER_LENGTH
             .checked_add(payload_length)
