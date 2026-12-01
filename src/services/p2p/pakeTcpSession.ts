@@ -150,6 +150,15 @@ export async function establishPakeBoundNoiseConnection(
   timeoutMs = 5000,
 ): Promise<{ connectionHandle: string; handshakeHash: string }> {
   validateTimeout(timeoutMs);
+  if (!sessionKeyHandle.trim()) throw new Error('Opaque PAKE session-key handle is required.');
+  if (endpoint.role === 'initiator') {
+    if (!endpoint.remoteAddress.trim() || !Number.isSafeInteger(endpoint.noisePort)
+      || endpoint.noisePort < 1 || endpoint.noisePort > 65535) {
+      throw new Error('Noise initiator requires the discovered peer IPv4 address and valid port.');
+    }
+  } else if (!endpoint.noiseListenerHandle.trim()) {
+    throw new Error('Noise responder requires an active native listener handle.');
+  }
   const bindingBase64 = encodeBase64(encodeNoiseSessionBinding(binding));
   let handshakeHandle: string | undefined;
   try {
