@@ -79,6 +79,38 @@ export interface PakeCorePlugin {
     ciphertext: string;
   }): Promise<{ peerConfirmed: boolean }>;
 
+  startPakeListener(options: {
+    localAddress: string;
+    /** Zero asks the OS to choose an ephemeral port. */
+    port: number;
+  }): Promise<{ listenerHandle: string; boundPort: number }>;
+
+  acceptPakeConnection(options: {
+    listenerHandle: string;
+    expectedRemoteAddress: string;
+    timeoutMs?: number;
+  }): Promise<{ connectionHandle: string; remoteAddress: string; remotePort: number }>;
+
+  connectPakeConnection(options: {
+    remoteAddress: string;
+    port: number;
+    timeoutMs?: number;
+  }): Promise<{ connectionHandle: string }>;
+
+  sendPakeFrame(options: {
+    connectionHandle: string;
+    /** Base64 APPPAKE1 frame; native code validates its version, type and exact length. */
+    frame: string;
+  }): Promise<{ sent: boolean }>;
+
+  receivePakeFrame(options: {
+    connectionHandle: string;
+    timeoutMs?: number;
+  }): Promise<{ frame: string }>;
+
+  closePakeConnection(options: { connectionHandle: string }): Promise<{ closed: boolean }>;
+  closePakeListener(options: { listenerHandle: string }): Promise<{ closed: boolean }>;
+
   startNoiseListener(options: {
     localAddress: string;
     /** Zero asks the OS to choose an ephemeral port. */

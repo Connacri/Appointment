@@ -8,10 +8,19 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @CapacitorPlugin(name = "PakeCore")
 public final class PakeCorePlugin extends Plugin {
@@ -27,6 +36,14 @@ public final class PakeCorePlugin extends Plugin {
     private static final int MAX_NOISE_PLAINTEXT_BYTES = 60 * 1024;
     private static final int MAX_NOISE_CIPHERTEXT_BYTES = MAX_NOISE_PLAINTEXT_BYTES + 16;
     private static final int MAX_NOISE_MESSAGE_BYTES = 4 * 1024 * 1024;
+    private static final int PAKE_FRAME_HEADER_BYTES = 15;
+    private static final int MAX_PAKE_FRAME_BYTES = PAKE_FRAME_HEADER_BYTES + MAX_CONTEXT_WIRE_BYTES;
+    private static final byte[] PAKE_FRAME_MAGIC = new byte[] {
+        'A', 'P', 'P', 'P', 'A', 'K', 'E', '1'
+    };
+
+    private final ConcurrentHashMap<String, ServerSocket> pakeListeners = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Socket> pakeConnections = new ConcurrentHashMap<>();
 
     private static String requiredString(PluginCall call, String key) {
         String value = call.getString(key);
@@ -155,6 +172,104 @@ public final class PakeCorePlugin extends Plugin {
     private static void reject(PluginCall call, String operation, Exception error) {
         String detail = error.getMessage();
         call.reject(operation + (detail == null ? "" : ": " + detail));
+    }
+
+    private static boolean isLanIpv4Address(InetAddress address) {
+        if (!(address instanceof Inet4Address)
+            || address.isAnyLocalAddress()
+            || address.isLoopbackAddress()
+            || address.isMulticastAddress()) {
+            return false;
+        }
+        if (address.isSiteLocalAddress() || address.isLinkLocalAddress()) return true;
+        byte[] octets = address.getAddress();
+        int second = Byte.toUnsignedInt(octets[1]);
+        return octets[0] == 100 && second >= 64 && second <= 127;
+    }
+
+    private static InetAddress resolveLanIpv4(String host, String label) throws Exception {
+        if (host == null || host.trim().isEmpty() || !host.equals(host.trim())) {
+            throw new IllegalArgumentException(label + " must be a canonical LAN IPv4 address");
+        }
+        InetAddress address = InetAddress.getByName(host);
+        if (!isLanIpv4Address(address)) {
+            throw new IllegalArgumentException(label + " is not a permitted IPv4 LAN address");
+        }
+        return address;
+    }
+
+    private static int timeoutMs(PluginCall call) {
+        int value = call.getInt("timeoutMs", 5000);
+        if (value < 1 || value > 30000) {
+            throw new IllegalArgumentException("timeoutMs must be between 1 and 30000");
+        }
+        return value;
+    }
+
+    private static int validatePakeFrameHeader(byte[] header) throws IOException {
+        if (header == null || header.length != PAKE_FRAME_HEADER_BYTES) {
+            throw new IOException("PAKE TCP frame header has an invalid size");
+        }
+        for (int index = 0; index < PAKE_FRAME_MAGIC.length; index++) {
+            if (header[index] != PAKE_FRAME_MAGIC[index]) {
+                throw new IOException("PAKE TCP frame magic is invalid");
+            }
+        }
+        int version = (Byte.toUnsignedInt(header[8]) << 8) | Byte.toUnsignedInt(header[9]);
+        if (version != 1) throw new IOException("Unsupported PAKE TCP frame version");
+
+        int kind = Byte.toUnsignedInt(header[10]);
+        long length = ((long) Byte.toUnsignedInt(header[11]) << 24)
+            | ((long) Byte.toUnsignedInt(header[12]) << 16)
+            | ((long) Byte.toUnsignedInt(header[13]) << 8)
+            | (long) Byte.toUnsignedInt(header[14]);
+        boolean validLength;
+        switch (kind) {
+            case 1: validLength = length >= 1 && length <= MAX_CONTEXT_WIRE_BYTES; break;
+            case 2: validLength = length == P256_POINT_BYTES; break;
+            case 3: validLength = length == P256_POINT_BYTES + CONFIRMATION_BYTES; break;
+            case 4: validLength = length == CONFIRMATION_BYTES; break;
+            case 5: validLength = length == 32; break;
+            default: validLength = false;
+        }
+        if (!validLength || length > MAX_CONTEXT_WIRE_BYTES) {
+            throw new IOException("PAKE TCP frame type or payload length is invalid");
+        }
+        return (int) length;
+    }
+
+    private static void validatePakeFrame(byte[] frame) throws IOException {
+        if (frame == null || frame.length < PAKE_FRAME_HEADER_BYTES
+            || frame.length > MAX_PAKE_FRAME_BYTES) {
+            throw new IOException("PAKE TCP frame size is outside the permitted range");
+        }
+        int payloadLength = validatePakeFrameHeader(Arrays.copyOf(frame, PAKE_FRAME_HEADER_BYTES));
+        if (PAKE_FRAME_HEADER_BYTES + payloadLength != frame.length) {
+            throw new IOException("PAKE TCP frame length does not match its payload");
+        }
+    }
+
+    private static byte[] readPakeFrame(Socket socket) throws IOException {
+        DataInputStream input = new DataInputStream(socket.getInputStream());
+        byte[] header = new byte[PAKE_FRAME_HEADER_BYTES];
+        input.readFully(header);
+        int payloadLength = validatePakeFrameHeader(header);
+        byte[] frame = Arrays.copyOf(header, PAKE_FRAME_HEADER_BYTES + payloadLength);
+        input.readFully(frame, PAKE_FRAME_HEADER_BYTES, payloadLength);
+        validatePakeFrame(frame);
+        return frame;
+    }
+
+    private static void closeSocketQuietly(Socket socket) {
+        if (socket != null) {
+            try { socket.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private static void closeServerSocketQuietly(ServerSocket socket) {
+        if (socket != null) {
+            try { socket.close(); } catch (IOException ignored) { }
+        }
     }
 
     @PluginMethod
@@ -511,6 +626,192 @@ public final class PakeCorePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void startPakeListener(PluginCall call) {
+        ServerSocket listener = null;
+        try {
+            String localAddress = requiredString(call, "localAddress");
+            int port = call.getInt("port", -1);
+            if (port < 0 || port > 65535) {
+                throw new IllegalArgumentException("port is outside the valid TCP port range");
+            }
+            InetAddress bindAddress = resolveLanIpv4(localAddress, "localAddress");
+            listener = new ServerSocket();
+            listener.setReuseAddress(false);
+            listener.bind(new InetSocketAddress(bindAddress, port), 16);
+
+            String handle = UUID.randomUUID().toString();
+            pakeListeners.put(handle, listener);
+            JSObject result = new JSObject();
+            result.put("listenerHandle", handle);
+            result.put("boundPort", listener.getLocalPort());
+            call.resolve(result);
+            listener = null;
+        } catch (Exception error) {
+            reject(call, "PAKE TCP listener start failed", error);
+        } finally {
+            closeServerSocketQuietly(listener);
+        }
+    }
+
+    @PluginMethod
+    public void acceptPakeConnection(PluginCall call) {
+        Socket accepted = null;
+        try {
+            String listenerHandle = requiredString(call, "listenerHandle");
+            InetAddress expectedRemote = resolveLanIpv4(
+                requiredString(call, "expectedRemoteAddress"),
+                "expectedRemoteAddress"
+            );
+            int timeout = timeoutMs(call);
+            ServerSocket listener = pakeListeners.get(listenerHandle);
+            if (listener == null || listener.isClosed()) {
+                throw new IllegalStateException("PAKE TCP listener handle is unknown or closed");
+            }
+
+            long deadline = System.nanoTime() + timeout * 1_000_000L;
+            int rejectedSources = 0;
+            synchronized (listener) {
+                while (accepted == null) {
+                    long remainingNanos = deadline - System.nanoTime();
+                    if (remainingNanos <= 0) throw new java.net.SocketTimeoutException("PAKE TCP accept timed out");
+                    int remainingMs = (int) Math.max(1L, Math.min(30000L,
+                        (remainingNanos + 999_999L) / 1_000_000L));
+                    listener.setSoTimeout(remainingMs);
+                    Socket candidate = listener.accept();
+                    if (!expectedRemote.equals(candidate.getInetAddress())) {
+                        closeSocketQuietly(candidate);
+                        rejectedSources++;
+                        if (rejectedSources >= 8) {
+                            throw new SecurityException("Too many PAKE connections from unselected LAN sources");
+                        }
+                        continue;
+                    }
+                    accepted = candidate;
+                }
+                listener.setSoTimeout(0);
+            }
+
+            accepted.setTcpNoDelay(true);
+            accepted.setSoTimeout(timeout);
+            String connectionHandle = UUID.randomUUID().toString();
+            pakeConnections.put(connectionHandle, accepted);
+            JSObject result = new JSObject();
+            result.put("connectionHandle", connectionHandle);
+            result.put("remoteAddress", accepted.getInetAddress().getHostAddress());
+            result.put("remotePort", accepted.getPort());
+            call.resolve(result);
+            accepted = null;
+        } catch (Exception error) {
+            reject(call, "PAKE TCP accept failed", error);
+        } finally {
+            closeSocketQuietly(accepted);
+        }
+    }
+
+    @PluginMethod
+    public void connectPakeConnection(PluginCall call) {
+        Socket socket = null;
+        try {
+            InetAddress remoteAddress = resolveLanIpv4(
+                requiredString(call, "remoteAddress"),
+                "remoteAddress"
+            );
+            int port = call.getInt("port", -1);
+            if (port < 1 || port > 65535) {
+                throw new IllegalArgumentException("port is outside the valid TCP port range");
+            }
+            int timeout = timeoutMs(call);
+            socket = new Socket();
+            socket.connect(new InetSocketAddress(remoteAddress, port), timeout);
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(timeout);
+            String connectionHandle = UUID.randomUUID().toString();
+            pakeConnections.put(connectionHandle, socket);
+            JSObject result = new JSObject();
+            result.put("connectionHandle", connectionHandle);
+            call.resolve(result);
+            socket = null;
+        } catch (Exception error) {
+            reject(call, "PAKE TCP connect failed", error);
+        } finally {
+            closeSocketQuietly(socket);
+        }
+    }
+
+    @PluginMethod
+    public void sendPakeFrame(PluginCall call) {
+        byte[] frame = null;
+        try {
+            String connectionHandle = requiredString(call, "connectionHandle");
+            frame = decodeBase64Canonical(call, "frame", MAX_PAKE_FRAME_BYTES);
+            validatePakeFrame(frame);
+            Socket socket = pakeConnections.get(connectionHandle);
+            if (socket == null || socket.isClosed()) {
+                throw new IllegalStateException("PAKE TCP connection handle is unknown or closed");
+            }
+            socket.getOutputStream().write(frame);
+            socket.getOutputStream().flush();
+            JSObject result = new JSObject();
+            result.put("sent", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "PAKE TCP frame send failed", error);
+        } finally {
+            if (frame != null) Arrays.fill(frame, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void receivePakeFrame(PluginCall call) {
+        byte[] frame = null;
+        try {
+            String connectionHandle = requiredString(call, "connectionHandle");
+            int timeout = timeoutMs(call);
+            Socket socket = pakeConnections.get(connectionHandle);
+            if (socket == null || socket.isClosed()) {
+                throw new IllegalStateException("PAKE TCP connection handle is unknown or closed");
+            }
+            socket.setSoTimeout(timeout);
+            frame = readPakeFrame(socket);
+            JSObject result = new JSObject();
+            result.put("frame", encodeBase64(frame));
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "PAKE TCP frame receive failed", error);
+        } finally {
+            if (frame != null) Arrays.fill(frame, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void closePakeConnection(PluginCall call) {
+        try {
+            String handle = requiredString(call, "connectionHandle");
+            Socket socket = pakeConnections.remove(handle);
+            closeSocketQuietly(socket);
+            JSObject result = new JSObject();
+            result.put("closed", socket != null);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "PAKE TCP connection close failed", error);
+        }
+    }
+
+    @PluginMethod
+    public void closePakeListener(PluginCall call) {
+        try {
+            String handle = requiredString(call, "listenerHandle");
+            ServerSocket listener = pakeListeners.remove(handle);
+            closeServerSocketQuietly(listener);
+            JSObject result = new JSObject();
+            result.put("closed", listener != null);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "PAKE TCP listener close failed", error);
+        }
+    }
+
+    @PluginMethod
     public void startNoiseListener(PluginCall call) {
         byte[] address = null;
         try {
@@ -638,4 +939,12 @@ public final class PakeCorePlugin extends Plugin {
     }
 
 
+    @Override
+    protected void handleOnDestroy() {
+        for (Socket socket : pakeConnections.values()) closeSocketQuietly(socket);
+        for (ServerSocket listener : pakeListeners.values()) closeServerSocketQuietly(listener);
+        pakeConnections.clear();
+        pakeListeners.clear();
+        super.handleOnDestroy();
+    }
 }
