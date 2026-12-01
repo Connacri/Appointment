@@ -388,7 +388,8 @@ pub fn serve_pake_invite(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::{TcpListener, TcpStream};
+    use appointment_pake_core::NoiseTcpListener;
+    use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::sync::Arc;
     use std::thread;
 
@@ -469,6 +470,110 @@ mod tests {
             .unwrap()
             .take_session_key(&inviter_result.0)
             .is_none());
+    }
+
+    fn noise_binding_template() -> NoiseSessionBinding {
+        NoiseSessionBinding {
+            session_id: String::new(),
+            protocol_version: 1,
+            initiator_node_id: "joiner-node".into(),
+            responder_node_id: "inviter-node".into(),
+            initiator_device_id: "pake-joiner-device".into(),
+            responder_device_id: "pake-inviter-device".into(),
+            workspace_id: binding().workspace_id,
+            establishment_id: binding().establishment_id,
+            membership_epoch: 1,
+            membership_frontier_digest: [0x5A; 32],
+            initiator_public_key_fingerprint: [0x11; 32],
+            responder_public_key_fingerprint: [0x22; 32],
+            pake_transcript_hash: [0; 32],
+        }
+    }
+
+    #[test]
+    fn separate_pake_and_noise_tcp_endpoints_complete_one_authenticated_session() {
+        let pin = b"0042718395";
+        let inviter_device_id = "pake-inviter-device";
+        let joiner_device_id = "pake-joiner-device";
+        let inviter = Arc::new(Mutex::new(WindowsPakeEnrollment::new()));
+        let joiner = Mutex::new(WindowsPakeEnrollment::new());
+        let offer = inviter
+            .lock()
+            .unwrap()
+            .create_invite(
+                pin,
+                joiner_device_id,
+                inviter_device_id,
+                &binding(),
+            )
+            .unwrap();
+
+        let pake_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let pake_address = pake_listener.local_addr().unwrap();
+        let noise_listener =
+            NoiseTcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let noise_address = noise_listener.local_addr().unwrap();
+        let timeout = Duration::from_secs(10);
+
+        let server_inviter = Arc::clone(&inviter);
+        let server_offer = offer.clone();
+        let server_thread = thread::spawn(move || -> Result<_, String> {
+            let (mut pake_stream, _) = pake_listener
+                .accept()
+                .map_err(|_| "PAKE test accept failed.".to_string())?;
+            let (session_key_id, transcript_hash) =
+                serve_pake_invite(&mut pake_stream, &server_inviter, &server_offer, timeout)?;
+            drop(pake_stream);
+
+            let mut noise_binding = noise_binding_template();
+            noise_binding.pake_transcript_hash = transcript_hash;
+            noise_binding.session_id = digest_hex(&transcript_hash);
+            let handshake = server_inviter
+                .lock()
+                .map_err(|_| "PAKE test service lock poisoned.".to_string())?
+                .take_noise_handshake(
+                    &session_key_id,
+                    NoiseRole::Responder,
+                    &noise_binding,
+                )?;
+            let (mut connection, handshake_hash, _) =
+                noise_listener.accept_connection(handshake, timeout)?;
+            let received = connection.receive_message()?;
+            connection.send_message(b"noise-ack")?;
+            Ok((transcript_hash, handshake_hash, received))
+        });
+
+        let mut pake_stream = TcpStream::connect(pake_address).unwrap();
+        let (session_key_id, transcript_hash) = join_pake_invite(
+            &mut pake_stream,
+            &joiner,
+            pin,
+            joiner_device_id,
+            inviter_device_id,
+            &binding(),
+            timeout,
+        )
+        .unwrap();
+        drop(pake_stream);
+
+        let mut noise_binding = noise_binding_template();
+        noise_binding.pake_transcript_hash = transcript_hash;
+        noise_binding.session_id = digest_hex(&transcript_hash);
+        let handshake = joiner
+            .lock()
+            .unwrap()
+            .take_noise_handshake(&session_key_id, NoiseRole::Initiator, &noise_binding)
+            .unwrap();
+        let (mut connection, client_handshake_hash) =
+            NoiseTcpConnection::connect(noise_address, handshake, timeout).unwrap();
+        connection.send_message(b"pake-confirmed").unwrap();
+        assert_eq!(connection.receive_message().unwrap(), b"noise-ack");
+
+        let (server_transcript, server_handshake_hash, received) =
+            server_thread.join().unwrap().unwrap();
+        assert_eq!(server_transcript, transcript_hash);
+        assert_eq!(server_handshake_hash, client_handshake_hash);
+        assert_eq!(received, b"pake-confirmed");
     }
 
     #[test]
