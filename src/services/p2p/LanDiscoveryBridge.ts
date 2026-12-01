@@ -5,6 +5,9 @@ export interface DiscoveredLanPeer {
   peerName: string;
   address: string;
   protocolVersion: 1;
+  /** Present only while the peer is advertising an active authenticated transport. */
+  pakePort?: number;
+  noisePort?: number;
 }
 
 export interface LanDiscoveryStartResult {
@@ -12,6 +15,8 @@ export interface LanDiscoveryStartResult {
   protocolVersion: 1;
   /** Discovery announces presence only; it does not imply an authenticated connection. */
   discoveryOnly: true;
+  pakePort?: number;
+  noisePort?: number;
 }
 
 export interface LanDiscoveryError {
@@ -19,7 +24,11 @@ export interface LanDiscoveryError {
 }
 
 interface LanDiscoveryPlugin {
-  startDiscovery(options?: { nodeId?: string }): Promise<LanDiscoveryStartResult>;
+  startDiscovery(options?: {
+    nodeId?: string;
+    pakePort?: number;
+    noisePort?: number;
+  }): Promise<LanDiscoveryStartResult>;
   getNodeIdentity(): Promise<{ nodeId: string }>;
   resetNodeIdentity(): Promise<{ nodeId: string }>;
   stopDiscovery(): Promise<void>;
@@ -63,9 +72,27 @@ export async function resetNativeLanNodeIdentity(): Promise<string> {
   return (await LanDiscovery.resetNodeIdentity()).nodeId;
 }
 
-export async function startNativeLanDiscovery(nodeId?: string): Promise<LanDiscoveryStartResult> {
+export async function startNativeLanDiscovery(
+  nodeId?: string,
+  endpoints?: { pakePort: number; noisePort: number },
+): Promise<LanDiscoveryStartResult> {
   if (!supportsNativeLanDiscovery()) {
     throw new Error('Native LAN discovery is available only in the Android APK.');
   }
-  return LanDiscovery.startDiscovery(nodeId ? { nodeId } : undefined);
+  if (endpoints && (
+    !Number.isSafeInteger(endpoints.pakePort)
+    || !Number.isSafeInteger(endpoints.noisePort)
+    || endpoints.pakePort < 1
+    || endpoints.pakePort > 65535
+    || endpoints.noisePort < 1
+    || endpoints.noisePort > 65535
+    || endpoints.pakePort === endpoints.noisePort
+  )) {
+    throw new Error('P2P discovery requires two distinct, valid TCP listener ports.');
+  }
+  if (!nodeId && !endpoints) return LanDiscovery.startDiscovery();
+  return LanDiscovery.startDiscovery({
+    ...(nodeId ? { nodeId } : {}),
+    ...(endpoints ? { pakePort: endpoints.pakePort, noisePort: endpoints.noisePort } : {}),
+  });
 }
