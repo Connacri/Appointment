@@ -383,8 +383,10 @@ impl PmsDatabase {
                 .map_err(|error| format!("Corrupt P2P anti-entropy event: {error}"))?;
             event.validate().map_err(|error| error.to_string())?;
             validate_event_size(&event)?;
-            if event.workspace_id != workspace_id || event.node_id != node_id
-                || event.sequence != sequence {
+            if event.workspace_id != workspace_id
+                || event.node_id != node_id
+                || event.sequence != sequence
+            {
                 return Err("Stored P2P event has an invalid anti-entropy identity.".into());
             }
             if sequence != expected {
