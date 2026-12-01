@@ -75,4 +75,6 @@ final class PakeCoreNative {
 
     static native byte[] nativeNoiseReceiveMessage(long connectionHandle);
 
+    static native byte[] nativeGetNoiseChannelBinding(long connectionHandle);
+
 }

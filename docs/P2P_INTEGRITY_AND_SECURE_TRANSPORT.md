@@ -51,3 +51,12 @@ This is the cryptographic channel engine, not a complete network transport. The 
 ### RustSec RUSTSEC-2026-0620 scoped exception
 
 Snow 0.10.0 currently resolves curve25519-dalek 4.1.3 for its X25519 Diffie-Hellman provider. The RustSec advisory is specifically about the AVX-512 Edwards/Ristretto scalar-multiplication backend and explicitly states that x-only multiplication used by X25519 is unaffected. Snow's Dh25519 implementation calls MontgomeryPoint::mul_base_clamped and MontgomeryPoint::mul_clamped, not the affected Edwards/Ristretto operations. All project builds use stable Rust and do not set AVX-512 cfgs or target-cpu=native. The advisory is therefore ignored in .cargo/audit.toml with this rationale. Revisit and remove the exception when Snow upgrades its Curve25519 dependency or the transport provider changes.
+
+
+## 2026-12-01 — authenticated channel binding v2 and native readback
+
+- The Noise prologue is now canonical `APPNSV02`. It binds a deterministic session ID (lowercase hex of the PAKE transcript hash), P2P protocol version, initiator/responder node IDs, initiator/responder membership device IDs, workspace, establishment, membership epoch, membership-frontier digest, both membership-key fingerprints and the PAKE transcript hash.
+- Both Rust and TypeScript codecs reject non-canonical identities, unsupported protocol versions, duplicate node/device identities, zero digests, mismatched session IDs, truncated input and trailing bytes. Maximum encoded binding size is 2 KiB.
+- `NoiseHandshake` retains the exact binding used as the Noise prologue. `NoiseTcpConnection` retains that binding and the local Noise role. Android JNI exposes readback from the live connection handle; JavaScript does not reconstruct it from caller-supplied metadata.
+- Windows PAKE enrollment now consumes the confirmed session key directly into the shared TCP Noise adapter. Its regression test performs a localhost TCP handshake, mutual key confirmation and a multi-frame application-message round trip.
+- This still does not implement durable pairwise credential storage. The PAKE session key is single-use; reconnecting after a TCP disconnect requires a fresh PAKE exchange until platform secure-storage wrapping is implemented. Production topology remains `SINGLE_DEVICE`.

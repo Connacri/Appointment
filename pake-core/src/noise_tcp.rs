@@ -1,7 +1,8 @@
 //! Authenticated TCP adapter and bounded multi-frame message transport.
 
 use crate::noise_transport::{
-    NoiseHandshake, NoiseRole, NoiseTransportSession, MAX_NOISE_PLAINTEXT_FRAME_BYTES,
+    NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTransportSession,
+    MAX_NOISE_PLAINTEXT_FRAME_BYTES,
 };
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread;
@@ -82,6 +83,8 @@ pub struct NoiseTcpConnection {
     stream: TcpStream,
     transport: NoiseTransportSession,
     handshake_hash: [u8; 32],
+    role: NoiseRole,
+    binding: NoiseSessionBinding,
     next_outbound_message_id: u64,
     next_inbound_message_id: u64,
     poisoned: bool,
@@ -126,6 +129,7 @@ impl NoiseTcpConnection {
         mut handshake: NoiseHandshake,
     ) -> Result<(Self, [u8; 32]), String> {
         let role = handshake.role();
+        let binding = handshake.binding().clone();
         match role {
             NoiseRole::Initiator => {
                 handshake.write_handshake_frame(&mut stream)?;
@@ -158,6 +162,8 @@ impl NoiseTcpConnection {
             stream,
             transport,
             handshake_hash,
+            role,
+            binding,
             next_outbound_message_id: 1,
             next_inbound_message_id: 1,
             poisoned: false,
@@ -168,6 +174,16 @@ impl NoiseTcpConnection {
     /// Shared Noise handshake hash for channel-binding diagnostics.
     pub fn handshake_hash(&self) -> &[u8; 32] {
         &self.handshake_hash
+    }
+
+    /// Return the role-ordered session binding authenticated by the live channel.
+    pub fn binding(&self) -> &NoiseSessionBinding {
+        &self.binding
+    }
+
+    /// Return the local Noise role.
+    pub fn role(&self) -> NoiseRole {
+        self.role
     }
 
     /// Return the connected peer address.
@@ -358,8 +374,16 @@ mod tests {
         (joiner_key, inviter_key, transcript)
     }
 
+    fn digest_hex(value: &[u8; 32]) -> String {
+        value.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+
     fn binding(transcript: [u8; 32]) -> NoiseSessionBinding {
         NoiseSessionBinding {
+            session_id: digest_hex(&transcript),
+            protocol_version: 1,
+            initiator_node_id: "node-tcp-joiner".into(),
+            responder_node_id: "node-tcp-inviter".into(),
             initiator_device_id: "tcp-joiner".into(),
             responder_device_id: "tcp-inviter".into(),
             workspace_id: "workspace-tcp".into(),

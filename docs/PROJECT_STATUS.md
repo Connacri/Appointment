@@ -587,3 +587,12 @@ Status changes require a source diff, named test result and CI/device evidence. 
 
 
 - Security audit note: RUSTSEC-2026-0620 is narrowly ignored in .cargo/audit.toml because Snow's X25519 path uses MontgomeryPoint x-only multiplication, which the advisory explicitly marks unaffected; CI uses stable Rust without AVX-512 build flags. Revisit this exception when the upstream dependency graph is patched.
+
+
+### 2026-12-01 — APPNSV02 binding readback and Windows TCP integration
+
+- Noise session binding upgraded to APPNSV02 with deterministic PAKE-transcript session ID, P2P protocol version, initiator/responder node IDs and membership device IDs, workspace/establishment scope, epoch/frontier, signing-key fingerprints and PAKE transcript hash.
+- Rust and TypeScript codecs enforce canonical UTF-8 identities, exact digest sizes, protocol version, unique node/device identities and no trailing bytes. Encoded binding is capped at 2 KiB.
+- `NoiseHandshake` and `NoiseTcpConnection` retain the authenticated binding and local role. Android JNI now returns binding bytes from the live connection handle for strict session/channel comparison.
+- Windows PAKE enrollment connects and accepts through the shared Noise TCP adapter; regression coverage includes localhost authentication and multi-frame transfer.
+- Outstanding: replication RPC adapter/server, LAN TCP-port advertisement, secure persistent pairwise-key storage, physical Android↔Windows tests, fault/restart/revocation recovery. Reconnect currently requires a fresh PAKE exchange because session keys are single-use. Keep production `SINGLE_DEVICE`.

@@ -9,13 +9,13 @@ use std::io::{Read, Write};
 use zeroize::Zeroizing;
 
 const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_SHA256";
-const MAGIC: &[u8; 8] = b"APPNSV01";
+const MAGIC: &[u8; 8] = b"APPNSV02";
 const RESPONDER_CONFIRMATION: &[u8] = b"Appointment-P2P-Noise-Responder-v1";
 const INITIATOR_CONFIRMATION: &[u8] = b"Appointment-P2P-Noise-Initiator-v1";
 const MAX_ID: usize = 256;
 
 /// Maximum encoded session binding.
-pub const MAX_NOISE_BINDING_BYTES: usize = 1_200;
+pub const MAX_NOISE_BINDING_BYTES: usize = 2_048;
 /// Maximum handshake message size.
 pub const MAX_NOISE_HANDSHAKE_MESSAGE_BYTES: usize = 1_024;
 /// Maximum plaintext application frame.
@@ -35,6 +35,14 @@ pub enum NoiseRole {
 /// Canonical prologue shared by both sides and authenticated by the Noise handshake.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NoiseSessionBinding {
+    /// Deterministic session ID: lowercase hex of the PAKE transcript hash.
+    pub session_id: String,
+    /// P2P replication protocol version.
+    pub protocol_version: u16,
+    /// Initiator node ID (joining peer).
+    pub initiator_node_id: String,
+    /// Responder node ID (inviting peer).
+    pub responder_node_id: String,
     /// Joining device ID.
     pub initiator_device_id: String,
     /// Inviting device ID.
@@ -57,8 +65,8 @@ pub struct NoiseSessionBinding {
 
 fn identity_bytes(value: &str) -> Result<&[u8], String> {
     let bytes = value.as_bytes();
-    if value.trim().is_empty() || bytes.is_empty() || bytes.len() > MAX_ID {
-        return Err("Noise binding contains an empty or oversized identity.".into());
+    if value.trim().is_empty() || value.trim() != value || bytes.is_empty() || bytes.len() > MAX_ID {
+        return Err("Noise binding contains an empty, non-canonical or oversized identity.".into());
     }
     Ok(bytes)
 }
@@ -67,16 +75,32 @@ fn nonzero_digest(value: &[u8; 32]) -> bool {
     value.iter().any(|byte| *byte != 0)
 }
 
+fn digest_hex(value: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut output = String::with_capacity(64);
+    for byte in value {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    output
+}
+
 impl NoiseSessionBinding {
-    /// Encode the strict APPNSV01 prologue.
+    /// Encode the strict APPNSV02 prologue.
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         let ids = [
+            identity_bytes(&self.session_id)?,
+            identity_bytes(&self.initiator_node_id)?,
+            identity_bytes(&self.responder_node_id)?,
             identity_bytes(&self.initiator_device_id)?,
             identity_bytes(&self.responder_device_id)?,
             identity_bytes(&self.workspace_id)?,
             identity_bytes(&self.establishment_id)?,
         ];
-        if self.initiator_device_id == self.responder_device_id
+        if self.protocol_version != 1
+            || self.session_id != digest_hex(&self.pake_transcript_hash)
+            || self.initiator_node_id == self.responder_node_id
+            || self.initiator_device_id == self.responder_device_id
             || self.membership_epoch == 0
             || !nonzero_digest(&self.membership_frontier_digest)
             || !nonzero_digest(&self.initiator_public_key_fingerprint)
@@ -85,15 +109,17 @@ impl NoiseSessionBinding {
             || self.initiator_public_key_fingerprint == self.responder_public_key_fingerprint
         {
             return Err(
-                "Noise binding has invalid device, epoch, key or transcript identity.".into(),
+                "Noise binding has invalid session, node, device, epoch, key or transcript identity."
+                    .into(),
             );
         }
-        let length = 8 + 4 + 8 + ids.iter().map(|id| id.len()).sum::<usize>() + 128;
+        let length = 8 + 2 + 4 + ids.iter().map(|id| 2 + id.len()).sum::<usize>() + 128;
         if length > MAX_NOISE_BINDING_BYTES {
             return Err("Noise binding exceeds its configured size limit.".into());
         }
         let mut out = Vec::with_capacity(length);
         out.extend_from_slice(MAGIC);
+        out.extend_from_slice(&self.protocol_version.to_be_bytes());
         out.extend_from_slice(&self.membership_epoch.to_be_bytes());
         for id in ids {
             out.extend_from_slice(&(id.len() as u16).to_be_bytes());
@@ -106,15 +132,23 @@ impl NoiseSessionBinding {
         Ok(out)
     }
 
-    /// Decode APPNSV01 and reject non-canonical encodings and trailing bytes.
+    /// Decode APPNSV02 and reject non-canonical encodings and trailing bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() < 148
+        if bytes.len() < 163
             || bytes.len() > MAX_NOISE_BINDING_BYTES
             || bytes.get(..8) != Some(MAGIC.as_slice())
         {
-            return Err("Invalid APPNSV01 binding header or size.".into());
+            return Err("Invalid APPNSV02 binding header or size.".into());
         }
         let mut offset = 8usize;
+        let protocol_version = u16::from_be_bytes(
+            bytes
+                .get(offset..offset + 2)
+                .ok_or_else(|| "Truncated Noise protocol version.".to_string())?
+                .try_into()
+                .unwrap(),
+        );
+        offset += 2;
         let epoch = u32::from_be_bytes(
             bytes
                 .get(offset..offset + 4)
@@ -148,6 +182,9 @@ impl NoiseSessionBinding {
             identity_bytes(&value)?;
             Ok(value)
         }
+        let session_id = read_id(bytes, &mut offset)?;
+        let initiator_node_id = read_id(bytes, &mut offset)?;
+        let responder_node_id = read_id(bytes, &mut offset)?;
         let initiator_device_id = read_id(bytes, &mut offset)?;
         let responder_device_id = read_id(bytes, &mut offset)?;
         let workspace_id = read_id(bytes, &mut offset)?;
@@ -161,6 +198,10 @@ impl NoiseSessionBinding {
             value
         };
         let result = Self {
+            session_id,
+            protocol_version,
+            initiator_node_id,
+            responder_node_id,
             initiator_device_id,
             responder_device_id,
             workspace_id,
@@ -182,6 +223,7 @@ impl NoiseSessionBinding {
 pub struct NoiseHandshake {
     state: HandshakeState,
     role: NoiseRole,
+    binding: NoiseSessionBinding,
 }
 
 impl NoiseHandshake {
@@ -208,12 +250,17 @@ impl NoiseHandshake {
             NoiseRole::Responder => builder.build_responder(),
         }
         .map_err(|_| "Could not initialize the Noise handshake.".to_string())?;
-        Ok(Self { state, role })
+        Ok(Self { state, role, binding: binding.clone() })
     }
 
     /// Return the role bound to this handshake.
     pub(crate) fn role(&self) -> NoiseRole {
         self.role
+    }
+
+    /// Return the role-ordered binding authenticated by this handshake.
+    pub(crate) fn binding(&self) -> &NoiseSessionBinding {
+        &self.binding
     }
 
     /// True only after all handshake messages have been authenticated.

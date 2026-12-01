@@ -5,10 +5,12 @@
 //! or future transport boundary. This module does not grant membership.
 
 use appointment_pake_core::{
-    compute_pake_transcript_hash, NoiseHandshake, NoiseRole, NoiseSessionBinding, PakeContext,
-    PakeInvite, PakeJoinerSession, PakeVerifierSession, SessionKey, MAX_BINDING_CONTEXT_LENGTH,
+    compute_pake_transcript_hash, NoiseHandshake, NoiseRole, NoiseSessionBinding,
+    NoiseTcpConnection, NoiseTcpListener, PakeContext, PakeInvite, PakeJoinerSession,
+    PakeVerifierSession, SessionKey, MAX_BINDING_CONTEXT_LENGTH,
 };
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -462,6 +464,32 @@ impl WindowsPakeEnrollment {
 
     /// Consume a PAKE session-key handle directly into the shared Noise handshake.
     /// The PSK is derived and retained only inside the Rust transport state.
+    /// Consume a confirmed PAKE session key and establish an authenticated TCP initiator channel.
+    pub fn connect_noise_tcp(
+        &mut self,
+        session_key_id: &str,
+        binding: &NoiseSessionBinding,
+        address: SocketAddr,
+        timeout: Duration,
+    ) -> Result<(NoiseTcpConnection, [u8; 32]), String> {
+        let handshake =
+            self.take_noise_handshake(session_key_id, NoiseRole::Initiator, binding)?;
+        NoiseTcpConnection::connect(address, handshake, timeout)
+    }
+
+    /// Consume a confirmed PAKE session key and accept an authenticated TCP responder channel.
+    pub fn accept_noise_tcp(
+        &mut self,
+        listener: &NoiseTcpListener,
+        session_key_id: &str,
+        binding: &NoiseSessionBinding,
+        timeout: Duration,
+    ) -> Result<(NoiseTcpConnection, [u8; 32], SocketAddr), String> {
+        let handshake =
+            self.take_noise_handshake(session_key_id, NoiseRole::Responder, binding)?;
+        listener.accept_connection(handshake, timeout)
+    }
+
     pub fn take_noise_handshake(
         &mut self,
         session_key_id: &str,
@@ -631,7 +659,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_pake_session_key_is_consumed_directly_into_noise_handshake() {
+    fn windows_pake_session_key_establishes_authenticated_tcp_channel() {
         let pin = b"0123456789";
         let mut inviter = WindowsPakeEnrollment::new();
         let mut joiner = WindowsPakeEnrollment::new();
@@ -660,6 +688,10 @@ mod tests {
         );
 
         let noise_binding = NoiseSessionBinding {
+            session_id: hex_digest(&join_confirmation.transcript_hash),
+            protocol_version: 1,
+            initiator_node_id: "node-joiner".into(),
+            responder_node_id: "node-inviter".into(),
             initiator_device_id: "joiner".into(),
             responder_device_id: "inviter".into(),
             workspace_id: "workspace-1".into(),
@@ -670,33 +702,39 @@ mod tests {
             responder_public_key_fingerprint: [9; 32],
             pake_transcript_hash: join_confirmation.transcript_hash,
         };
-        let mut initiator = joiner
-            .take_noise_handshake(
-                &join_confirmation.session_key_id,
-                NoiseRole::Initiator,
-                &noise_binding,
-            )
-            .unwrap();
-        let mut responder = inviter
-            .take_noise_handshake(
-                &inviter_confirmation.session_key_id,
-                NoiseRole::Responder,
-                &noise_binding,
-            )
-            .unwrap();
+        let listener =
+            NoiseTcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let address = listener.local_addr().unwrap();
+        let server_binding = noise_binding.clone();
+        let server_key_id = inviter_confirmation.session_key_id.clone();
+        let timeout = Duration::from_secs(5);
+        let server = std::thread::spawn(move || {
+            let (mut connection, handshake_hash, peer) = inviter
+                .accept_noise_tcp(&listener, &server_key_id, &server_binding, timeout)
+                .unwrap();
+            let message = connection.receive_message().unwrap();
+            connection.send_message(b"windows-native-noise-ack").unwrap();
+            (message, handshake_hash, peer)
+        });
 
-        let first = initiator.write_handshake_message().unwrap();
-        assert!(!responder.read_handshake_message(&first).unwrap());
-        let second = responder.write_handshake_message().unwrap();
-        assert!(initiator.read_handshake_message(&second).unwrap());
-        let (mut initiator_transport, _) = initiator.into_transport().unwrap();
-        let (mut responder_transport, _) = responder.into_transport().unwrap();
-        let confirmation = initiator_transport.write_peer_confirmation().unwrap();
-        assert!(responder_transport
-            .read_peer_confirmation(&confirmation)
-            .unwrap());
-        assert!(initiator_transport.is_mutually_confirmed());
-        assert!(responder_transport.is_mutually_confirmed());
+        let (mut client, client_hash) = joiner
+            .connect_noise_tcp(
+                &join_confirmation.session_key_id,
+                &noise_binding,
+                address,
+                timeout,
+            )
+            .unwrap();
+        let payload = vec![0x6b; 128 * 1024 + 19];
+        client.send_message(&payload).unwrap();
+        assert_eq!(
+            client.receive_message().unwrap(),
+            b"windows-native-noise-ack"
+        );
+        let (received, server_hash, peer) = server.join().unwrap();
+        assert_eq!(received, payload);
+        assert_eq!(client_hash, server_hash);
+        assert_eq!(peer, client.local_addr().unwrap());
         assert!(joiner
             .take_noise_handshake(
                 &join_confirmation.session_key_id,
@@ -704,6 +742,10 @@ mod tests {
                 &noise_binding,
             )
             .is_err());
+    }
+
+    fn hex_digest(value: &[u8; 32]) -> String {
+        value.iter().map(|byte| format!("{byte:02x}")).collect()
     }
 
     #[test]

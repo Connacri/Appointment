@@ -1122,6 +1122,27 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeAcceptNoiseCo
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeGetNoiseChannelBinding<'local>(
+    unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    connection_handle: i64,
+) -> JByteArray<'local> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_handles_locked(&mut registry);
+        let binding = match registry.get(&connection_handle) {
+            Some(NativeHandle::NoiseConnection { connection, .. }) => connection
+                .binding()
+                .encode()
+                .map_err(|_| map_bridge_error(env, BridgeError::Noise))?,
+            Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
+            None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+        };
+        env.byte_array_from_slice(&binding)
+    })
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseSendMessage<'local>(
     unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,

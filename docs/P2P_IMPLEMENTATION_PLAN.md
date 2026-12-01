@@ -1054,3 +1054,11 @@ Implemented directly on main:
 - Added a TypeScript APPNSV01 encoder and Rust/TypeScript codec coverage.
 
 Remaining: TCP listener/client adapters, binding discovered peer addresses to signed membership, Windows/Android socket lifecycle, native membership authorization before each page, replication-session/ACK adapter, fault-injected reconnect tests, Android/Windows physical interoperability and independent cryptographic review. Snow is not independently formally audited, and production remains SINGLE_DEVICE.
+
+
+## 2026-12-01 — APPNSV02 live channel binding and Windows TCP adapter
+
+- APPNSV02 now binds session ID, P2P protocol version, both node IDs, both membership device IDs, workspace/establishment scope, membership epoch/frontier, signing-key fingerprints and PAKE transcript hash into the Noise prologue.
+- The TypeScript codec has strict encode/decode and canonical round-trip tests. Android JNI exposes the binding retained by the live Noise TCP connection so `verifyAuthenticatedChannel` can validate actual channel state rather than trusting a session object supplied by the caller.
+- Windows PAKE enrollment exposes initiator-connect and responder-accept helpers over the same bounded Noise TCP implementation. A Windows regression test verifies a real localhost TCP handshake and chunked message exchange.
+- Remaining: construct the authenticated session from the PAKE/membership records, implement the TypeScript request/response replication adapter and responder dispatcher, advertise TCP endpoints through LAN discovery, persist pairwise credentials with Android Keystore/Windows DPAPI, then run physical Windows↔Android acceptance. Production stays `SINGLE_DEVICE`.

@@ -22,7 +22,7 @@ public final class PakeCorePlugin extends Plugin {
     private static final int MAX_IDENTITY_BYTES = 256;
     private static final int MAX_BINDING_CONTEXT_BYTES = 4096;
     private static final int MAX_CONTEXT_WIRE_BYTES = 4658;
-    private static final int MAX_NOISE_BINDING_BYTES = 1200;
+    private static final int MAX_NOISE_BINDING_BYTES = 2048;
     private static final int MAX_NOISE_HANDSHAKE_BYTES = 1024;
     private static final int MAX_NOISE_PLAINTEXT_BYTES = 60 * 1024;
     private static final int MAX_NOISE_CIPHERTEXT_BYTES = MAX_NOISE_PLAINTEXT_BYTES + 16;
@@ -617,5 +617,25 @@ public final class PakeCorePlugin extends Plugin {
             if (message != null) Arrays.fill(message, (byte) 0);
         }
     }
+
+    @PluginMethod
+    public void getNoiseChannelBinding(PluginCall call) {
+        byte[] binding = null;
+        try {
+            long connectionHandle = parseHandle(call, "connectionHandle");
+            binding = PakeCoreNative.nativeGetNoiseChannelBinding(connectionHandle);
+            if (binding == null || binding.length < 163 || binding.length > MAX_NOISE_BINDING_BYTES) {
+                throw new IllegalStateException("Native Noise channel binding has an invalid size");
+            }
+            JSObject result = new JSObject();
+            result.put("binding", encodeBase64(binding));
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise channel binding read failed", error);
+        } finally {
+            if (binding != null) Arrays.fill(binding, (byte) 0);
+        }
+    }
+
 
 }

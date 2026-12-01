@@ -368,3 +368,8 @@ The IndexedDB repair-apply path follows these invariants:
 6. A receiver may ACK an inbound repair only after the strict transaction commits. A sender may treat an outbound repair as complete only after the remote returns an ACK matching the exact workspace, origin, sequence interval and ordered event IDs.
 
 Current implementation alignment: the TypeScript IndexedDB repository and Windows SQLite repository now expose transactional repair-apply entry points. The TypeScript bounded replication-session orchestrator performs contiguous-prefix repair in both directions. The Windows SQLite method reuses its strict authenticated inbound transaction, validates the exact origin-sequence range, preserves the normal peer cursor and returns only after commit. A native Windows session adapter is not yet wired to the frontier/range and repair-apply methods. Transport methods remain injected interfaces; this change does not implement authenticated TLS/Noise networking, arbitrary sparse-hole inventory, tombstone compaction or physical-device recovery testing. Production topology remains `SINGLE_DEVICE`.
+
+
+### Native authenticated transport binding (APPNSV02)
+
+The Noise channel binding now includes the deterministic PAKE-transcript session ID, P2P protocol version, both node IDs, both membership device IDs, workspace and establishment scope, membership epoch/frontier, both membership-key fingerprints and the PAKE transcript hash. Android reads this binding from the live native TCP connection handle; it must be compared with the authenticated session and current membership before any replication request is accepted. This transport binding does not itself grant membership or authorize business mutations.

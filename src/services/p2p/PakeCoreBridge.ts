@@ -108,6 +108,10 @@ export interface PakeCorePlugin {
     connectionHandle: string;
   }): Promise<{ payload: string }>;
 
+  getNoiseChannelBinding(options: {
+    connectionHandle: string;
+  }): Promise<{ binding: string }>;
+
 }
 
 /**
