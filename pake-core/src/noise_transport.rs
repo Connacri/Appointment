@@ -533,6 +533,10 @@ mod tests {
 
     fn binding(transcript: [u8; 32]) -> NoiseSessionBinding {
         NoiseSessionBinding {
+            session_id: digest_hex(&transcript),
+            protocol_version: 1,
+            initiator_node_id: "node-joiner".into(),
+            responder_node_id: "node-inviter".into(),
             initiator_device_id: "joiner".into(),
             responder_device_id: "inviter".into(),
             workspace_id: "workspace-1".into(),
