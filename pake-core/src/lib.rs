@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
-pub mod noise_transport;
 pub mod noise_tcp;
+pub mod noise_transport;
 pub use noise_tcp::{NoiseTcpConnection, NoiseTcpListener, MAX_NOISE_MESSAGE_BYTES};
 pub use noise_transport::{
     NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTransportSession, MAX_NOISE_BINDING_BYTES,

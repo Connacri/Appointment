@@ -105,7 +105,7 @@ impl NoiseTcpConnection {
         let stream = TcpStream::connect_timeout(&address, timeout)
             .map_err(|_| "Could not connect to the Noise TCP peer.".to_string())?;
         configure_stream(&stream, timeout)?;
-        Self::complete_handshake(stream, handshake, timeout)
+        Self::complete_handshake(stream, handshake)
     }
 
     /// Complete the responder-side Noise handshake on an accepted TCP stream.
@@ -125,7 +125,6 @@ impl NoiseTcpConnection {
     fn complete_handshake(
         mut stream: TcpStream,
         mut handshake: NoiseHandshake,
-        timeout: Duration,
     ) -> Result<(Self, [u8; 32]), String> {
         let role = handshake.role();
         match role {
@@ -164,7 +163,6 @@ impl NoiseTcpConnection {
             next_inbound_message_id: 1,
             poisoned: false,
         };
-        let _ = timeout;
         Ok((connection, handshake_hash))
     }
 
