@@ -7,7 +7,7 @@
 use crate::p2p_pake_wire::PakeWireMessage;
 use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
 use std::net::TcpStream;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 const MAX_PAKE_IO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -243,6 +243,7 @@ pub fn serve_pake_invite(
 mod tests {
     use super::*;
     use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
     use std::thread;
 
     fn binding() -> EnrollmentBinding {
