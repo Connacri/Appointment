@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "appointment-pms-native"
-version = "1.2.82"
+version = "1.2.83"
 dependencies = [
  "appointment-pake-core",
  "blake2 0.10.6",
