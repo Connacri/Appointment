@@ -3,8 +3,9 @@
 
 use appointment_pake_core::{
     compute_pake_transcript_hash, NoiseHandshake, NoiseRole, NoiseSessionBinding,
-    NoiseTransportSession, PakeContext, PakeCoreError, PakeInvite, PakeJoinerSession,
-    PakeVerifierSession, SessionKey, CONFIRMATION_LENGTH, MAX_BINDING_CONTEXT_LENGTH,
+    NoiseTcpConnection, NoiseTcpListener, NoiseTransportSession, PakeContext, PakeCoreError,
+    PakeInvite, PakeJoinerSession, PakeVerifierSession, SessionKey, CONFIRMATION_LENGTH,
+    MAX_NOISE_MESSAGE_BYTES, MAX_BINDING_CONTEXT_LENGTH,
     MAX_CONTEXT_WIRE_LENGTH, MAX_IDENTITY_LENGTH, MAX_NOISE_BINDING_BYTES,
     MAX_NOISE_CIPHERTEXT_FRAME_BYTES, MAX_NOISE_HANDSHAKE_MESSAGE_BYTES,
     MAX_NOISE_PLAINTEXT_FRAME_BYTES, P256_POINT_LENGTH, PIN_LENGTH,
@@ -19,6 +20,7 @@ use jni::{
 };
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
@@ -81,6 +83,14 @@ enum NativeHandle {
         transport: Box<NoiseTransportSession>,
         expires_at: Instant,
     },
+    NoiseListener {
+        listener: Box<NoiseTcpListener>,
+        expires_at: Instant,
+    },
+    NoiseConnection {
+        connection: Box<NoiseTcpConnection>,
+        expires_at: Instant,
+    },
 }
 
 static HANDLES: OnceLock<Mutex<HashMap<i64, NativeHandle>>> = OnceLock::new();
@@ -116,6 +126,8 @@ fn prune_expired_handles_locked(registry: &mut HashMap<i64, NativeHandle>) {
             | NativeHandle::SessionKey { expires_at, .. }
             | NativeHandle::NoiseHandshake { expires_at, .. }
             | NativeHandle::NoiseTransport { expires_at, .. }
+            | NativeHandle::NoiseListener { expires_at, .. }
+            | NativeHandle::NoiseConnection { expires_at, .. }
                 if *expires_at <= now =>
             {
                 Some(*handle)
@@ -918,6 +930,264 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReadPeer
             None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
         };
         env.byte_array_from_slice(&[u8::from(confirmed)])
+    })
+}
+
+
+#[no_mangle]
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeBindNoiseListener<'local>(
+    unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    address_array: JByteArray<'local>,
+) -> JByteArray<'local> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+        require_array_len(env, &address_array, 1, 128)?;
+        let address_bytes = env.convert_byte_array(&address_array)?;
+        let address_text = std::str::from_utf8(&address_bytes)
+            .map_err(|_| map_bridge_error(env, BridgeError::InvalidArrayLength))?;
+        let address = address_text.parse::<SocketAddr>()
+            .map_err(|_| map_bridge_error(env, BridgeError::InvalidArrayLength))?;
+        let listener = NoiseTcpListener::bind(address)
+            .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
+        let port = listener.local_addr()
+            .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
+            .port();
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        let handle = insert_handle_locked(
+            &mut registry,
+            NativeHandle::NoiseListener {
+                listener: Box::new(listener),
+                expires_at: native_handle_expiry(),
+            },
+        )
+        .map_err(|error| map_bridge_error(env, error))?;
+        let mut output = Vec::with_capacity(10);
+        append_handle(&mut output, handle);
+        output.extend_from_slice(&port.to_be_bytes());
+        env.byte_array_from_slice(&output)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeConnectNoiseConnection<'local>(
+    unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    address_array: JByteArray<'local>,
+    handshake_handle: i64,
+    timeout_ms: i32,
+) -> JByteArray<'local> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+        require_array_len(env, &address_array, 1, 128)?;
+        if !(1..=30_000).contains(&timeout_ms) {
+            return Err(map_bridge_error(env, BridgeError::InvalidArrayLength));
+        }
+        let address_bytes = env.convert_byte_array(&address_array)?;
+        let address_text = std::str::from_utf8(&address_bytes)
+            .map_err(|_| map_bridge_error(env, BridgeError::InvalidArrayLength))?;
+        let address = address_text.parse::<SocketAddr>()
+            .map_err(|_| map_bridge_error(env, BridgeError::InvalidArrayLength))?;
+        let handshake = {
+            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+            prune_expired_handles_locked(&mut registry);
+            match registry.remove(&handshake_handle) {
+                Some(NativeHandle::NoiseHandshake { handshake, .. }) => handshake,
+                Some(other) => {
+                    registry.insert(handshake_handle, other);
+                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
+                }
+                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+            }
+        };
+        let (connection, handshake_hash) = NoiseTcpConnection::connect(
+            address,
+            *handshake,
+            Duration::from_millis(timeout_ms as u64),
+        )
+        .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        let connection_handle = insert_handle_locked(
+            &mut registry,
+            NativeHandle::NoiseConnection {
+                connection: Box::new(connection),
+                expires_at: native_handle_expiry(),
+            },
+        )
+        .map_err(|error| map_bridge_error(env, error))?;
+        let mut output = Vec::with_capacity(40);
+        append_handle(&mut output, connection_handle);
+        output.extend_from_slice(&handshake_hash);
+        env.byte_array_from_slice(&output)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeAcceptNoiseConnection<'local>(
+    unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    listener_handle: i64,
+    handshake_handle: i64,
+    timeout_ms: i32,
+) -> JByteArray<'local> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+        if !(1..=30_000).contains(&timeout_ms) || listener_handle == handshake_handle {
+            return Err(map_bridge_error(env, BridgeError::InvalidArrayLength));
+        }
+        let (listener, handshake) = {
+            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+            prune_expired_handles_locked(&mut registry);
+            let listener = match registry.remove(&listener_handle) {
+                Some(NativeHandle::NoiseListener { listener, .. }) => listener,
+                Some(other) => {
+                    registry.insert(listener_handle, other);
+                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
+                }
+                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+            };
+            let handshake = match registry.remove(&handshake_handle) {
+                Some(NativeHandle::NoiseHandshake { handshake, .. }) => handshake,
+                Some(other) => {
+                    registry.insert(
+                        listener_handle,
+                        NativeHandle::NoiseListener {
+                            listener,
+                            expires_at: native_handle_expiry(),
+                        },
+                    );
+                    registry.insert(handshake_handle, other);
+                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
+                }
+                None => {
+                    registry.insert(
+                        listener_handle,
+                        NativeHandle::NoiseListener {
+                            listener,
+                            expires_at: native_handle_expiry(),
+                        },
+                    );
+                    return Err(map_bridge_error(env, BridgeError::InvalidHandle));
+                }
+            };
+            (listener, handshake)
+        };
+        let timeout = Duration::from_millis(timeout_ms as u64);
+        let accepted = listener.accept_stream(timeout);
+        let (stream, _peer_address) = match accepted {
+            Ok(value) => value,
+            Err(_) => {
+                let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+                registry.insert(
+                    listener_handle,
+                    NativeHandle::NoiseListener {
+                        listener,
+                        expires_at: native_handle_expiry(),
+                    },
+                );
+                registry.insert(
+                    handshake_handle,
+                    NativeHandle::NoiseHandshake {
+                        handshake,
+                        expires_at: native_handle_expiry(),
+                    },
+                );
+                return Err(map_bridge_error(env, BridgeError::Noise));
+            }
+        };
+        let connection_result = NoiseTcpConnection::accept(stream, *handshake, timeout);
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        registry.insert(
+            listener_handle,
+            NativeHandle::NoiseListener {
+                listener,
+                expires_at: native_handle_expiry(),
+            },
+        );
+        let (connection, handshake_hash) =
+            connection_result.map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
+        let connection_handle = insert_handle_locked(
+            &mut registry,
+            NativeHandle::NoiseConnection {
+                connection: Box::new(connection),
+                expires_at: native_handle_expiry(),
+            },
+        )
+        .map_err(|error| map_bridge_error(env, error))?;
+        let mut output = Vec::with_capacity(40);
+        append_handle(&mut output, connection_handle);
+        output.extend_from_slice(&handshake_hash);
+        env.byte_array_from_slice(&output)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseSendMessage<'local>(
+    unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    connection_handle: i64,
+    message_array: JByteArray<'local>,
+) -> JByteArray<'local> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+        require_array_len(env, &message_array, 1, MAX_NOISE_MESSAGE_BYTES)?;
+        let message = Zeroizing::new(env.convert_byte_array(&message_array)?);
+        let connection = {
+            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+            prune_expired_handles_locked(&mut registry);
+            match registry.remove(&connection_handle) {
+                Some(NativeHandle::NoiseConnection { connection, .. }) => connection,
+                Some(other) => {
+                    registry.insert(connection_handle, other);
+                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
+                }
+                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+            }
+        };
+        let mut connection = connection;
+        connection.send_message(&message)
+            .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        registry.insert(
+            connection_handle,
+            NativeHandle::NoiseConnection {
+                connection,
+                expires_at: native_handle_expiry(),
+            },
+        );
+        env.byte_array_from_slice(&[1])
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReceiveMessage<'local>(
+    unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    connection_handle: i64,
+) -> JByteArray<'local> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+        let connection = {
+            let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+            prune_expired_handles_locked(&mut registry);
+            match registry.remove(&connection_handle) {
+                Some(NativeHandle::NoiseConnection { connection, .. }) => connection,
+                Some(other) => {
+                    registry.insert(connection_handle, other);
+                    return Err(map_bridge_error(env, BridgeError::WrongHandleType));
+                }
+                None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+            }
+        };
+        let mut connection = connection;
+        let message = Zeroizing::new(
+            connection.receive_message()
+                .map_err(|_| map_bridge_error(env, BridgeError::Noise))?,
+        );
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        registry.insert(
+            connection_handle,
+            NativeHandle::NoiseConnection {
+                connection,
+                expires_at: native_handle_expiry(),
+            },
+        );
+        env.byte_array_from_slice(&message)
     })
 }
 
