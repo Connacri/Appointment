@@ -56,13 +56,31 @@ pub fn accept_noise_responder_for_discovered_peer(
 ) -> Result<(NoiseTcpConnection, std::net::SocketAddr), String> {
     validate_discovered_peer_endpoint(expected_peer_ip, expected_peer_node_id)?;
 
-    let (stream, remote_addr) = listener.accept_stream(timeout)?;
-    if remote_addr.ip() != expected_peer_ip {
-        let _ = stream.shutdown(Shutdown::Both);
-        return Err(
-            "Incoming P2P connection does not match the selected discovered peer IP.".into(),
-        );
-    }
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| "P2P Noise accept timeout overflow.".to_string())?;
+    let mut rejected_sources = 0usize;
+    let (stream, remote_addr) = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("P2P Noise accept timed out.".into());
+        }
+        match listener.accept_stream(remaining) {
+            Ok((stream, remote_addr)) if remote_addr.ip() == expected_peer_ip => {
+                break (stream, remote_addr);
+            }
+            Ok((stream, _)) => {
+                let _ = stream.shutdown(Shutdown::Both);
+                rejected_sources += 1;
+                if rejected_sources >= 8 {
+                    return Err(
+                        "Too many Noise connections from unselected LAN sources.".into(),
+                    );
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    };
 
     let (connection, _handshake_hash) = NoiseTcpConnection::accept(stream, handshake, timeout)?;
     if connection.role() != NoiseRole::Responder
