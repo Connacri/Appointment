@@ -306,6 +306,150 @@ export class MembershipIndexedDbRepository {
     try { await completion; } catch (error) { if (validationError) throw validationError; throw error; }
   }
 
+  /**
+   * Atomically provision the establishment trust anchor and its first signed Genesis event.
+   * No partially initialized trust root is left behind if evaluation or persistence fails.
+   */
+  public async provisionTrustedGenesis(
+    workspaceId: string,
+    establishmentId: string,
+    ownerDeviceId: Uint8Array,
+    ownerPublicKey: Uint8Array,
+    canonicalEnvelope: Uint8Array,
+  ): Promise<MembershipApplyReport> {
+    validateScope(workspaceId, establishmentId);
+    if (!ownerDeviceId.length || ownerDeviceId.length > 256 || ownerPublicKey.length !== 65) {
+      throw new Error('Invalid trusted Genesis owner identity or P-256 public key.');
+    }
+
+    const metadata = await this.inspectEnvelope(workspaceId, establishmentId, canonicalEnvelope);
+    if (metadata.kind !== 1
+      || !equalBytes(metadata.actorDeviceId, ownerDeviceId)
+      || metadata.actorSequence !== 1n
+      || metadata.previousActorEventId !== undefined) {
+      throw new Error('Trusted Genesis must be the owner device first event with sequence 1 and no predecessor.');
+    }
+
+    const createdAt = new Date().toISOString();
+    const anchor: MembershipAnchorRecord = {
+      workspaceId,
+      establishmentId,
+      workspaceIdBytes: utf8(workspaceId),
+      establishmentIdBytes: utf8(establishmentId),
+      ownerDeviceId: new Uint8Array(ownerDeviceId),
+      ownerPublicKey: new Uint8Array(ownerPublicKey),
+      anchorSource: 'local_creation',
+      createdAt,
+    };
+    const initialState: MembershipEvaluationStateRecord = {
+      workspaceId,
+      establishmentId,
+      revision: 0,
+      frontierDigest: ZERO_DIGEST.slice(),
+      recoveryPublicKey: null,
+      causalFrontier: [],
+      evaluatedAt: createdAt,
+    };
+    const genesisRow = this.eventRecord(
+      workspaceId, establishmentId, metadata, canonicalEnvelope, null,
+    );
+    const snapshot: Snapshot = {
+      anchor,
+      state: initialState,
+      events: [],
+      equivocations: [],
+      peerCursor: 0,
+    };
+    const plan = await this.makePlan(snapshot, [genesisRow], []);
+    const acceptedGenesis = plan.eventRows.find((row) => row.eventId === genesisRow.eventId);
+    const owner = plan.registry.find((row) => row.deviceId === toHex(ownerDeviceId));
+    if (plan.missingGenesis
+      || acceptedGenesis?.evaluationStatus !== 'accepted'
+      || plan.report.acceptedEvents !== 1
+      || plan.report.pendingEvents !== 0
+      || plan.report.disputedEvents !== 0
+      || plan.report.rejectedEvents !== 0
+      || plan.registry.length !== 1
+      || !owner
+      || owner.status !== 'active'
+      || owner.role !== 2
+      || !equalBytes(owner.publicKey, ownerPublicKey)
+      || plan.conflicts.length !== 0
+      || plan.state.revision !== 1) {
+      throw new Error('Rust historical evaluator did not accept an isolated owner Genesis projection.');
+    }
+    plan.report.appendedEvents = 1;
+
+    const tx = await this.createTransaction([...STORES], 'readwrite');
+    const completion = waitForTransactionCompletion(tx, 'provisionTrustedMembershipGenesis');
+    const anchorStore = tx.objectStore('membershipAnchors');
+    const stateStore = tx.objectStore('membershipEvaluationState');
+    const eventStore = tx.objectStore('membershipEvents');
+    const registryStore = tx.objectStore('membershipRegistry');
+    const conflictStore = tx.objectStore('membershipConflicts');
+    const key: IDBValidKey = [workspaceId, establishmentId];
+    const requests = [
+      anchorStore.get(key),
+      stateStore.get(key),
+      eventStore.count(range(workspaceId, establishmentId)),
+      tx.objectStore('membershipEventEquivocations').index('workspaceEvent').count(
+        IDBKeyRange.bound([workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\uffff']),
+      ),
+      registryStore.count(range(workspaceId, establishmentId)),
+      conflictStore.count(range(workspaceId, establishmentId)),
+      tx.objectStore('membershipPeerCursors').count(
+        IDBKeyRange.bound([workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\uffff']),
+      ),
+    ] as const;
+    let ready = 0;
+    const values: unknown[] = new Array(requests.length);
+    let validationError: Error | undefined;
+    const abortWith = (error: Error) => {
+      if (validationError) return;
+      validationError = error;
+      try { tx.abort(); } catch {}
+    };
+    const apply = () => {
+      if (ready !== requests.length || validationError) return;
+      const [existingAnchor, existingState, eventCount, equivocationCount,
+        registryCount, conflictCount, cursorCount] = values as [
+        MembershipAnchorRecord | undefined,
+        MembershipEvaluationStateRecord | undefined,
+        number, number, number, number, number,
+      ];
+      if (existingAnchor || existingState || eventCount !== 0 || equivocationCount !== 0
+        || registryCount !== 0 || conflictCount !== 0 || cursorCount !== 0) {
+        abortWith(new Error('Membership scope already contains trust or ledger data; authenticated recovery is required.'));
+        return;
+      }
+
+      try {
+        anchorStore.add(anchor);
+        stateStore.add(plan.state);
+        for (const row of plan.eventRows) eventStore.add(row);
+        for (const row of plan.registry) registryStore.add(row);
+        for (const row of plan.conflicts) conflictStore.add(row);
+      } catch (error) {
+        abortWith(error instanceof Error ? error : new Error('Genesis transaction write failed.'));
+      }
+    };
+    requests.forEach((request, index) => {
+      request.onsuccess = () => {
+        values[index] = request.result;
+        ready += 1;
+        apply();
+      };
+      request.onerror = () => abortWith(request.error ?? new Error('Genesis precondition read failed.'));
+    });
+    try {
+      await completion;
+      return plan.report;
+    } catch (error) {
+      if (validationError) throw validationError;
+      throw error;
+    }
+  }
+
   /** Append a local signed event. A rejected local event is rolled back, never retained. */
   public async appendLocalEvent(
     workspaceId: string,
