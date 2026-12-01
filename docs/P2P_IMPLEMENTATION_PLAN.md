@@ -42,7 +42,7 @@ On PR #44 candidate `4512a25e361bfabf7ec3c2aeb6b6498f03e49e88`:
 - Regression tests cover mismatched channel identity before storage access, verification at each I/O boundary, revocation during outbound send and revocation during inbound receive.
 - Quality Checks run [46534392200](https://github.com/Connacri/Appointment/actions/runs/46534392200) passed all required jobs on this exact commit: TypeScript, regression, production build, Android JNI, Rust PAKE, Windows SQLite/P2P tests and Clippy, data-contract validation and P2P mutation-boundary checks. Android Native run [46534392262](https://github.com/Connacri/Appointment/actions/runs/46534392262) also passed Android unit tests and debug APK compilation.
 
-This is a fail-closed orchestration contract and CI-verified regression coverage, **not** a deployed authenticated transport. `verifyAuthenticatedChannel` remains an adapter boundary: no production TLS 1.3/Noise socket implementation currently supplies a cryptographically verified binding, and no complete PAKE-to-membership-admission workflow is wired across Windows and Android. Anti-entropy/missing-range repair and physical hardware acceptance also remain open. Keep production `SINGLE_DEVICE`; keep PR #44 draft/unmerged.
+This is a fail-closed orchestration contract and CI-verified regression coverage, **not** a deployed authenticated transport. `verifyAuthenticatedChannel` remains an adapter boundary: no production TLS 1.3/Noise socket implementation currently supplies a cryptographically verified binding, and no complete PAKE-to-membership-admission workflow is wired across Windows and Android. Anti-entropy/missing-range repair and physical hardware acceptance also remain open. Keep production `SINGLE_DEVICE`; PR #44 is merged as non-production replication infrastructure, not as a completed authenticated transport.
 
 ## Verified implementation delta — 2026-12-01 — anti-entropy storage primitives
 
@@ -84,7 +84,7 @@ The following are repository implementations, not production-readiness claims:
 
 The execution matrix is maintained in [P2P_PHYSICAL_ACCEPTANCE.md](P2P_PHYSICAL_ACCEPTANCE.md). It is deliberately marked NOT RUN until evidence is collected from actual Windows and Android hardware. Required platform combinations are Windows↔Windows, Windows inviter↔Android joiner, Android inviter↔Windows joiner and Android↔Android. The matrix includes PIN/admission negatives, authenticated-channel key binding, page/ACK replay, revocation during open sessions, network partitions, crash/restart, anti-entropy, and PMS reservation/stock invariants.
 
-Do not count CI, emulators, a successful APK build or simulated transports as physical acceptance. The exact release candidate commit and signing identity must be tested. Every test requires sanitized evidence from both endpoints. No waiver is permitted for unresolved critical/high security findings. Until the full matrix and independent review pass, keep production `SINGLE_DEVICE` and PR #44 draft/unmerged.
+Do not count CI, emulators, a successful APK build or simulated transports as physical acceptance. The exact release candidate commit and signing identity must be tested. Every test requires sanitized evidence from both endpoints. No waiver is permitted for unresolved critical/high security findings. Until the full matrix and independent review pass, keep production `SINGLE_DEVICE`. PR #44 is already merged under a merge-only physical-test waiver; this does not waive production acceptance.
 
 ## Critical gaps — do not mark production-ready
 
