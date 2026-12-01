@@ -13,6 +13,8 @@ use crate::p2p::P2pEvent;
 use appointment_pake_core::{NoiseRole, NoiseSessionBinding, NoiseTcpConnection};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::net::TcpStream;
+use std::sync::Mutex;
 
 const MAX_RPC_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RPC_EVENTS: usize = 500;
@@ -249,6 +251,61 @@ impl P2pNoiseReplicationConnection {
             .ok_or_else(|| "P2P RPC operation is missing.".to_string())?;
         let payload = request.get("payload").cloned().unwrap_or(Value::Null);
         let response = match self.handle_request(database, operation, &payload) {
+            Ok(payload) => json!({
+                "version": 1, "type": "response", "id": id, "ok": true, "payload": payload,
+            }),
+            Err(_) => json!({
+                "version": 1, "type": "response", "id": id, "ok": false,
+                "errorCode": "request_rejected",
+            }),
+        };
+        let encoded = serde_json::to_vec(&response).map_err(|error| error.to_string())?;
+        if encoded.is_empty() || encoded.len() > MAX_RPC_BYTES {
+            return Err("P2P RPC response exceeds the 4 MiB message limit.".into());
+        }
+        self.connection.send_message(&encoded)
+    }
+
+    /// Clone the socket for an out-of-band shutdown signal without exposing Noise keys.
+    pub fn try_clone_stream_for_shutdown(&self) -> Result<TcpStream, String> {
+        self.connection.try_clone_stream_for_shutdown()
+    }
+
+    /// Serve one request while acquiring the database lock only after network receive.
+    ///
+    /// This prevents an idle peer from holding the PMS SQLite mutex while waiting
+    /// for its next request, so local business operations remain available.
+    pub fn serve_one_shared(&mut self, database: &Mutex<PmsDatabase>) -> Result<(), String> {
+        if self.connection.role() != NoiseRole::Responder {
+            return Err(
+                "Only the authenticated Noise responder may serve P2P RPC requests.".into(),
+            );
+        }
+        let request_bytes = self.connection.receive_message()?;
+        let request: Value = serde_json::from_slice(&request_bytes)
+            .map_err(|_| "P2P RPC request is not valid JSON.".to_string())?;
+        let id = required_string(&request, "id", 64)?;
+        let expected_id = format!("r{:x}", self.next_incoming_id);
+        if request.get("version").and_then(Value::as_u64) != Some(1)
+            || request.get("type").and_then(Value::as_str) != Some("request")
+            || id != expected_id
+            || self.next_incoming_id > MAX_RPC_REQUESTS
+        {
+            return Err("P2P RPC request version, role or monotonic ID check failed.".into());
+        }
+        self.next_incoming_id += 1;
+        let operation = request
+            .get("operation")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "P2P RPC operation is missing.".to_string())?;
+        let payload = request.get("payload").cloned().unwrap_or(Value::Null);
+        let response_result = {
+            let mut database = database
+                .lock()
+                .map_err(|_| "P2P SQLite database lock is poisoned.".to_string())?;
+            self.handle_request(&mut database, operation, &payload)
+        };
+        let response = match response_result {
             Ok(payload) => json!({
                 "version": 1, "type": "response", "id": id, "ok": true, "payload": payload,
             }),
