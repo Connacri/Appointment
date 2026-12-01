@@ -6,6 +6,7 @@ import {
   type MembershipSigningIdentity,
 } from '../src/services/p2p/membershipEventBuilder';
 import type { MembershipEventDraftBuildWire } from '../src/services/p2p/membershipWasmCodec';
+import { buildAndProvisionLocalMembershipGenesis } from '../src/services/p2p/membershipEventCommand';
 
 const ownerId = Uint8Array.of(0x6f);
 const workspaceId = Uint8Array.of(0x77);
@@ -184,4 +185,88 @@ test('rejects finalized envelopes whose inspected scope differs from the prepare
     }],
     recoverySigner: identity(recoveryPublicKey, new Uint8Array(64).fill(6)),
   }, value), /does not match its prepared event identity or scope/);
+});
+
+
+test('builds and atomically provisions a local trusted Genesis through the command', async () => {
+  const signerSignature = new Uint8Array(64).fill(5);
+  const recoverySignature = new Uint8Array(64).fill(6);
+  const { value } = runtime();
+  let repositoryCall: unknown[] | undefined;
+
+  const result = await buildAndProvisionLocalMembershipGenesis({
+    repository: {
+      provisionTrustedGenesis: async (...args) => {
+        repositoryCall = args;
+        return {
+          appendedEvents: 1,
+          acceptedEvents: 1,
+          pendingEvents: 0,
+          disputedEvents: 0,
+          rejectedEvents: 0,
+        };
+      },
+    },
+    workspaceId: new TextDecoder().decode(workspaceId),
+    establishmentId: new TextDecoder().decode(establishmentId),
+    ownerDeviceId: ownerId,
+    ownerPublicKey,
+    plan: {
+      draft: draft(),
+      administratorSigners: [{
+        deviceId: ownerId,
+        identity: identity(ownerPublicKey, signerSignature),
+      }],
+      recoverySigner: identity(recoveryPublicKey, recoverySignature),
+    },
+    builderRuntime: value,
+  });
+
+  assert.equal(result.status, 'accepted');
+  assert.deepEqual(result.canonicalEnvelope, Uint8Array.of(0xaa, 0xbb));
+  assert.ok(repositoryCall);
+  assert.equal(repositoryCall[0], 'w');
+  assert.equal(repositoryCall[1], 'e');
+  assert.deepEqual(repositoryCall[2], ownerId);
+  assert.deepEqual(repositoryCall[3], ownerPublicKey);
+  assert.deepEqual(repositoryCall[4], Uint8Array.of(0xaa, 0xbb));
+});
+
+test('refuses a non-empty or mismatched Genesis draft before repository access', async () => {
+  const { value } = runtime();
+  let repositoryCalled = false;
+  const invalid = draft();
+  invalid.causalFrontier = [{ deviceId: ownerId, sequence: 1n }];
+
+  await assert.rejects(
+    buildAndProvisionLocalMembershipGenesis({
+      repository: {
+        provisionTrustedGenesis: async () => {
+          repositoryCalled = true;
+          return {
+            appendedEvents: 1,
+            acceptedEvents: 1,
+            pendingEvents: 0,
+            disputedEvents: 0,
+            rejectedEvents: 0,
+          };
+        },
+      },
+      workspaceId: new TextDecoder().decode(workspaceId),
+      establishmentId: new TextDecoder().decode(establishmentId),
+      ownerDeviceId: ownerId,
+      ownerPublicKey,
+      plan: {
+        draft: invalid,
+        administratorSigners: [{
+          deviceId: ownerId,
+          identity: identity(ownerPublicKey, new Uint8Array(64).fill(5)),
+        }],
+        recoverySigner: identity(recoveryPublicKey, new Uint8Array(64).fill(6)),
+      },
+      builderRuntime: value,
+    }),
+    /one owner administrator in an empty establishment scope/i,
+  );
+  assert.equal(repositoryCalled, false);
 });
