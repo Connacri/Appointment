@@ -173,6 +173,11 @@ pub fn accept_one_authenticated_invitation(
 
     let (session_key_id, transcript_hash) =
         serve_pake_invite(&mut stream, enrollment, request.offer, timeout)?;
+    let mut session_key_guard = PendingPakeSessionKey {
+        enrollment,
+        session_key_id: session_key_id.clone(),
+        armed: true,
+    };
 
     let mut noise_binding = template.clone();
     noise_binding.pake_transcript_hash = transcript_hash;
@@ -187,6 +192,9 @@ pub fn accept_one_authenticated_invitation(
             NoiseRole::Responder,
             &noise_binding,
         )?;
+    // The key handle has been consumed into the Noise handshake. Its guard is
+    // now disarmed; on every earlier error it releases the still-pending key.
+    session_key_guard.armed = false;
 
     let (connection, _handshake_hash) =
         NoiseTcpConnection::accept(stream, handshake, timeout)?;
@@ -206,6 +214,22 @@ pub fn accept_one_authenticated_invitation(
         request.expected_local_node_id,
     )?;
     Ok((worker, remote_addr))
+}
+
+struct PendingPakeSessionKey<'a> {
+    enrollment: &'a Mutex<WindowsPakeEnrollment>,
+    session_key_id: String,
+    armed: bool,
+}
+
+impl Drop for PendingPakeSessionKey<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Ok(mut service) = self.enrollment.lock() {
+                service.release_session_key(&self.session_key_id);
+            }
+        }
+    }
 }
 
 fn digest_hex(value: &[u8; 32]) -> String {

@@ -182,6 +182,7 @@ pub fn join_pake_noise_invitation(
     pin: &[u8],
     expected_joining_device_id: &str,
     expected_inviter_device_id: &str,
+    expected_inviter_node_id: &str,
     expected_binding: &EnrollmentBinding,
     noise_binding_template: &NoiseSessionBinding,
     timeout: Duration,
@@ -192,6 +193,7 @@ pub fn join_pake_noise_invitation(
         || noise_binding_template.pake_transcript_hash != [0; 32]
         || noise_binding_template.protocol_version != 1
         || noise_binding_template.initiator_node_id != expected_local_node_id
+        || noise_binding_template.responder_node_id != expected_inviter_node_id
         || noise_binding_template.initiator_device_id != expected_joining_device_id
         || noise_binding_template.responder_device_id != expected_inviter_device_id
         || noise_binding_template.workspace_id != expected_binding.workspace_id
