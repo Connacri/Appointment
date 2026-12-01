@@ -220,6 +220,17 @@ Every status change must cite a commit, test name/result, CI run or reproducible
 
 ---
 
+
+## Verified implementation delta — 2026-12-01 (PAKE → Noise TCP admission)
+
+- Windows now exposes an explicit-interface listener-pair binder for PAKE and Noise, with independent ephemeral TCP ports on the same IPv4 LAN interface.
+- The inviter path validates the selected discovery IP, PAKE context (joining/inviting device IDs, workspace, establishment and membership frontier), and role-ordered Noise binding. It completes PAKE confirmation, derives the transcript-bound Noise handshake, accepts a second TCP connection from the same selected IP, verifies the authenticated node identity, then constructs the replication worker.
+- The joiner path validates both LAN endpoints and their shared IP / distinct ports, completes PAKE, consumes the one-time session key into the Noise initiator handshake, and constructs the replication adapter only after the SQLite membership anchor, frontier, active registry entries and key fingerprints validate.
+- Added process-local source-IP throttling (10 admission attempts per 10-minute window, bounded to 128 tracked sources) in addition to the PAKE invitation's independent five-attempt budget and existing handle TTL/capacity bounds.
+- Added a loopback integration test that runs the real PAKE exchange over one TCP endpoint and the Noise mutual key-confirmation / encrypted message exchange over a second TCP endpoint. This is an automated local integration test, not physical LAN interoperability evidence.
+- Quality Checks, Windows Native, Web Deploy and Production Release passed on the pre-release source candidate e70709b8e6e4601cf0881c672513f53bcb29a994; release automation then created version commit d078d24d92230d287d76aab4cfef926666904380 (v1.2.99). The source change in this section is present on current main; subsequent changes require fresh CI.
+- Not yet wired to the Windows UI/discovery approval workflow or Android native UI. No signed membership admission event is created by PAKE itself. Physical Windows↔Android acceptance remains NOT RUN and production remains SINGLE_DEVICE.
+
 ## Architecture and implementation history recovered from the former mixed data-contract document
 
 The following sections preserve the previous P2P architecture, implementation evidence and deployment-topology policy. They are separated from the normative data contract so that future data changes do not require navigating P2P project history.

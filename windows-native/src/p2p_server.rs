@@ -12,7 +12,9 @@ use appointment_pake_core::{
     NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTcpConnection, NoiseTcpListener,
     PakeContext,
 };
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn validate_discovered_peer_endpoint(
@@ -109,6 +111,48 @@ pub fn bind_p2p_tcp_listener_pair(
     })
 }
 
+const MAX_TRACKED_P2P_SOURCES: usize = 128;
+const MAX_P2P_ATTEMPTS_PER_SOURCE: usize = 10;
+const P2P_SOURCE_RATE_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// Process-local source-IP rate limiter for PAKE admission attempts.
+/// The PAKE invitation itself independently enforces its five-attempt budget.
+#[derive(Default)]
+pub struct P2pSourceRateLimiter {
+    attempts: HashMap<IpAddr, VecDeque<Instant>>,
+}
+
+impl P2pSourceRateLimiter {
+    pub fn record_attempt(&mut self, source: IpAddr, now: Instant) -> Result<(), String> {
+        let remove_source = if let Some(attempts) = self.attempts.get_mut(&source) {
+            while attempts.front().is_some_and(|attempt| {
+                now.saturating_duration_since(*attempt) >= P2P_SOURCE_RATE_WINDOW
+            }) {
+                attempts.pop_front();
+            }
+            attempts.is_empty()
+        } else {
+            false
+        };
+        if remove_source {
+            self.attempts.remove(&source);
+        }
+
+        if !self.attempts.contains_key(&source)
+            && self.attempts.len() >= MAX_TRACKED_P2P_SOURCES
+        {
+            return Err("P2P source admission capacity is full; retry after the rate window.".into());
+        }
+
+        let attempts = self.attempts.entry(source).or_default();
+        if attempts.len() >= MAX_P2P_ATTEMPTS_PER_SOURCE {
+            return Err("P2P source exceeded the PAKE admission rate limit.".into());
+        }
+        attempts.push_back(now);
+        Ok(())
+    }
+}
+
 /// Parameters binding one invitation to the selected, untrusted discovery candidate.
 pub struct P2pInviteAcceptRequest<'a> {
     pub offer: &'a InviteOffer,
@@ -123,9 +167,9 @@ pub struct P2pInviteAcceptRequest<'a> {
     pub expected_local_device_id: &'a str,
 }
 
-/// Accept one PAKE invitation and continue directly into Noise on the same TCP stream.
+/// Accept one PAKE invitation, then authenticate a second TCP connection with Noise.
 ///
-/// The listener must be bound to one explicit LAN interface. Discovery is not trusted:
+/// The listener pair must be bound to one explicit LAN interface. Discovery is not trusted:
 /// source IP, PAKE context, Noise identity and the durable signed-membership projection
 /// are independently checked. No replication worker is started unless all checks pass.
 pub fn accept_one_authenticated_invitation(
@@ -133,6 +177,7 @@ pub fn accept_one_authenticated_invitation(
     noise_listener: &NoiseTcpListener,
     request: P2pInviteAcceptRequest<'_>,
     enrollment: &Mutex<WindowsPakeEnrollment>,
+    source_rate_limiter: &Mutex<P2pSourceRateLimiter>,
     database: Arc<Mutex<PmsDatabase>>,
     timeout: Duration,
 ) -> Result<(P2pNoiseResponderWorker, std::net::SocketAddr), String> {
@@ -212,6 +257,11 @@ pub fn accept_one_authenticated_invitation(
             Err(_) => return Err("P2P invitation accept failed.".into()),
         }
     };
+
+    source_rate_limiter
+        .lock()
+        .map_err(|_| "P2P source rate limiter lock is poisoned.".to_string())?
+        .record_attempt(remote_addr.ip(), Instant::now())?;
 
     let (session_key_id, transcript_hash) =
         serve_pake_invite(&mut stream, enrollment, request.offer, timeout)?;
@@ -369,6 +419,25 @@ impl Drop for P2pNoiseResponderWorker {
 mod tests {
     use super::*;
     use std::net::{Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn source_rate_limiter_enforces_window_and_releases_expired_sources() {
+        let source = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 50));
+        let start = Instant::now();
+        let mut limiter = P2pSourceRateLimiter::default();
+
+        for attempt in 0..MAX_P2P_ATTEMPTS_PER_SOURCE {
+            assert!(limiter
+                .record_attempt(source, start + Duration::from_secs(attempt as u64))
+                .is_ok());
+        }
+        assert!(limiter
+            .record_attempt(source, start + Duration::from_secs(20))
+            .is_err());
+        assert!(limiter
+            .record_attempt(source, start + P2P_SOURCE_RATE_WINDOW)
+            .is_ok());
+    }
 
     #[test]
     fn discovered_peer_endpoint_matches_lan_discovery_address_policy() {

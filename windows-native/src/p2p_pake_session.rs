@@ -1,4 +1,4 @@
-//! Bounded TCP orchestration for the public SPAKE2+ enrollment exchange.
+//! Bounded two-endpoint TCP orchestration for SPAKE2+ followed by Noise.
 //!
 //! This module does not grant membership. Its result is only a local opaque
 //! session-key handle, which must be consumed by the PAKE-bound Noise handshake
@@ -92,7 +92,7 @@ fn write_message(stream: &mut TcpStream, message: &PakeWireMessage) -> Result<()
     message.write_to(stream)
 }
 
-/// Run the joiner side after connecting to the inviter's selected LAN endpoint.
+/// Run the joiner side after connecting to the inviter's selected PAKE TCP endpoint.
 ///
 /// The invite context is checked against the locally expected identities and
 /// establishment binding before PAKE work. The local session-key handle is
