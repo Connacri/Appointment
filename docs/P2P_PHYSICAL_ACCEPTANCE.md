@@ -142,7 +142,7 @@ The following builds are reproducible CI artifacts only. They do not satisfy any
 - ZIP SHA-256: `2f507b96f4b0cb96318bc6e4667577dfe21a4b4dd94e202642de6994386499e2`
 - APK SHA-256: `e4e04d6b3aa65b5d871c7658255055a21c2dd203f0c6068bfd16e40b6f40ec7a`
 
-This build verifies compilation and automated tests for the candidate source. It is a debug artifact, not a signed release candidate. It has not been installed or exercised on physical Android hardware and must not be used as evidence for HW-01..HW-04. The session contract still has no production TLS/Noise socket adapter, and the CI result does not validate cryptographic peer authentication or physical network behavior.
+This build verifies compilation and automated tests for that historical candidate. It is a debug artifact, not a signed release candidate. It has not been installed or exercised on physical Android hardware and must not be used as evidence for HW-01..HW-04. Later source commits add Android native Noise socket transport and Windows PAKE → Noise TCP orchestration; those code paths still require physical Windows↔Android validation and are not evidence that the hardware matrix passed.
 
 ## 10. Execution log
 
@@ -166,3 +166,13 @@ No physical acceptance runs have been supplied or completed as of this document'
 - [Windows Native, run 46669045319](https://github.com/Connacri/Appointment/actions/runs/46669045319): Rust format, native tests, Clippy, Release executable, installer syntax validation and installer build passed.
 - [Web Deploy, run 46669045578](https://github.com/Connacri/Appointment/actions/runs/46669045578): in progress when this evidence entry was written.
 - This evidence verifies automated compilation and tests only. No physical Windows↔Android LAN session was executed. HW-01..HW-04, PA-01..PA-10 and TR-01..TR-10 remain NOT RUN. Production remains `SINGLE_DEVICE`.
+
+
+### 2026-12-01 — Windows PAKE → Noise two-endpoint transport candidate
+
+- Candidate source commit: `cb7015451ff2f1e469d61cd563915794610bc984`.
+- [Windows Native, run 46676833687](https://github.com/Connacri/Appointment/actions/runs/46676833687): Rust format, Windows native tests, Clippy, release executable and installer build passed.
+- [Quality Checks, run 46676834321](https://github.com/Connacri/Appointment/actions/runs/46676834321): all required jobs passed, including Windows native format/tests/Clippy, PAKE core tests/lint/audit, Android JNI tests/lint/audit, TypeScript typecheck, regression tests and production build.
+- Automated Windows test coverage includes a loopback PAKE exchange on one TCP endpoint followed by Noise mutual key confirmation and encrypted request/response on a second endpoint, plus source-IP limiter window/capacity tests.
+- The transport functions are not yet connected to the Windows Win32 pairing UI or Android UI approval flow. PAKE does not create signed membership admission. The successful tests above are CI/local-loopback evidence only.
+- No physical Windows↔Android session was executed. HW-01..HW-04, PA-01..PA-10 and TR-01..TR-10 remain NOT RUN. Production remains `SINGLE_DEVICE`.
