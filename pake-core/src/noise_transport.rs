@@ -74,14 +74,17 @@ impl NoiseSessionBinding {
             identity_bytes(&self.workspace_id)?,
             identity_bytes(&self.establishment_id)?,
         ];
-        if self.initiator_device_id == self.responder_device_id || self.membership_epoch == 0
+        if self.initiator_device_id == self.responder_device_id
+            || self.membership_epoch == 0
             || !nonzero_digest(&self.membership_frontier_digest)
             || !nonzero_digest(&self.initiator_public_key_fingerprint)
             || !nonzero_digest(&self.responder_public_key_fingerprint)
             || !nonzero_digest(&self.pake_transcript_hash)
             || self.initiator_public_key_fingerprint == self.responder_public_key_fingerprint
         {
-            return Err("Noise binding has invalid device, epoch, key or transcript identity.".into());
+            return Err(
+                "Noise binding has invalid device, epoch, key or transcript identity.".into(),
+            );
         }
         let length = 8 + 4 + 8 + ids.iter().map(|id| id.len()).sum::<usize>() + 128;
         if length > MAX_NOISE_BINDING_BYTES {
@@ -103,29 +106,43 @@ impl NoiseSessionBinding {
 
     /// Decode APPNSV01 and reject non-canonical encodings and trailing bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() < 148 || bytes.len() > MAX_NOISE_BINDING_BYTES || bytes.get(..8) != Some(MAGIC.as_slice()) {
+        if bytes.len() < 148
+            || bytes.len() > MAX_NOISE_BINDING_BYTES
+            || bytes.get(..8) != Some(MAGIC.as_slice())
+        {
             return Err("Invalid APPNSV01 binding header or size.".into());
         }
         let mut offset = 8usize;
-        let epoch = u32::from_be_bytes(bytes.get(offset..offset + 4)
-            .ok_or_else(|| "Truncated Noise membership epoch.".to_string())?
-            .try_into().unwrap());
+        let epoch = u32::from_be_bytes(
+            bytes
+                .get(offset..offset + 4)
+                .ok_or_else(|| "Truncated Noise membership epoch.".to_string())?
+                .try_into()
+                .unwrap(),
+        );
         offset += 4;
         fn read_id(bytes: &[u8], offset: &mut usize) -> Result<String, String> {
-            let size = u16::from_be_bytes(bytes.get(*offset..*offset + 2)
-                .ok_or_else(|| "Truncated Noise identity length.".to_string())?
-                .try_into().unwrap()) as usize;
+            let size = u16::from_be_bytes(
+                bytes
+                    .get(*offset..*offset + 2)
+                    .ok_or_else(|| "Truncated Noise identity length.".to_string())?
+                    .try_into()
+                    .unwrap(),
+            ) as usize;
             *offset += 2;
             if size == 0 || size > MAX_ID {
                 return Err("Invalid Noise identity length.".into());
             }
-            let end = (*offset).checked_add(size)
+            let end = (*offset)
+                .checked_add(size)
                 .ok_or_else(|| "Noise identity length overflow.".to_string())?;
-            let raw = bytes.get(*offset..end)
+            let raw = bytes
+                .get(*offset..end)
                 .ok_or_else(|| "Truncated Noise identity.".to_string())?;
             *offset = end;
             let value = std::str::from_utf8(raw)
-                .map_err(|_| "Noise identity is not UTF-8.".to_string())?.to_string();
+                .map_err(|_| "Noise identity is not UTF-8.".to_string())?
+                .to_string();
             identity_bytes(&value)?;
             Ok(value)
         }
@@ -166,11 +183,17 @@ pub struct NoiseHandshake {
 
 impl NoiseHandshake {
     /// Consume a confirmed PAKE session key and initialize the Noise role.
-    pub fn new(key: SessionKey, role: NoiseRole, binding: &NoiseSessionBinding) -> Result<Self, String> {
+    pub fn new(
+        key: SessionKey,
+        role: NoiseRole,
+        binding: &NoiseSessionBinding,
+    ) -> Result<Self, String> {
         let prologue = binding.encode()?;
-        let psk = key.derive_noise_psk()
+        let psk = key
+            .derive_noise_psk()
             .map_err(|_| "Could not derive the PAKE-bound Noise PSK.".to_string())?;
-        let params = PATTERN.parse()
+        let params = PATTERN
+            .parse()
             .map_err(|_| "Noise protocol parameters are invalid.".to_string())?;
         let builder = snow::Builder::new(params)
             .psk(0, &psk)
@@ -180,7 +203,8 @@ impl NoiseHandshake {
         let state = match role {
             NoiseRole::Initiator => builder.build_initiator(),
             NoiseRole::Responder => builder.build_responder(),
-        }.map_err(|_| "Could not initialize the Noise handshake.".to_string())?;
+        }
+        .map_err(|_| "Could not initialize the Noise handshake.".to_string())?;
         Ok(Self { state })
     }
 
@@ -195,7 +219,9 @@ impl NoiseHandshake {
             return Err("Noise handshake is not ready to send.".into());
         }
         let mut out = vec![0u8; MAX_NOISE_HANDSHAKE_MESSAGE_BYTES];
-        let count = self.state.write_message(&[], &mut out)
+        let count = self
+            .state
+            .write_message(&[], &mut out)
             .map_err(|_| "Noise handshake write failed.".to_string())?;
         if count == 0 || count > MAX_NOISE_HANDSHAKE_MESSAGE_BYTES {
             return Err("Noise handshake message exceeds its size limit.".into());
@@ -206,13 +232,17 @@ impl NoiseHandshake {
 
     /// Authenticate the next handshake message when the local role is the receiver.
     pub fn read_handshake_message(&mut self, message: &[u8]) -> Result<bool, String> {
-        if self.state.is_my_turn() || self.is_finished()
-            || message.is_empty() || message.len() > MAX_NOISE_HANDSHAKE_MESSAGE_BYTES
+        if self.state.is_my_turn()
+            || self.is_finished()
+            || message.is_empty()
+            || message.len() > MAX_NOISE_HANDSHAKE_MESSAGE_BYTES
         {
             return Err("Noise handshake message is out of order or oversized.".into());
         }
         let mut payload = Zeroizing::new(vec![0u8; MAX_NOISE_HANDSHAKE_MESSAGE_BYTES]);
-        let count = self.state.read_message(message, &mut payload)
+        let count = self
+            .state
+            .read_message(message, &mut payload)
             .map_err(|_| "Noise handshake authentication failed.".to_string())?;
         if count != 0 {
             return Err("Noise handshake does not accept application payloads.".into());
@@ -231,14 +261,20 @@ impl NoiseHandshake {
         }
         let mut binding_hash = [0u8; 32];
         binding_hash.copy_from_slice(hash);
-        let state = self.state.into_transport_mode()
+        let state = self
+            .state
+            .into_transport_mode()
             .map_err(|_| "Could not activate the Noise transport.".to_string())?;
         Ok((NoiseTransportSession { state }, binding_hash))
     }
 
     /// Send one bounded, length-prefixed handshake message over a reliable stream.
     pub fn write_handshake_frame<W: Write>(&mut self, stream: &mut W) -> Result<(), String> {
-        write_frame(stream, &self.write_handshake_message()?, MAX_NOISE_HANDSHAKE_MESSAGE_BYTES)
+        write_frame(
+            stream,
+            &self.write_handshake_message()?,
+            MAX_NOISE_HANDSHAKE_MESSAGE_BYTES,
+        )
     }
 
     /// Receive one bounded, length-prefixed handshake message over a reliable stream.
@@ -259,7 +295,9 @@ impl NoiseTransportSession {
             return Err("Noise plaintext frame is empty or oversized.".into());
         }
         let mut out = vec![0u8; plaintext.len() + 16];
-        let count = self.state.write_message(plaintext, &mut out)
+        let count = self
+            .state
+            .write_message(plaintext, &mut out)
             .map_err(|_| "Noise frame encryption failed.".to_string())?;
         if count == 0 || count > MAX_NOISE_CIPHERTEXT_FRAME_BYTES {
             return Err("Noise ciphertext frame exceeds its size limit.".into());
@@ -274,7 +312,9 @@ impl NoiseTransportSession {
             return Err("Noise ciphertext frame is outside its size limit.".into());
         }
         let mut plaintext = Zeroizing::new(vec![0u8; MAX_NOISE_PLAINTEXT_FRAME_BYTES]);
-        let count = self.state.read_message(ciphertext, &mut plaintext)
+        let count = self
+            .state
+            .read_message(ciphertext, &mut plaintext)
             .map_err(|_| "Noise frame authentication failed.".to_string())?;
         if count == 0 || count > MAX_NOISE_PLAINTEXT_FRAME_BYTES {
             return Err("Noise plaintext frame is outside its size limit.".into());
@@ -284,7 +324,11 @@ impl NoiseTransportSession {
 
     /// Encrypt and write one length-prefixed frame to a reliable stream.
     pub fn send_frame<W: Write>(&mut self, stream: &mut W, plaintext: &[u8]) -> Result<(), String> {
-        write_frame(stream, &self.encrypt(plaintext)?, MAX_NOISE_CIPHERTEXT_FRAME_BYTES)
+        write_frame(
+            stream,
+            &self.encrypt(plaintext)?,
+            MAX_NOISE_CIPHERTEXT_FRAME_BYTES,
+        )
     }
 
     /// Read, bound, authenticate and decrypt one length-prefixed frame.
@@ -297,21 +341,24 @@ fn write_frame<W: Write>(stream: &mut W, message: &[u8], maximum: usize) -> Resu
     if message.is_empty() || message.len() > maximum {
         return Err("P2P frame length is outside its configured bound.".into());
     }
-    stream.write_all(&(message.len() as u32).to_be_bytes())
+    stream
+        .write_all(&(message.len() as u32).to_be_bytes())
         .and_then(|_| stream.write_all(message))
         .map_err(|_| "P2P stream write failed.".to_string())
 }
 
 fn read_frame<R: Read>(stream: &mut R, maximum: usize) -> Result<Vec<u8>, String> {
     let mut prefix = [0u8; 4];
-    stream.read_exact(&mut prefix)
+    stream
+        .read_exact(&mut prefix)
         .map_err(|_| "P2P stream closed or truncated before frame length.".to_string())?;
     let length = u32::from_be_bytes(prefix) as usize;
     if length == 0 || length > maximum {
         return Err("P2P stream frame length exceeds its configured bound.".into());
     }
     let mut message = vec![0u8; length];
-    stream.read_exact(&mut message)
+    stream
+        .read_exact(&mut message)
         .map_err(|_| "P2P stream closed or truncated inside a frame.".to_string())?;
     Ok(message)
 }
@@ -325,17 +372,20 @@ mod tests {
     fn confirmed_keys() -> (SessionKey, SessionKey, [u8; 32]) {
         let pin = b"0123456789";
         let context = PakeContext::generate(
-            b"joiner", b"inviter", b"APPBIND1-workspace-establishment-frontier",
-        ).unwrap();
+            b"joiner",
+            b"inviter",
+            b"APPBIND1-workspace-establishment-frontier",
+        )
+        .unwrap();
         let wire = context.encode().unwrap();
         let (share_p, joiner) = PakeJoinerSession::start(pin, &context).unwrap();
         let invite = PakeInvite::create(pin, context).unwrap();
         let (share_v, confirm_v, verifier) = invite.start(&share_p).unwrap();
         let (confirm_p, joiner_key) = joiner.finish(&share_v, &confirm_v).unwrap();
         let inviter_key = verifier.finish(&confirm_p).unwrap();
-        let transcript = compute_pake_transcript_hash(
-            &wire, &share_p, &share_v, &confirm_v, &confirm_p,
-        ).unwrap();
+        let transcript =
+            compute_pake_transcript_hash(&wire, &share_p, &share_v, &confirm_v, &confirm_p)
+                .unwrap();
         (joiner_key, inviter_key, transcript)
     }
 
@@ -356,8 +406,10 @@ mod tests {
     fn established_pair() -> (NoiseTransportSession, NoiseTransportSession) {
         let (joiner_key, inviter_key, transcript) = confirmed_keys();
         let binding = binding(transcript);
-        let mut initiator = NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &binding).unwrap();
-        let mut responder = NoiseHandshake::new(inviter_key, NoiseRole::Responder, &binding).unwrap();
+        let mut initiator =
+            NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &binding).unwrap();
+        let mut responder =
+            NoiseHandshake::new(inviter_key, NoiseRole::Responder, &binding).unwrap();
         let first = initiator.write_handshake_message().unwrap();
         assert!(!responder.read_handshake_message(&first).unwrap());
         let second = responder.write_handshake_message().unwrap();
