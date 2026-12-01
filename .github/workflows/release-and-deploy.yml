@@ -79,6 +79,12 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked --version 4.1.2
 
+      - name: Resolve all Rust transport and PAKE lockfiles
+        run: |
+          cargo metadata --manifest-path pake-core/Cargo.toml --format-version 1 > /dev/null
+          cargo metadata --manifest-path pake-android-jni/Cargo.toml --format-version 1 > /dev/null
+          cargo metadata --manifest-path windows-native/Cargo.toml --format-version 1 > /dev/null
+
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
@@ -116,7 +122,7 @@ jobs:
 
               VERSION="$(node scripts/bump-release-version.mjs)"
               TAG="v$VERSION"
-              git add package.json windows-native/Cargo.toml windows-native/Cargo.lock src/version.ts
+              git add package.json windows-native/Cargo.toml windows-native/Cargo.lock pake-core/Cargo.lock pake-android-jni/Cargo.lock src/version.ts
               git commit -m "chore(release): $TAG"
               COMMIT_SHA="$(git rev-parse HEAD)"
 

@@ -574,3 +574,13 @@ Status changes require a source diff, named test result and CI/device evidence. 
 - Added tests for cursor preservation and idempotent replay, sequence-gap rejection before writes, and atomic rejection after peer revocation.
 - Windows Native run [46605414679](https://github.com/Connacri/Appointment/actions/runs/46605414679) passed, including all 144 native tests and Clippy. Quality Checks run [46605414737](https://github.com/Connacri/Appointment/actions/runs/46605414737) passed all required jobs. Web Deploy run [46605414884](https://github.com/Connacri/Appointment/actions/runs/46605414884) passed.
 - This is a native storage transaction, not a Windows replication session or transport. No production TLS/Noise adapter, native session orchestrator, physical Windows↔Android test or arbitrary sparse-hole inventory has been delivered. Keep production `SINGLE_DEVICE`.
+
+
+### 2026-12-01 — PAKE-bound Noise channel engine
+
+- Added a shared Rust Noise channel engine in pake-core, pinned to Snow 0.10.0 and Noise_NNpsk0_25519_ChaChaPoly_SHA256. The Noise PSK is derived from the mutually confirmed SPAKE2+ session key and never crosses a native boundary.
+- Canonical APPNSV01 prologue binds initiator/responder device IDs, workspace, establishment, membership epoch/frontier, both membership signing-key fingerprints and the PAKE transcript hash. Initiator/responder ordering is fixed: joining device initiates; inviter responds.
+- Added bounded two-message handshake, channel-binding hash, ordered record encryption/decryption, tamper/replay rejection tests and bounded reliable-stream frame helpers.
+- Windows PAKE can consume its one-use session-key handle into the shared Noise handshake. Android JNI exposes opaque Noise handles and bounded handshake/encrypt/decrypt methods; JavaScript receives no PSK or transport key.
+- TypeScript APPNSV01 encoder and codec tests added. The release preparation workflow will resolve and commit all three Rust lockfiles before tagging a release.
+- This does not yet provide a TCP listener/client, platform socket lifecycle, signed-membership authorization adapter, replication session/ACK loop or physical device proof. Snow has no independent formal audit; review of transport-state key zeroization is outstanding. Keep production SINGLE_DEVICE.

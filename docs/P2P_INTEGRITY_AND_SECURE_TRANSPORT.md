@@ -35,3 +35,14 @@ A sender persists the offered page and cursor before transmission. A receiver va
 - A resolution is replicated as an immutable event and converges on all trusted peers.
 - Revoked peers cannot establish a new authenticated session.
 - Windows and Android pass the same protocol fixtures.
+
+
+## PAKE-bound Noise transport core — implementation status
+
+The shared Rust PAKE core now implements a bounded cryptographic channel engine using the standard protocol name Noise_NNpsk0_25519_ChaChaPoly_SHA256 with Snow 0.10.0. It consumes the single-use SPAKE2+ session-key object and derives the domain-separated PSK inside Rust. The PSK is never returned through JNI, TypeScript, Java or the Windows UI.
+
+The canonical APPNSV01 Noise prologue binds, in fixed initiator/responder order, both device IDs, workspace, establishment, membership epoch, accepted membership-frontier digest, both membership signing-key fingerprints and the confirmed PAKE transcript hash. The joining device is always the Noise initiator; the inviter is always the responder. A prologue mismatch or wrong PAKE-derived PSK causes handshake authentication to fail.
+
+The native Android bridge now exposes opaque handshake/transport handles, bounded public handshake messages and native encrypt/decrypt operations. Application plaintext is returned only after native authenticated decryption. The Windows PAKE service can consume a single-use session-key handle directly into the same shared Noise handshake. Application frames are limited to 60 KiB plaintext and use a four-byte big-endian length prefix on reliable streams.
+
+This is the cryptographic channel engine, not a complete network transport. The TCP listener/client lifecycle, LAN peer address binding, Android socket plugin, Windows accept/connect worker, membership-authorizer hookup, replication-session adapter, ACK protocol and physical cross-platform validation are still open. The selected Snow implementation has not received an independent formal audit; its transport-state key zeroization behavior also requires explicit security review. Do not enable production multi-device mode until these issues are closed.

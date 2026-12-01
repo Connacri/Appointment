@@ -1040,3 +1040,17 @@ Implemented directly on `main` in commit `f33f1f17cb1316183a00b7ff9a067f97a7303e
 - Three tests cover idempotent replay/cursor preservation, malformed sequence rejection and revoked-peer rejection. Windows Native run [46605414679](https://github.com/Connacri/Appointment/actions/runs/46605414679) passed all 144 tests, formatting, Clippy and native release packaging. Quality Checks run [46605414737](https://github.com/Connacri/Appointment/actions/runs/46605414737) passed all required jobs.
 
 Remaining: no native Windows session orchestrator connects these SQLite methods to an authenticated transport; no production TLS 1.3/Noise socket adapter; no physical cross-platform session; no sparse-gap inventory/checkpoint protocol; no tombstone compaction. The in-memory TypeScript session test is not a substitute for device-to-device acceptance. Keep production `SINGLE_DEVICE`.
+
+
+## 2026-12-01 — shared PAKE-bound Noise channel engine
+
+Implemented directly on main:
+
+- Added the shared Rust Noise engine to pake-core, pinned to Snow 0.10.0 and the standard Noise_NNpsk0_25519_ChaChaPoly_SHA256 suite.
+- The engine consumes the PAKE session-key object, derives the domain-separated Noise PSK in Rust and uses the strict APPNSV01 prologue to bind both device IDs, workspace, establishment, membership epoch/frontier, both P-256 signing-key fingerprints and the confirmed PAKE transcript.
+- Added a two-message handshake state machine, matching channel-binding hash, ordered authenticated record encryption/decryption, replay/tamper tests and bounded four-byte length-prefixed stream framing.
+- Windows PAKE now has a single-use helper to move the confirmed session-key handle directly into the shared Noise handshake.
+- Android JNI now owns Noise handshake and transport handles and exposes only bounded public handshake messages, ciphertext and authenticated application plaintext. No PSK or transport key is returned.
+- Added a TypeScript APPNSV01 encoder and Rust/TypeScript codec coverage.
+
+Remaining: TCP listener/client adapters, binding discovered peer addresses to signed membership, Windows/Android socket lifecycle, native membership authorization before each page, replication-session/ACK adapter, fault-injected reconnect tests, Android/Windows physical interoperability and independent cryptographic review. Snow is not independently formally audited, and production remains SINGLE_DEVICE.
