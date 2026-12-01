@@ -1006,3 +1006,24 @@ This is an evidence-based gate review, not a readiness declaration. The result i
 6. Complete physical Windows ↔ Android acceptance and independent security review.
 
 No CI result, mock transport test, LAN discovery result or successful Web deployment may be described as proof of production multi-device readiness.
+
+
+## 2026-12-01 — anti-entropy connected to bounded replication sessions
+
+Implemented on `feat/p2p-anti-entropy-session-integration`:
+
+- `replicateP2pSession` now compares the remote peer's contiguous stored-event prefix in both directions: remote-origin events missing locally, and locally-authored events missing remotely.
+- Each pass is bounded to 16 ranges per direction, with at most 500 events per range and the existing 4 MiB range-byte limit. Remaining work is surfaced in the session report; a later session can continue.
+- Every remote frontier read, range fetch, range send and repair ACK is surrounded by live-channel and signed-membership revalidation. A fetched range is validated for exact workspace, origin and contiguous sequence before storage is touched.
+- IndexedDB repair application reuses the existing strict inbound transaction and its membership epoch, active-device, signing-key fingerprint and legacy fail-closed topology checks. It reuses the same event merge, vector-clock, record projection and booking-conflict processing.
+- Repair commits compare-and-check the existing peer page cursor but do not advance it or overwrite the ordinary last-page replay receipt. This prevents anti-entropy from skipping or corrupting the normal transport cursor. A concurrent page commit causes the repair transaction to abort and be retried in a later session.
+- Outbound repair is considered complete only when the remote adapter returns an exact ACK containing the workspace, origin, range and ordered event IDs after its durable apply. Inbound repair is ACKed only after the local IndexedDB transaction commits.
+- The anti-entropy planner and storage regression suites are now included in `npm test`.
+
+Important limits:
+
+- This is a transport-independent orchestration contract plus the IndexedDB application path. It does not create a TLS/Noise socket or implement the Windows/Android transport adapter. The injected adapter must implement the new frontier, range fetch/send and repair-ACK methods over the already authenticated channel.
+- Windows SQLite has matching bounded contiguous-frontier and exact-range read primitives, but no Windows repair-apply/session adapter has been added by this change.
+- The current planner compares contiguous prefixes. It repairs tail divergence from the first missing sequence; it does not discover arbitrary sparse holes beyond an equal common prefix. A later inventory/checkpoint protocol is needed for full sparse-gap discovery.
+- Tombstone retention/compaction, physical crash/reconnect tests and Windows↔Android conformance remain open.
+- Keep production topology `SINGLE_DEVICE`. Mock transport tests and CI do not authorize production multi-device activation.
