@@ -856,6 +856,54 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseDecrypt<
     })
 }
 
+
+#[no_mangle]
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseWritePeerConfirmation<'local>(
+    unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    transport_handle: i64,
+) -> JByteArray<'local> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_handles_locked(&mut registry);
+        let ciphertext = match registry.get_mut(&transport_handle) {
+            Some(NativeHandle::NoiseTransport { transport, expires_at }) => {
+                *expires_at = native_handle_expiry();
+                transport.write_peer_confirmation()
+                    .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
+            }
+            Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
+            None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+        };
+        env.byte_array_from_slice(&ciphertext)
+    })
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReadPeerConfirmation<'local>(
+    unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    transport_handle: i64,
+    ciphertext_array: JByteArray<'local>,
+) -> JByteArray<'local> {
+    with_env_catching(unowned_env, |env| -> JniResult<_> {
+        require_array_len(env, &ciphertext_array, 17, MAX_NOISE_CIPHERTEXT_FRAME_BYTES)?;
+        let ciphertext = env.convert_byte_array(&ciphertext_array)?;
+        let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
+        prune_expired_handles_locked(&mut registry);
+        let confirmed = match registry.get_mut(&transport_handle) {
+            Some(NativeHandle::NoiseTransport { transport, expires_at }) => {
+                *expires_at = native_handle_expiry();
+                transport.read_peer_confirmation(&ciphertext)
+                    .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
+            }
+            Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
+            None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
+        };
+        env.byte_array_from_slice(&[u8::from(confirmed)])
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

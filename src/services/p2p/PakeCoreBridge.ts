@@ -70,6 +70,15 @@ export interface PakeCorePlugin {
     ciphertext: string;
   }): Promise<{ plaintext: string }>;
 
+  writeNoisePeerConfirmation(options: {
+    transportHandle: string;
+  }): Promise<{ ciphertext: string }>;
+
+  readNoisePeerConfirmation(options: {
+    transportHandle: string;
+    ciphertext: string;
+  }): Promise<{ peerConfirmed: boolean }>;
+
 }
 
 /**

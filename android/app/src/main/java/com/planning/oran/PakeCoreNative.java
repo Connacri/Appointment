@@ -53,4 +53,8 @@ final class PakeCoreNative {
 
     static native byte[] nativeNoiseDecrypt(long transportHandle, byte[] ciphertext);
 
+    static native byte[] nativeNoiseWritePeerConfirmation(long transportHandle);
+
+    static native byte[] nativeNoiseReadPeerConfirmation(long transportHandle, byte[] ciphertext);
+
 }

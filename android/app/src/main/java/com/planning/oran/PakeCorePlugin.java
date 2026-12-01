@@ -452,4 +452,43 @@ public final class PakeCorePlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void writeNoisePeerConfirmation(PluginCall call) {
+        try {
+            byte[] ciphertext = PakeCoreNative.nativeNoiseWritePeerConfirmation(
+                parseHandle(call, "transportHandle")
+            );
+            if (ciphertext == null || ciphertext.length <= 16
+                || ciphertext.length > MAX_NOISE_CIPHERTEXT_BYTES) {
+                throw new IllegalStateException("Native Noise returned an invalid key-confirmation frame");
+            }
+            JSObject result = new JSObject();
+            result.put("ciphertext", encodeBase64(ciphertext));
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise peer confirmation write failed", error);
+        }
+    }
+
+    @PluginMethod
+    public void readNoisePeerConfirmation(PluginCall call) {
+        byte[] ciphertext = null;
+        try {
+            ciphertext = decodeBase64Canonical(call, "ciphertext", MAX_NOISE_CIPHERTEXT_BYTES);
+            byte[] response = PakeCoreNative.nativeNoiseReadPeerConfirmation(
+                parseHandle(call, "transportHandle"), ciphertext
+            );
+            ByteBuffer frame = requireFrame(response, 1, 1, "Noise peer-confirmation status");
+            int confirmed = Byte.toUnsignedInt(frame.get());
+            if (confirmed != 1) throw new IllegalStateException("Native Noise peer confirmation was not accepted");
+            JSObject result = new JSObject();
+            result.put("peerConfirmed", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise peer confirmation read failed", error);
+        } finally {
+            if (ciphertext != null) Arrays.fill(ciphertext, (byte) 0);
+        }
+    }
+
 }
