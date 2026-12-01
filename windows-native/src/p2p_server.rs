@@ -5,9 +5,9 @@
 //! holds that lock while waiting for network input.
 
 use crate::database::PmsDatabase;
-use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
 use crate::p2p_pake_session::serve_pake_invite;
 use crate::p2p_transport::P2pNoiseReplicationConnection;
+use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
 use appointment_pake_core::{
     NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTcpConnection, NoiseTcpListener,
     PakeContext,
