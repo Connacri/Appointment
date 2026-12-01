@@ -412,7 +412,7 @@ export class MembershipIndexedDbRepository {
     const apply = () => {
       if (ready !== requests.length || validationError) return;
       const [existingAnchor, existingState, eventCount, equivocationCount,
-        registryCount, conflictCount, cursorCount] = values as [
+        registryCount, conflictCount, cursorCount] = values as unknown as [
         MembershipAnchorRecord | undefined,
         MembershipEvaluationStateRecord | undefined,
         number, number, number, number, number,
