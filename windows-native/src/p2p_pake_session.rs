@@ -6,8 +6,8 @@
 
 use crate::database::PmsDatabase;
 use crate::p2p_pake_wire::PakeWireMessage;
-use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
 use crate::p2p_transport::P2pNoiseReplicationConnection;
+use crate::pake_enrollment::{EnrollmentBinding, InviteOffer, WindowsPakeEnrollment};
 use appointment_pake_core::{NoiseRole, NoiseSessionBinding, NoiseTcpConnection};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::sync::Mutex;
