@@ -96,6 +96,7 @@ pub struct P2pInviteAcceptRequest<'a> {
 /// are independently checked. No replication worker is started unless all checks pass.
 pub fn accept_one_authenticated_invitation(
     listener: &TcpListener,
+    noise_listener: &NoiseTcpListener,
     request: P2pInviteAcceptRequest<'_>,
     enrollment: &Mutex<WindowsPakeEnrollment>,
     database: Arc<Mutex<PmsDatabase>>,
@@ -108,8 +109,14 @@ pub fn accept_one_authenticated_invitation(
     let local_addr = listener
         .local_addr()
         .map_err(|_| "Could not inspect the P2P invitation listener.".to_string())?;
+    let noise_local_addr = noise_listener
+        .local_addr()
+        .map_err(|_| "Could not inspect the P2P Noise listener.".to_string())?;
     validate_discovered_peer_endpoint(local_addr.ip(), request.expected_local_node_id)?;
     validate_discovered_peer_endpoint(request.expected_peer_ip, request.expected_peer_node_id)?;
+    if noise_local_addr.ip() != local_addr.ip() || noise_local_addr.port() == local_addr.port() {
+        return Err("PAKE and Noise listeners must use distinct ports on the same explicit LAN interface.".into());
+    }
 
     let context = PakeContext::decode(&request.offer.context_wire)
         .map_err(|_| "Stored PAKE invitation context is invalid.".to_string())?;
@@ -190,20 +197,29 @@ pub fn accept_one_authenticated_invitation(
     // now disarmed; on every earlier error it releases the still-pending key.
     session_key_guard.armed = false;
 
-    let (connection, _handshake_hash) = NoiseTcpConnection::accept(stream, handshake, timeout)?;
-    if connection.role() != NoiseRole::Responder
-        || connection.binding().initiator_node_id != request.expected_peer_node_id
+    // PAKE and Noise use separate TCP endpoints to match the Android native
+    // listener/client lifecycle. The one-time PAKE session key is consumed only
+    // after the selected source IP and the final Noise binding have been checked.
+    drop(stream);
+    let (connection, noise_remote_addr) = accept_noise_responder_for_discovered_peer(
+        noise_listener,
+        handshake,
+        request.expected_peer_ip,
+        request.expected_peer_node_id,
+        timeout,
+    )?;
+    if noise_remote_addr.ip() != remote_addr.ip()
         || connection.binding().responder_node_id != request.expected_local_node_id
     {
         let _ = connection.shutdown();
-        return Err("Authenticated Noise identities differ from the selected invitation.".into());
+        return Err("PAKE and Noise connections do not belong to the same selected peer.".into());
     }
 
     // This constructor rechecks the durable membership anchor, frontier, active
     // registry entries and both public-key fingerprints before a worker can start.
     let worker =
         P2pNoiseResponderWorker::start(connection, database, request.expected_local_node_id)?;
-    Ok((worker, remote_addr))
+    Ok((worker, noise_remote_addr))
 }
 
 struct PendingPakeSessionKey<'a> {

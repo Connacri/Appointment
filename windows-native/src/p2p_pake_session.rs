@@ -177,12 +177,14 @@ pub fn join_pake_invite(
     Ok((confirmation.session_key_id.clone(), accepted))
 }
 
-/// Join an invitation and complete PAKE followed by Noise on the same TCP stream.
+/// Join an invitation over the PAKE endpoint, then establish Noise on the
+/// inviter's separate authenticated-transport endpoint.
 ///
 /// The returned RPC connection is created only after the local SQLite membership
 /// anchor, frontier, both active registry entries and public-key fingerprints pass.
 pub fn join_pake_noise_invitation(
-    address: SocketAddr,
+    pake_address: SocketAddr,
+    noise_address: SocketAddr,
     enrollment: &Mutex<WindowsPakeEnrollment>,
     pin: &[u8],
     expected_joining_device_id: &str,
@@ -212,7 +214,7 @@ pub fn join_pake_noise_invitation(
         );
     }
 
-    let mut stream = TcpStream::connect_timeout(&address, timeout)
+    let mut stream = TcpStream::connect_timeout(&pake_address, timeout)
         .map_err(|_| "Could not connect to the selected PAKE invitation endpoint.".to_string())?;
     let (session_key_id, transcript_hash) = join_pake_invite(
         &mut stream,
@@ -240,7 +242,8 @@ pub fn join_pake_noise_invitation(
         .take_noise_handshake(&session_key_id, NoiseRole::Initiator, &noise_binding)?;
     key_guard.armed = false;
 
-    let (connection, _handshake_hash) = NoiseTcpConnection::initiate(stream, handshake, timeout)?;
+    let (connection, _handshake_hash) =
+        NoiseTcpConnection::connect(noise_address, handshake, timeout)?;
     if connection.role() != NoiseRole::Initiator
         || connection.binding().initiator_node_id != expected_local_node_id
         || connection.binding().responder_node_id != noise_binding_template.responder_node_id

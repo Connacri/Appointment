@@ -107,22 +107,6 @@ impl NoiseTcpConnection {
         }
         let stream = TcpStream::connect_timeout(&address, timeout)
             .map_err(|_| "Could not connect to the Noise TCP peer.".to_string())?;
-        Self::initiate(stream, handshake, timeout)
-    }
-
-    /// Complete the initiator-side Noise handshake on an existing TCP stream.
-    ///
-    /// This allows an authenticated PAKE exchange and the subsequent Noise
-    /// handshake to share one TCP connection without opening a second port.
-    pub fn initiate(
-        stream: TcpStream,
-        handshake: NoiseHandshake,
-        timeout: Duration,
-    ) -> Result<(Self, [u8; 32]), String> {
-        validate_timeout(timeout)?;
-        if handshake.role() != NoiseRole::Initiator {
-            return Err("Noise TCP initiation requires an initiator handshake.".into());
-        }
         configure_stream(&stream, timeout)?;
         Self::complete_handshake(stream, handshake)
     }
@@ -464,35 +448,6 @@ mod tests {
         assert_eq!(client_hash, server_hash);
         assert_eq!(received, payload);
         assert_eq!(peer, client.local_addr().unwrap());
-    }
-
-    #[test]
-    fn existing_tcp_stream_can_transition_from_application_protocol_to_noise() {
-        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let address = listener.local_addr().unwrap();
-        let (joiner_key, inviter_key, transcript) = confirmed_keys();
-        let binding = binding(transcript);
-        let initiator = NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &binding).unwrap();
-        let responder = NoiseHandshake::new(inviter_key, NoiseRole::Responder, &binding).unwrap();
-        let timeout = Duration::from_secs(5);
-
-        let server = thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let (mut connection, hash) =
-                NoiseTcpConnection::accept(stream, responder, timeout).unwrap();
-            let message = connection.receive_message().unwrap();
-            connection.send_message(b"same-stream-ack").unwrap();
-            (message, hash)
-        });
-
-        let stream = TcpStream::connect(address).unwrap();
-        let (mut client, client_hash) =
-            NoiseTcpConnection::initiate(stream, initiator, timeout).unwrap();
-        client.send_message(b"pake-then-noise").unwrap();
-        assert_eq!(client.receive_message().unwrap(), b"same-stream-ack");
-        let (received, server_hash) = server.join().unwrap();
-        assert_eq!(received, b"pake-then-noise");
-        assert_eq!(client_hash, server_hash);
     }
 
     #[test]
