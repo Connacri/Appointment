@@ -12,7 +12,7 @@ use appointment_pake_core::{
     NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTcpConnection, NoiseTcpListener,
     PakeContext,
 };
-use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 fn validate_discovered_peer_endpoint(
@@ -73,6 +73,39 @@ pub fn accept_noise_responder_for_discovered_peer(
     }
 
     Ok((connection, remote_addr))
+}
+
+/// Explicit-interface TCP listener pair. The ports are suitable for optional LAN discovery advertisement.
+pub struct P2pTcpListenerPair {
+    pub pake_listener: TcpListener,
+    pub noise_listener: NoiseTcpListener,
+    pub pake_port: u16,
+    pub noise_port: u16,
+}
+
+/// Bind PAKE and Noise to the same concrete IPv4 LAN interface using independent ephemeral ports.
+pub fn bind_p2p_tcp_listener_pair(
+    local_ip: IpAddr,
+    local_node_id: &str,
+) -> Result<P2pTcpListenerPair, String> {
+    validate_discovered_peer_endpoint(local_ip, local_node_id)?;
+    let pake_listener = TcpListener::bind(SocketAddr::new(local_ip, 0))
+        .map_err(|_| "Could not bind the PAKE TCP listener to the selected LAN interface.".to_string())?;
+    let noise_listener = NoiseTcpListener::bind(SocketAddr::new(local_ip, 0))?;
+    let pake_port = pake_listener
+        .local_addr()
+        .map_err(|_| "Could not inspect the PAKE TCP listener.".to_string())?
+        .port();
+    let noise_address = noise_listener.local_addr()?;
+    if noise_address.ip() != local_ip || noise_address.port() == pake_port {
+        return Err("PAKE and Noise listeners are not bound to distinct ports on the selected LAN interface.".into());
+    }
+    Ok(P2pTcpListenerPair {
+        pake_listener,
+        noise_listener,
+        pake_port,
+        noise_port: noise_address.port(),
+    })
 }
 
 /// Parameters binding one invitation to the selected, untrusted discovery candidate.

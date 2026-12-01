@@ -792,7 +792,16 @@ fn update_discovery_status(hwnd: Hwnd) {
                     let mut names = peers
                         .iter()
                         .take(5)
-                        .map(|peer| format!("{} ({})", peer.peer_name, peer.address.ip()))
+                        .map(|peer| match (peer.pake_port, peer.noise_port) {
+                            (Some(pake), Some(noise)) => format!(
+                                "{} ({}) · PAKE {} / Noise {}",
+                                peer.peer_name,
+                                peer.address.ip(),
+                                pake,
+                                noise
+                            ),
+                            _ => format!("{} ({}) · présence seule", peer.peer_name, peer.address.ip()),
+                        })
                         .collect::<Vec<_>>();
                     if peers.len() > 5 {
                         names.push(format!("+{} autre(s)", peers.len() - 5));
