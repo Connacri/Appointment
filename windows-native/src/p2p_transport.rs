@@ -470,7 +470,10 @@ impl P2pNoiseReplicationConnection {
                     database.get_p2p_events_by_node_range(&workspace_id, &node_id, from, to)?;
                 validate_repair_events(&workspace_id, &node_id, from, to, &events)?;
                 if event_ids.len() != events.len()
-                    || events.iter().zip(event_ids.iter()).any(|(event, id)| &event.event_id != id)
+                    || events
+                        .iter()
+                        .zip(event_ids.iter())
+                        .any(|(event, id)| &event.event_id != id)
                 {
                     return Err("P2P repair ACK does not match the exact committed range.".into());
                 }
@@ -502,9 +505,13 @@ fn validate_page_events(
         if event.workspace_id != workspace_id || event.node_id != peer_node_id {
             return Err("P2P page contains an event outside the authenticated scope.".into());
         }
-        bytes = bytes.checked_add(
-            serde_json::to_vec(event).map_err(|error| error.to_string())?.len(),
-        ).ok_or_else(|| "P2P page size overflow.".to_string())?;
+        bytes = bytes
+            .checked_add(
+                serde_json::to_vec(event)
+                    .map_err(|error| error.to_string())?
+                    .len(),
+            )
+            .ok_or_else(|| "P2P page size overflow.".to_string())?;
         if bytes > MAX_RPC_BYTES {
             return Err("P2P page exceeds the 4 MiB byte limit.".into());
         }
@@ -519,7 +526,9 @@ fn validate_repair_events(
     to: u64,
     events: &[P2pEvent],
 ) -> Result<(), String> {
-    let count = to.checked_sub(from).and_then(|n| n.checked_add(1))
+    let count = to
+        .checked_sub(from)
+        .and_then(|n| n.checked_add(1))
         .ok_or_else(|| "P2P repair range is invalid.".to_string())?;
     if from == 0 || count > MAX_REPAIR_EVENTS || events.len() as u64 != count {
         return Err("P2P repair range count or bounds are invalid.".into());
@@ -533,9 +542,13 @@ fn validate_repair_events(
         {
             return Err("P2P repair events contain a scope mismatch or sequence gap.".into());
         }
-        bytes = bytes.checked_add(
-            serde_json::to_vec(event).map_err(|error| error.to_string())?.len(),
-        ).ok_or_else(|| "P2P repair byte count overflow.".to_string())?;
+        bytes = bytes
+            .checked_add(
+                serde_json::to_vec(event)
+                    .map_err(|error| error.to_string())?
+                    .len(),
+            )
+            .ok_or_else(|| "P2P repair byte count overflow.".to_string())?;
         if bytes > MAX_RPC_BYTES {
             return Err("P2P repair range exceeds the 4 MiB byte limit.".into());
         }
@@ -551,9 +564,16 @@ mod tests {
     fn rpc_page_validation_rejects_cursor_skips_and_foreign_origins() {
         assert!(validate_page_events("w", "node-a", 0, 0, &[]).is_ok());
         assert!(validate_page_events("w", "node-a", 0, 2, &[]).is_err());
-        assert!(validate_page_events("w", "node-a", 0, 0, &[sample_event("node-a", "w", 1)]).is_err());
-        assert!(validate_page_events("w", "node-a", 0, 1, &[sample_event("node-b", "w", 1)]).is_err());
-        assert!(validate_page_events("w", "node-a", 0, 1, &[sample_event("node-a", "other", 1)]).is_err());
+        assert!(
+            validate_page_events("w", "node-a", 0, 0, &[sample_event("node-a", "w", 1)]).is_err()
+        );
+        assert!(
+            validate_page_events("w", "node-a", 0, 1, &[sample_event("node-b", "w", 1)]).is_err()
+        );
+        assert!(
+            validate_page_events("w", "node-a", 0, 1, &[sample_event("node-a", "other", 1)])
+                .is_err()
+        );
     }
 
     #[test]
