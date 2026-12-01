@@ -342,7 +342,7 @@ mod tests {
                 &mut server,
                 &server_inviter,
                 &server_offer,
-                Duration::from_secs(10),
+                Duration::from_secs(1),
             )
         });
         let wrong_pin = b"0042718396";
@@ -353,14 +353,25 @@ mod tests {
             joiner_id,
             inviter_id,
             &binding(),
-            Duration::from_secs(10),
+            Duration::from_secs(1),
         )
         .is_err());
         assert!(server_thread.join().unwrap().is_err());
+
+        // The abandoned verifier session must release the invite's single-flight
+        // slot so a subsequent legitimate attempt can proceed.
+        let mut retry_joiner = WindowsPakeEnrollment::new();
+        let retry_hello = retry_joiner
+            .start_join(pin, &offer.context_wire, joiner_id, inviter_id, &binding())
+            .unwrap();
+        let retry_verifier = inviter
+            .lock()
+            .unwrap()
+            .start_verifier(&offer.invite_id, &retry_hello.share_p)
+            .unwrap();
         assert!(inviter
             .lock()
             .unwrap()
-            .start_verifier(&offer.invite_id, &[0; 65])
-            .is_err());
+            .release_verifier(&retry_verifier.session_id));
     }
 }
