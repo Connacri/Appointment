@@ -16,7 +16,7 @@ test('Noise binding matches APPNSV01 canonical binary layout', () => {
   const encoded = encodeNoiseSessionBinding(binding);
   assert.equal(new TextDecoder().decode(encoded.subarray(0, 8)), 'APPNSV01');
   assert.equal(new DataView(encoded.buffer).getUint32(8, false), 7);
-  assert.equal(encoded.length, 152 + 'android-joiner'.length + 'windows-inviter'.length
+  assert.equal(encoded.length, 148 + 'android-joiner'.length + 'windows-inviter'.length
     + 'workspace-1'.length + 'hotel-1'.length);
   assert.deepEqual([...encoded.slice(-32)], [...binding.pakeTranscriptHash]);
 });

@@ -2,12 +2,12 @@
 #![allow(non_snake_case)]
 
 use appointment_pake_core::{
-    compute_pake_transcript_hash, PakeContext, PakeCoreError, PakeInvite, PakeJoinerSession,
-    NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTransportSession, PakeVerifierSession,
-    SessionKey, CONFIRMATION_LENGTH, MAX_BINDING_CONTEXT_LENGTH, MAX_CONTEXT_WIRE_LENGTH,
-    MAX_IDENTITY_LENGTH, MAX_NOISE_BINDING_BYTES, MAX_NOISE_CIPHERTEXT_FRAME_BYTES,
-    MAX_NOISE_HANDSHAKE_MESSAGE_BYTES, MAX_NOISE_PLAINTEXT_FRAME_BYTES, P256_POINT_LENGTH,
-    PIN_LENGTH,
+    compute_pake_transcript_hash, NoiseHandshake, NoiseRole, NoiseSessionBinding,
+    NoiseTransportSession, PakeContext, PakeCoreError, PakeInvite, PakeJoinerSession,
+    PakeVerifierSession, SessionKey, CONFIRMATION_LENGTH, MAX_BINDING_CONTEXT_LENGTH,
+    MAX_CONTEXT_WIRE_LENGTH, MAX_IDENTITY_LENGTH, MAX_NOISE_BINDING_BYTES,
+    MAX_NOISE_CIPHERTEXT_FRAME_BYTES, MAX_NOISE_HANDSHAKE_MESSAGE_BYTES,
+    MAX_NOISE_PLAINTEXT_FRAME_BYTES, P256_POINT_LENGTH, PIN_LENGTH,
 };
 use getrandom::fill;
 use jni::{
@@ -670,7 +670,6 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
     })
 }
 
-
 #[no_mangle]
 pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeStartNoiseHandshake<'local>(
     unowned_env: EnvUnowned<'local>,
@@ -725,9 +724,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeWriteNoiseHan
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
         let message = match registry.get_mut(&handshake_handle) {
-            Some(NativeHandle::NoiseHandshake { handshake, expires_at }) => {
+            Some(NativeHandle::NoiseHandshake {
+                handshake,
+                expires_at,
+            }) => {
                 *expires_at = native_handle_expiry();
-                handshake.write_handshake_message()
+                handshake
+                    .write_handshake_message()
                     .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
             }
             Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
@@ -752,7 +755,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReadNoiseHand
         let finished = match registry.get_mut(&handshake_handle) {
             Some(NativeHandle::NoiseHandshake { handshake, expires_at }) => {
                 *expires_at = native_handle_expiry();
-                handshake.read_handshake_message(&message)
+                handshake
+                    .read_handshake_message(&message)
                     .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
             }
             Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
@@ -779,7 +783,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeFinishNoiseHa
             }
             None => return Err(map_bridge_error(env, BridgeError::InvalidHandle)),
         };
-        let (transport, handshake_hash) = handshake.into_transport()
+        let (transport, handshake_hash) = handshake
+            .into_transport()
             .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
         let transport_handle = insert_handle_locked(
             &mut registry,
@@ -809,9 +814,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseEncrypt<
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
         let ciphertext = match registry.get_mut(&transport_handle) {
-            Some(NativeHandle::NoiseTransport { transport, expires_at }) => {
+            Some(NativeHandle::NoiseTransport {
+                transport,
+                expires_at,
+            }) => {
                 *expires_at = native_handle_expiry();
-                transport.encrypt(&plaintext)
+                transport
+                    .encrypt(&plaintext)
                     .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
             }
             Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
@@ -836,7 +845,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseDecrypt<
         let plaintext = match registry.get_mut(&transport_handle) {
             Some(NativeHandle::NoiseTransport { transport, expires_at }) => {
                 *expires_at = native_handle_expiry();
-                transport.decrypt(&ciphertext)
+                transport
+                    .decrypt(&ciphertext)
                     .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
             }
             Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),

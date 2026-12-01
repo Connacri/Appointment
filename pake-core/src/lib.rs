@@ -22,9 +22,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 pub mod noise_transport;
 pub use noise_transport::{
-    NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTransportSession,
-    MAX_NOISE_BINDING_BYTES, MAX_NOISE_CIPHERTEXT_FRAME_BYTES,
-    MAX_NOISE_HANDSHAKE_MESSAGE_BYTES, MAX_NOISE_PLAINTEXT_FRAME_BYTES,
+    NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTransportSession, MAX_NOISE_BINDING_BYTES,
+    MAX_NOISE_CIPHERTEXT_FRAME_BYTES, MAX_NOISE_HANDSHAKE_MESSAGE_BYTES,
+    MAX_NOISE_PLAINTEXT_FRAME_BYTES,
 };
 
 extern crate alloc;

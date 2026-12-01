@@ -5,8 +5,8 @@
 //! or future transport boundary. This module does not grant membership.
 
 use appointment_pake_core::{
-    compute_pake_transcript_hash, PakeContext, PakeInvite, PakeJoinerSession, PakeVerifierSession,
-    NoiseHandshake, NoiseRole, NoiseSessionBinding, SessionKey, MAX_BINDING_CONTEXT_LENGTH,
+    compute_pake_transcript_hash, NoiseHandshake, NoiseRole, NoiseSessionBinding, PakeContext,
+    PakeInvite, PakeJoinerSession, PakeVerifierSession, SessionKey, MAX_BINDING_CONTEXT_LENGTH,
 };
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -469,10 +469,9 @@ impl WindowsPakeEnrollment {
         binding: &NoiseSessionBinding,
     ) -> Result<NoiseHandshake, String> {
         self.prune_expired_handles();
-        let entry = self
-            .session_keys
-            .remove(session_key_id)
-            .ok_or_else(|| "PAKE session-key handle is unknown, expired or already consumed.".to_string())?;
+        let entry = self.session_keys.remove(session_key_id).ok_or_else(|| {
+            "PAKE session-key handle is unknown, expired or already consumed.".to_string()
+        })?;
         NoiseHandshake::new(entry.value, role, binding)
     }
 }
