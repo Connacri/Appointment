@@ -406,8 +406,7 @@ mod tests {
     #[test]
     fn tcp_listener_rejects_wildcard_and_message_size_is_bounded() {
         assert!(
-            NoiseTcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0,))
-                .is_err()
+            NoiseTcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0,)).is_err()
         );
         assert!(validate_timeout(Duration::ZERO).is_err());
         assert!(validate_timeout(Duration::from_secs(31)).is_err());
