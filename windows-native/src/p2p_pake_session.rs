@@ -10,7 +10,7 @@ use crate::pake_enrollment::{
 };
 use std::io;
 use std::net::TcpStream;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const MAX_PAKE_IO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -29,6 +29,45 @@ fn configure_stream(stream: &TcpStream, timeout: Duration) -> Result<(), String>
         .set_nodelay(true)
         .map_err(|_| "Could not enable PAKE TCP_NODELAY.".to_string())?;
     Ok(())
+}
+
+struct JoinerHandleGuard<'a> {
+    enrollment: &'a Mutex<WindowsPakeEnrollment>,
+    session_id: String,
+}
+
+impl Drop for JoinerHandleGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut service) = self.enrollment.lock() {
+            service.release_joiner(&self.session_id);
+        }
+    }
+}
+
+struct VerifierHandleGuard<'a> {
+    enrollment: &'a Mutex<WindowsPakeEnrollment>,
+    session_id: String,
+}
+
+impl Drop for VerifierHandleGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut service) = self.enrollment.lock() {
+            service.release_verifier(&self.session_id);
+        }
+    }
+}
+
+struct SessionKeyGuard<'a> {
+    enrollment: &'a Mutex<WindowsPakeEnrollment>,
+    session_key_id: String,
+}
+
+impl Drop for SessionKeyGuard<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut service) = self.enrollment.lock() {
+            service.release_session_key(&self.session_key_id);
+        }
+    }
 }
 
 fn read_message(stream: &mut TcpStream) -> Result<PakeWireMessage, String> {
@@ -69,75 +108,51 @@ pub fn join_pake_invite(
             expected_inviter_device_id,
             expected_binding,
         )?;
+    let _joiner_guard = JoinerHandleGuard {
+        enrollment,
+        session_id: hello.session_id.clone(),
+    };
 
-    if let Err(error) = write_message(
+    write_message(
         stream,
         &PakeWireMessage::JoinerShare(
             hello.share_p.as_slice().try_into()
                 .map_err(|_| "PAKE joiner share has an invalid length.")?,
         ),
-    ) {
-        if let Ok(mut service) = enrollment.lock() {
-            service.release_joiner(&hello.session_id);
-        }
-        return Err(error);
-    }
+    )?;
 
     let (share_v, confirm_v) = match read_message(stream)? {
         PakeWireMessage::VerifierProof { share_v, confirm_v } => (share_v, confirm_v),
-        _ => {
-            if let Ok(mut service) = enrollment.lock() {
-                service.release_joiner(&hello.session_id);
-            }
-            return Err("Inviter sent an invalid PAKE verifier proof message.".into());
-        }
+        _ => return Err("Inviter sent an invalid PAKE verifier proof message.".into()),
     };
 
-    let confirmation = match enrollment
+    let confirmation = enrollment
         .lock()
         .map_err(|_| "PAKE enrollment service lock is poisoned.".to_string())?
-        .finish_join(&hello.session_id, &share_v, &confirm_v)
-    {
-        Ok(value) => value,
-        Err(error) => {
-            if let Ok(mut service) = enrollment.lock() {
-                service.release_joiner(&hello.session_id);
-            }
-            return Err(error);
-        }
+        .finish_join(&hello.session_id, &share_v, &confirm_v)?;
+
+    let _key_guard = SessionKeyGuard {
+        enrollment,
+        session_key_id: confirmation.session_key_id.clone(),
     };
 
-    let send_result = write_message(
+    write_message(
         stream,
         &PakeWireMessage::JoinerProof(
             confirmation.confirm_p.as_slice().try_into()
                 .map_err(|_| "PAKE joiner confirmation has an invalid length.")?,
         ),
-    );
-    if let Err(error) = send_result {
-        if let Ok(mut service) = enrollment.lock() {
-            service.release_session_key(&confirmation.session_key_id);
-        }
-        return Err(error);
-    }
+    )?;
 
-    let accepted = match read_message(stream) {
-        Ok(PakeWireMessage::Accepted(hash)) if hash == confirmation.transcript_hash => hash,
-        Ok(_) => {
-            if let Ok(mut service) = enrollment.lock() {
-                service.release_session_key(&confirmation.session_key_id);
-            }
+    let accepted = match read_message(stream)? {
+        PakeWireMessage::Accepted(hash) if hash == confirmation.transcript_hash => hash,
+        PakeWireMessage::Accepted(_) => {
             return Err("Inviter PAKE acceptance does not match the local transcript.".into());
         }
-        Err(error) => {
-            if let Ok(mut service) = enrollment.lock() {
-                service.release_session_key(&confirmation.session_key_id);
-            }
-            return Err(error);
-        }
+        _ => return Err("Inviter did not accept the PAKE transcript.".into()),
     };
 
-    Ok((confirmation.session_key_id, accepted))
+    Ok((confirmation.session_key_id.clone(), accepted))
 }
 
 /// Run the inviter side for one already-created, single-use invite.
@@ -167,8 +182,12 @@ pub fn serve_pake_invite(
         .lock()
         .map_err(|_| "PAKE enrollment service lock is poisoned.".to_string())?
         .start_verifier(&offer.invite_id, &share_p)?;
+    let _verifier_guard = VerifierHandleGuard {
+        enrollment,
+        session_id: verifier.session_id.clone(),
+    };
 
-    if let Err(error) = write_message(
+    write_message(
         stream,
         &PakeWireMessage::VerifierProof {
             share_v: verifier.share_v.as_slice().try_into()
@@ -176,27 +195,11 @@ pub fn serve_pake_invite(
             confirm_v: verifier.confirm_v.as_slice().try_into()
                 .map_err(|_| "PAKE verifier confirmation has an invalid length.")?,
         },
-    ) {
-        if let Ok(mut service) = enrollment.lock() {
-            service.release_verifier(&verifier.session_id);
-        }
-        return Err(error);
-    }
+    )?;
 
-    let confirm_p = match read_message(stream) {
-        Ok(PakeWireMessage::JoinerProof(confirm)) => confirm,
-        Ok(_) => {
-            if let Ok(mut service) = enrollment.lock() {
-                service.release_verifier(&verifier.session_id);
-            }
-            return Err("Joiner sent an invalid SPAKE2+ confirmation message.".into());
-        }
-        Err(error) => {
-            if let Ok(mut service) = enrollment.lock() {
-                service.release_verifier(&verifier.session_id);
-            }
-            return Err(error);
-        }
+    let confirm_p = match read_message(stream)? {
+        PakeWireMessage::JoinerProof(confirm) => confirm,
+        _ => return Err("Joiner sent an invalid SPAKE2+ confirmation message.".into()),
     };
 
     let accepted = enrollment
@@ -204,17 +207,17 @@ pub fn serve_pake_invite(
         .map_err(|_| "PAKE enrollment service lock is poisoned.".to_string())?
         .finish_verifier(&verifier.session_id, &confirm_p)?;
 
-    if let Err(error) = write_message(
+    let _key_guard = SessionKeyGuard {
+        enrollment,
+        session_key_id: accepted.session_key_id.clone(),
+    };
+
+    write_message(
         stream,
         &PakeWireMessage::Accepted(accepted.transcript_hash),
-    ) {
-        if let Ok(mut service) = enrollment.lock() {
-            service.release_session_key(&accepted.session_key_id);
-        }
-        return Err(error);
-    }
+    )?;
 
-    Ok((accepted.session_key_id, accepted.transcript_hash))
+    Ok((accepted.session_key_id.clone(), accepted.transcript_hash))
 }
 
 #[cfg(test)]
@@ -244,18 +247,18 @@ mod tests {
         let pin = b"0042718395";
         let inviter_id = "pake-inviter-node";
         let joiner_id = "pake-joiner-node";
-        let inviter = Mutex::new(WindowsPakeEnrollment::new());
+        let inviter = Arc::new(Mutex::new(WindowsPakeEnrollment::new()));
         let joiner = Mutex::new(WindowsPakeEnrollment::new());
         let offer = inviter.lock().unwrap()
             .create_invite(pin, joiner_id, inviter_id, &binding()).unwrap();
         let (mut client, mut server) = connected_pair();
 
-        let server_inviter = &inviter;
+        let server_inviter = Arc::clone(&inviter);
         let server_offer = offer.clone();
         let server_thread = thread::spawn(move || {
             serve_pake_invite(
                 &mut server,
-                server_inviter,
+                &server_inviter,
                 &server_offer,
                 Duration::from_secs(10),
             )
@@ -289,18 +292,18 @@ mod tests {
         let pin = b"0042718395";
         let inviter_id = "pake-inviter-node";
         let joiner_id = "pake-joiner-node";
-        let inviter = Mutex::new(WindowsPakeEnrollment::new());
+        let inviter = Arc::new(Mutex::new(WindowsPakeEnrollment::new()));
         let joiner = Mutex::new(WindowsPakeEnrollment::new());
         let offer = inviter.lock().unwrap()
             .create_invite(pin, joiner_id, inviter_id, &binding()).unwrap();
         let (mut client, mut server) = connected_pair();
 
-        let server_inviter = &inviter;
+        let server_inviter = Arc::clone(&inviter);
         let server_offer = offer.clone();
         let server_thread = thread::spawn(move || {
             serve_pake_invite(
                 &mut server,
-                server_inviter,
+                &server_inviter,
                 &server_offer,
                 Duration::from_secs(10),
             )
