@@ -20,6 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod noise_transport;
+
 extern crate alloc;
 
 pub use appointment_membership_core::*;
