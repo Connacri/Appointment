@@ -95,7 +95,7 @@ jobs:
           cp pake-android-jni/Cargo.lock "$RUNNER_TEMP/pake-android-jni.Cargo.lock"
           for attempt in 1 2 3; do
             git fetch origin main
-            git checkout -B lockfile-sync origin/main
+            git checkout -f -B lockfile-sync origin/main
             cp "$RUNNER_TEMP/pake-android-jni.Cargo.lock" pake-android-jni/Cargo.lock
             git add pake-android-jni/Cargo.lock
             if git diff --cached --quiet; then
