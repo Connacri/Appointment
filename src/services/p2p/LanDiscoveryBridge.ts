@@ -72,6 +72,13 @@ export async function resetNativeLanNodeIdentity(): Promise<string> {
   return (await LanDiscovery.resetNodeIdentity()).nodeId;
 }
 
+export async function stopNativeLanDiscovery(): Promise<void> {
+  if (!supportsNativeLanDiscovery()) {
+    throw new Error('Native LAN discovery is available only in the Android APK.');
+  }
+  await LanDiscovery.stopDiscovery();
+}
+
 export async function startNativeLanDiscovery(
   nodeId?: string,
   endpoints?: { pakePort: number; noisePort: number },

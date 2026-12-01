@@ -1,4 +1,9 @@
 import { PakeCoreBridge } from './PakeCoreBridge';
+import { startNativeLanDiscovery, stopNativeLanDiscovery } from './LanDiscoveryBridge';
+import {
+  encodeNoiseSessionBinding,
+  type NoiseSessionBinding,
+} from './noiseTransportCodec';
 import {
   assertPakeTranscriptHashMatches,
   finishBoundPakeJoin,
@@ -50,6 +55,132 @@ async function sendMessage(connectionHandle: string, message: PakeWireMessage): 
 async function receiveMessage(connectionHandle: string, timeoutMs: number): Promise<PakeWireMessage> {
   const result = await PakeCoreBridge.receivePakeFrame({ connectionHandle, timeoutMs });
   return decodePakeWireMessage(decodeBase64(result.frame));
+}
+
+export interface P2pLanTransportListeners {
+  pakeListenerHandle: string;
+  noiseListenerHandle: string;
+  pakePort: number;
+  noisePort: number;
+}
+
+/** Start both native listeners before advertising their ports over multicast discovery. */
+export async function startP2pLanTransport(
+  localAddress: string,
+  nodeId: string,
+): Promise<P2pLanTransportListeners> {
+  let pakeListenerHandle: string | undefined;
+  let noiseListenerHandle: string | undefined;
+  let discoveryStarted = false;
+  try {
+    const pake = await startPakeTcpListener(localAddress, 0);
+    pakeListenerHandle = pake.listenerHandle;
+    const noise = await PakeCoreBridge.startNoiseListener({ localAddress, port: 0 });
+    noiseListenerHandle = noise.listenerHandle;
+    if (pake.boundPort === noise.boundPort) {
+      throw new Error('PAKE and Noise listeners unexpectedly received the same TCP port.');
+    }
+    await startNativeLanDiscovery(nodeId, {
+      pakePort: pake.boundPort,
+      noisePort: noise.boundPort,
+    });
+    discoveryStarted = true;
+    return {
+      pakeListenerHandle,
+      noiseListenerHandle,
+      pakePort: pake.boundPort,
+      noisePort: noise.boundPort,
+    };
+  } catch (error) {
+    if (discoveryStarted) await stopNativeLanDiscovery().catch(() => undefined);
+    if (pakeListenerHandle) {
+      await closePakeTcpListener(pakeListenerHandle).catch(() => undefined);
+    }
+    if (noiseListenerHandle) {
+      await PakeCoreBridge.releaseHandle({ handle: noiseListenerHandle }).catch(() => undefined);
+    }
+    throw error;
+  }
+}
+
+export async function stopP2pLanTransport(
+  listeners: P2pLanTransportListeners,
+): Promise<void> {
+  await stopNativeLanDiscovery().catch(() => undefined);
+  await Promise.all([
+    closePakeTcpListener(listeners.pakeListenerHandle),
+    PakeCoreBridge.releaseHandle({ handle: listeners.noiseListenerHandle }),
+  ]);
+}
+
+export type PakeNoiseBindingTemplate = Omit<
+  NoiseSessionBinding,
+  'sessionId' | 'pakeTranscriptHash'
+>;
+
+export function createPakeBoundNoiseBinding(
+  template: PakeNoiseBindingTemplate,
+  session: ConfirmedPakeSession,
+): NoiseSessionBinding {
+  if (session.transcriptHash.length !== 32) {
+    throw new Error('Confirmed PAKE transcript hash must contain exactly 32 bytes.');
+  }
+  const sessionId = Array.from(
+    session.transcriptHash,
+    (byte) => byte.toString(16).padStart(2, '0'),
+  ).join('');
+  const binding: NoiseSessionBinding = {
+    ...template,
+    sessionId,
+    pakeTranscriptHash: session.transcriptHash.slice(),
+  };
+  encodeNoiseSessionBinding(binding);
+  return binding;
+}
+
+export type PakeNoiseConnectionEndpoint =
+  | { role: 'initiator'; remoteAddress: string; noisePort: number }
+  | { role: 'responder'; noiseListenerHandle: string };
+
+/** Consume the opaque PAKE session key into the native Noise TCP handshake. */
+export async function establishPakeBoundNoiseConnection(
+  sessionKeyHandle: string,
+  binding: NoiseSessionBinding,
+  endpoint: PakeNoiseConnectionEndpoint,
+  timeoutMs = 5000,
+): Promise<{ connectionHandle: string; handshakeHash: string }> {
+  validateTimeout(timeoutMs);
+  const bindingBase64 = encodeBase64(encodeNoiseSessionBinding(binding));
+  let handshakeHandle: string | undefined;
+  try {
+    const handshake = await PakeCoreBridge.startNoiseHandshake({
+      sessionKeyHandle,
+      role: endpoint.role,
+      binding: bindingBase64,
+    });
+    handshakeHandle = handshake.noiseHandshakeHandle;
+    const connection = endpoint.role === 'initiator'
+      ? await PakeCoreBridge.connectNoiseConnection({
+        remoteAddress: endpoint.remoteAddress,
+        port: endpoint.noisePort,
+        handshakeHandle,
+        timeoutMs,
+      })
+      : await PakeCoreBridge.acceptNoiseConnection({
+        listenerHandle: endpoint.noiseListenerHandle,
+        handshakeHandle,
+        timeoutMs,
+      });
+    handshakeHandle = undefined;
+    return connection;
+  } catch (error) {
+    if (handshakeHandle) {
+      await PakeCoreBridge.releaseHandle({ handle: handshakeHandle }).catch(() => undefined);
+    } else {
+      await PakeCoreBridge.releaseHandle({ handle: sessionKeyHandle }).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 export interface PakeTcpInviteOptions {
