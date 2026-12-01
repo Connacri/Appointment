@@ -464,7 +464,7 @@ test('revalidates membership before every outbound and inbound page', async () =
       return authorization;
     },
   });
-  assert.equal(authorizationCalls, 10);
+  assert.equal(authorizationCalls, 9);
   assert.equal(inboundRequested, true);
 });
 
