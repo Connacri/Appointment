@@ -500,18 +500,12 @@ mod tests {
         let offer = inviter
             .lock()
             .unwrap()
-            .create_invite(
-                pin,
-                joiner_device_id,
-                inviter_device_id,
-                &binding(),
-            )
+            .create_invite(pin, joiner_device_id, inviter_device_id, &binding())
             .unwrap();
 
         let pake_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let pake_address = pake_listener.local_addr().unwrap();
-        let noise_listener =
-            NoiseTcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let noise_listener = NoiseTcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
         let noise_address = noise_listener.local_addr().unwrap();
         let timeout = Duration::from_secs(10);
 
@@ -531,11 +525,7 @@ mod tests {
             let handshake = server_inviter
                 .lock()
                 .map_err(|_| "PAKE test service lock poisoned.".to_string())?
-                .take_noise_handshake(
-                    &session_key_id,
-                    NoiseRole::Responder,
-                    &noise_binding,
-                )?;
+                .take_noise_handshake(&session_key_id, NoiseRole::Responder, &noise_binding)?;
             let (mut connection, handshake_hash, _) =
                 noise_listener.accept_connection(handshake, timeout)?;
             let received = connection.receive_message()?;
