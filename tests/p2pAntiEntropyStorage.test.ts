@@ -21,6 +21,7 @@ test('IndexedDB anti-entropy derives a contiguous prefix from stored events, not
   );
   assert.match(method, /transaction\(\['p2pEvents'\], 'readonly'\)/);
   assert.match(method, /index\('workspaceNodeSequence'\)/);
+  assert.match(method, /validateP2pEvent\(event\)/);
   assert.match(method, /event\.sequence !== expected/);
   assert.match(method, /scanned > 100_000/);
   assert.doesNotMatch(method, /p2pClock/);
@@ -47,6 +48,7 @@ test('SQLite anti-entropy uses the same stored-event contiguous-prefix semantics
   );
   assert.match(method, /FROM p2p_events/);
   assert.match(method, /ORDER BY sequence ASC/);
+  assert.match(method, /event\.validate\(\)/);
   assert.match(method, /sequence != expected/);
   assert.match(method, /100_000/);
   assert.doesNotMatch(method, /p2p_clock/);
