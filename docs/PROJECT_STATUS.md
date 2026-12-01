@@ -584,3 +584,6 @@ Status changes require a source diff, named test result and CI/device evidence. 
 - Windows PAKE can consume its one-use session-key handle into the shared Noise handshake. Android JNI exposes opaque Noise handles and bounded handshake/encrypt/decrypt methods; JavaScript receives no PSK or transport key.
 - TypeScript APPNSV01 encoder and codec tests added. The release preparation workflow will resolve and commit all three Rust lockfiles before tagging a release.
 - This does not yet provide a TCP listener/client, platform socket lifecycle, signed-membership authorization adapter, replication session/ACK loop or physical device proof. Snow has no independent formal audit; review of transport-state key zeroization is outstanding. Keep production SINGLE_DEVICE.
+
+
+- Security audit note: RUSTSEC-2026-0620 is narrowly ignored in .cargo/audit.toml because Snow's X25519 path uses MontgomeryPoint x-only multiplication, which the advisory explicitly marks unaffected; CI uses stable Rust without AVX-512 build flags. Revisit this exception when the upstream dependency graph is patched.
