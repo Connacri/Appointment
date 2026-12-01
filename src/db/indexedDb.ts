@@ -1325,6 +1325,115 @@ class IndexedDbStore {
   }
 
   /**
+   * Return the contiguous prefix of events actually stored for one origin.
+   * Do not use p2pClock here: an event may advertise causal knowledge of a
+   * predecessor that has not arrived locally yet.
+   */
+  public async getP2pContiguousNodeSequence(workspaceId: string, nodeId: string): Promise<number> {
+    if (!workspaceId.trim() || !nodeId.trim() || nodeId.length > 128) {
+      throw new Error('P2P anti-entropy frontier requires bounded workspace and node identities.');
+    }
+    await this.openStore();
+    if (!this.idb) throw new Error('P2P anti-entropy requires IndexedDB.');
+    const tx = this.idb.transaction(['p2pEvents'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'getP2pContiguousNodeSequence');
+    const request = tx.objectStore('p2pEvents').index('workspaceNodeSequence').openCursor(
+      IDBKeyRange.bound([workspaceId, nodeId, 1], [workspaceId, nodeId, Number.MAX_SAFE_INTEGER]),
+    );
+    const valuePromise = new Promise<number>((resolve, reject) => {
+      let expected = 1;
+      let scanned = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) { resolve(expected - 1); return; }
+        scanned += 1;
+        if (scanned > 100_000) {
+          reject(new Error('P2P contiguous frontier scan exceeded its safety bound.'));
+          return;
+        }
+        const event = cursor.value as P2pEvent;
+        try {
+          validateP2pEvent(event);
+          if (event.workspaceId !== workspaceId || event.nodeId !== nodeId) {
+            throw new Error('Stored P2P event has an invalid anti-entropy identity.');
+          }
+          if (event.sequence !== expected) {
+            resolve(expected - 1);
+            return;
+          }
+          expected += 1;
+          cursor.continue();
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error('Invalid stored P2P anti-entropy event.'));
+        }
+      };
+      request.onerror = () => reject(request.error ?? new Error('Could not scan P2P event frontier.'));
+    });
+    const [frontier] = await Promise.all([valuePromise, completion]);
+    return frontier;
+  }
+
+  /** Read one exact, contiguous, bounded event range for anti-entropy repair. */
+  public async getP2pEventsByNodeRange(
+    workspaceId: string,
+    nodeId: string,
+    fromSequence: number,
+    toSequence: number,
+  ): Promise<P2pEvent[]> {
+    if (!workspaceId.trim() || !nodeId.trim() || nodeId.length > 128
+      || !Number.isSafeInteger(fromSequence) || fromSequence < 1
+      || !Number.isSafeInteger(toSequence) || toSequence < fromSequence
+      || toSequence - fromSequence + 1 > 500) {
+      throw new Error('Invalid P2P anti-entropy event range.');
+    }
+    await this.openStore();
+    if (!this.idb) throw new Error('P2P anti-entropy requires IndexedDB.');
+    const tx = this.idb.transaction(['p2pEvents'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'getP2pEventsByNodeRange');
+    const request = tx.objectStore('p2pEvents').index('workspaceNodeSequence').openCursor(
+      IDBKeyRange.bound(
+        [workspaceId, nodeId, fromSequence],
+        [workspaceId, nodeId, toSequence],
+      ),
+    );
+    const expectedCount = toSequence - fromSequence + 1;
+    const valuePromise = new Promise<P2pEvent[]>((resolve, reject) => {
+      const events: P2pEvent[] = [];
+      let totalBytes = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) {
+          if (events.length !== expectedCount) {
+            reject(new Error('P2P anti-entropy event range contains a missing sequence.'));
+            return;
+          }
+          resolve(events);
+          return;
+        }
+        const event = cursor.value as P2pEvent;
+        try {
+          validateP2pEvent(event);
+          if (event.workspaceId !== workspaceId || event.nodeId !== nodeId
+            || event.sequence !== fromSequence + events.length) {
+            throw new Error('P2P anti-entropy event range contains a scope mismatch or sequence gap.');
+          }
+          totalBytes += new TextEncoder().encode(JSON.stringify(event)).byteLength;
+          if (totalBytes > MAX_P2P_BATCH_BYTES || events.length >= expectedCount) {
+            throw new Error('P2P anti-entropy event range exceeds its batch limit.');
+          }
+          events.push(event);
+          cursor.continue();
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error('Invalid stored P2P anti-entropy event.'));
+        }
+      };
+      request.onerror = () => reject(request.error ?? new Error('Could not read P2P anti-entropy event range.'));
+    });
+    const [events] = await Promise.all([valuePromise, completion]);
+    return events;
+  }
+
+  /**
    * Verify a page whose ACK may have been lost after local commit. The durable
    * cursor and every immutable event must match; no cursor is advanced here.
    */

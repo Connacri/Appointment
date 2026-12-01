@@ -347,6 +347,121 @@ impl PmsDatabase {
         Ok(entries)
     }
 
+    /// Return the contiguous prefix of events actually stored for one origin.
+    /// This intentionally scans p2p_events rather than p2p_clock: vector clocks
+    /// can advertise causal knowledge before the referenced event has arrived.
+    pub fn get_p2p_contiguous_node_sequence(
+        &self,
+        workspace_id: &str,
+        node_id: &str,
+    ) -> Result<u64, String> {
+        if workspace_id.trim().is_empty() || node_id.trim().is_empty() || node_id.len() > 128 {
+            return Err("Invalid P2P anti-entropy frontier scope.".into());
+        }
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT sequence, event_json FROM p2p_events
+                 WHERE workspace_id=?1 AND node_id=?2
+                 ORDER BY sequence ASC LIMIT 100001",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![workspace_id, node_id], |row| {
+                Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| error.to_string())?;
+        let mut expected = 1u64;
+        let mut scanned = 0usize;
+        for row in rows {
+            let (sequence, json) = row.map_err(|error| error.to_string())?;
+            scanned += 1;
+            if scanned > 100_000 {
+                return Err("P2P contiguous frontier scan exceeded its safety bound.".into());
+            }
+            let event: P2pEvent = serde_json::from_str(&json)
+                .map_err(|error| format!("Corrupt P2P anti-entropy event: {error}"))?;
+            event.validate().map_err(|error| error.to_string())?;
+            validate_event_size(&event)?;
+            if event.workspace_id != workspace_id
+                || event.node_id != node_id
+                || event.sequence != sequence
+            {
+                return Err("Stored P2P event has an invalid anti-entropy identity.".into());
+            }
+            if sequence != expected {
+                break;
+            }
+            expected = expected
+                .checked_add(1)
+                .ok_or_else(|| "P2P anti-entropy sequence overflow.".to_string())?;
+        }
+        Ok(expected - 1)
+    }
+
+    /// Read one exact contiguous event range, rejecting missing rows and oversized batches.
+    pub fn get_p2p_events_by_node_range(
+        &self,
+        workspace_id: &str,
+        node_id: &str,
+        from_sequence: u64,
+        to_sequence: u64,
+    ) -> Result<Vec<P2pEvent>, String> {
+        if workspace_id.trim().is_empty()
+            || node_id.trim().is_empty()
+            || node_id.len() > 128
+            || from_sequence == 0
+            || to_sequence < from_sequence
+            || to_sequence - from_sequence + 1 > u64::from(MAX_P2P_PAGE_SIZE)
+        {
+            return Err("Invalid P2P anti-entropy event range.".into());
+        }
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT event_json FROM p2p_events
+                 WHERE workspace_id=?1 AND node_id=?2 AND sequence>=?3 AND sequence<=?4
+                 ORDER BY sequence ASC",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(
+                params![workspace_id, node_id, from_sequence, to_sequence],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|error| error.to_string())?;
+        let expected_count = (to_sequence - from_sequence + 1) as usize;
+        let mut events = Vec::with_capacity(expected_count);
+        let mut total_bytes = 0usize;
+        for row in rows {
+            let json = row.map_err(|error| error.to_string())?;
+            let event: P2pEvent = serde_json::from_str(&json)
+                .map_err(|error| format!("Corrupt P2P repair event: {error}"))?;
+            event.validate().map_err(|error| error.to_string())?;
+            validate_event_size(&event)?;
+            if event.workspace_id != workspace_id
+                || event.node_id != node_id
+                || event.sequence != from_sequence + events.len() as u64
+            {
+                return Err(
+                    "P2P anti-entropy event range contains a scope mismatch or sequence gap."
+                        .into(),
+                );
+            }
+            total_bytes = total_bytes
+                .checked_add(json.len())
+                .ok_or_else(|| "P2P anti-entropy batch size overflow.".to_string())?;
+            if total_bytes > MAX_P2P_BATCH_BYTES || events.len() >= expected_count {
+                return Err("P2P anti-entropy event range exceeds its batch limit.".into());
+            }
+            events.push(event);
+        }
+        if events.len() != expected_count {
+            return Err("P2P anti-entropy event range contains a missing sequence.".into());
+        }
+        Ok(events)
+    }
+
     /// Read locally authored events for one peer and persist the exact cursor offered to it.
     /// Foreign-origin events are skipped until immutable origin signatures enable safe relaying.
     pub fn get_p2p_outbound_page(
@@ -708,6 +823,95 @@ mod tests {
             created_at,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn anti_entropy_frontier_uses_contiguous_stored_events_not_vector_clock_maxima() {
+        let db = database();
+        for sequence in 1..=3 {
+            local_booking_event(
+                &db,
+                "workspace-a",
+                "node-a",
+                &format!("booking-{sequence}"),
+                P2pOperation::Upsert,
+                Some(json!({"sequence": sequence})),
+                "2026-11-23T08:00:00Z",
+            );
+        }
+
+        db.connection
+            .execute(
+                "DELETE FROM p2p_events WHERE workspace_id=?1 AND node_id=?2 AND sequence=?3",
+                params!["workspace-a", "node-a", 2],
+            )
+            .unwrap();
+
+        // p2p_clock still remembers sequence 3, but the durable event prefix ends at 1.
+        assert_eq!(
+            db.get_p2p_contiguous_node_sequence("workspace-a", "node-a")
+                .unwrap(),
+            1
+        );
+        assert!(db
+            .get_p2p_events_by_node_range("workspace-a", "node-a", 2, 3)
+            .is_err());
+    }
+
+    #[test]
+    fn anti_entropy_frontier_rejects_corrupt_stored_event_envelopes() {
+        let db = database();
+        for sequence in 1..=2 {
+            local_booking_event(
+                &db,
+                "workspace-a",
+                "node-a",
+                &format!("booking-{sequence}"),
+                P2pOperation::Upsert,
+                Some(json!({"sequence": sequence})),
+                "2026-11-23T08:00:00Z",
+            );
+        }
+        db.connection
+            .execute(
+                "UPDATE p2p_events SET event_json='null'
+                 WHERE workspace_id=?1 AND node_id=?2 AND sequence=?3",
+                params!["workspace-a", "node-a", 2],
+            )
+            .unwrap();
+
+        assert!(db
+            .get_p2p_contiguous_node_sequence("workspace-a", "node-a")
+            .is_err());
+    }
+
+    #[test]
+    fn anti_entropy_reads_only_exact_bounded_contiguous_event_ranges() {
+        let db = database();
+        for sequence in 1..=3 {
+            local_booking_event(
+                &db,
+                "workspace-a",
+                "node-a",
+                &format!("booking-{sequence}"),
+                P2pOperation::Upsert,
+                Some(json!({"sequence": sequence})),
+                "2026-11-23T08:00:00Z",
+            );
+        }
+
+        let events = db
+            .get_p2p_events_by_node_range("workspace-a", "node-a", 2, 3)
+            .unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].sequence, 2);
+        assert_eq!(events[1].sequence, 3);
+        assert!(db
+            .get_p2p_events_by_node_range("workspace-b", "node-a", 2, 3)
+            .is_err());
+        assert!(db
+            .get_p2p_events_by_node_range("workspace-a", "node-a", 1, 501)
+            .is_err());
     }
 
     #[test]
