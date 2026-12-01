@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn mismatched_noise_prologue_fails_after_handshake_response() {
+    fn mismatched_noise_prologue_fails_on_first_authenticated_message() {
         let (joiner_key, inviter_key, transcript) = confirmed_keys();
         let expected = binding(transcript);
         let mut other = expected.clone();
@@ -603,8 +603,6 @@ mod tests {
             NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &expected).unwrap();
         let mut responder = NoiseHandshake::new(inviter_key, NoiseRole::Responder, &other).unwrap();
         let first = initiator.write_handshake_message().unwrap();
-        responder.read_handshake_message(&first).unwrap();
-        let second = responder.write_handshake_message().unwrap();
-        assert!(initiator.read_handshake_message(&second).is_err());
+        assert!(responder.read_handshake_message(&first).is_err());
     }
 }
