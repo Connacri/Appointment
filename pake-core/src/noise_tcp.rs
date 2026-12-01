@@ -391,7 +391,7 @@ mod tests {
         compute_pake_transcript_hash, NoiseSessionBinding, PakeContext, PakeInvite,
         PakeJoinerSession,
     };
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, TcpListener, TcpStream};
     use std::thread;
 
     fn confirmed_keys() -> (crate::SessionKey, crate::SessionKey, [u8; 32]) {
@@ -464,6 +464,35 @@ mod tests {
         assert_eq!(client_hash, server_hash);
         assert_eq!(received, payload);
         assert_eq!(peer, client.local_addr().unwrap());
+    }
+
+    #[test]
+    fn existing_tcp_stream_can_transition_from_application_protocol_to_noise() {
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (joiner_key, inviter_key, transcript) = confirmed_keys();
+        let binding = binding(transcript);
+        let initiator = NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &binding).unwrap();
+        let responder = NoiseHandshake::new(inviter_key, NoiseRole::Responder, &binding).unwrap();
+        let timeout = Duration::from_secs(5);
+
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let (mut connection, hash) =
+                NoiseTcpConnection::accept(stream, responder, timeout).unwrap();
+            let message = connection.receive_message().unwrap();
+            connection.send_message(b"same-stream-ack").unwrap();
+            (message, hash)
+        });
+
+        let stream = TcpStream::connect(address).unwrap();
+        let (mut client, client_hash) =
+            NoiseTcpConnection::initiate(stream, initiator, timeout).unwrap();
+        client.send_message(b"pake-then-noise").unwrap();
+        assert_eq!(client.receive_message().unwrap(), b"same-stream-ack");
+        let (received, server_hash) = server.join().unwrap();
+        assert_eq!(received, b"pake-then-noise");
+        assert_eq!(client_hash, server_hash);
     }
 
     #[test]

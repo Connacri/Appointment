@@ -13,7 +13,6 @@ use appointment_pake_core::{
     PakeContext,
 };
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 fn validate_discovered_peer_endpoint(
