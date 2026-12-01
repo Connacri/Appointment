@@ -10,6 +10,8 @@ use zeroize::Zeroizing;
 
 const PATTERN: &str = "Noise_NNpsk0_25519_ChaChaPoly_SHA256";
 const MAGIC: &[u8; 8] = b"APPNSV01";
+const RESPONDER_CONFIRMATION: &[u8] = b"Appointment-P2P-Noise-Responder-v1";
+const INITIATOR_CONFIRMATION: &[u8] = b"Appointment-P2P-Noise-Initiator-v1";
 const MAX_ID: usize = 256;
 
 /// Maximum encoded session binding.
@@ -179,6 +181,7 @@ impl NoiseSessionBinding {
 /// Bounded in-progress Noise handshake. The PSK is never exposed by this type.
 pub struct NoiseHandshake {
     state: HandshakeState,
+    role: NoiseRole,
 }
 
 impl NoiseHandshake {
@@ -205,7 +208,7 @@ impl NoiseHandshake {
             NoiseRole::Responder => builder.build_responder(),
         }
         .map_err(|_| "Could not initialize the Noise handshake.".to_string())?;
-        Ok(Self { state })
+        Ok(Self { state, role })
     }
 
     /// True only after all handshake messages have been authenticated.
@@ -218,10 +221,14 @@ impl NoiseHandshake {
         if !self.state.is_my_turn() || self.is_finished() {
             return Err("Noise handshake is not ready to send.".into());
         }
+        let payload = match self.role {
+            NoiseRole::Initiator => &[][..],
+            NoiseRole::Responder => RESPONDER_CONFIRMATION,
+        };
         let mut out = vec![0u8; MAX_NOISE_HANDSHAKE_MESSAGE_BYTES];
         let count = self
             .state
-            .write_message(&[], &mut out)
+            .write_message(payload, &mut out)
             .map_err(|_| "Noise handshake write failed.".to_string())?;
         if count == 0 || count > MAX_NOISE_HANDSHAKE_MESSAGE_BYTES {
             return Err("Noise handshake message exceeds its size limit.".into());
@@ -244,8 +251,12 @@ impl NoiseHandshake {
             .state
             .read_message(message, &mut payload)
             .map_err(|_| "Noise handshake authentication failed.".to_string())?;
-        if count != 0 {
-            return Err("Noise handshake does not accept application payloads.".into());
+        let expected_payload = match self.role {
+            NoiseRole::Initiator => RESPONDER_CONFIRMATION,
+            NoiseRole::Responder => &[][..],
+        };
+        if &payload[..count] != expected_payload {
+            return Err("Noise handshake key confirmation payload is invalid.".into());
         }
         Ok(self.is_finished())
     }
@@ -265,7 +276,15 @@ impl NoiseHandshake {
             .state
             .into_transport_mode()
             .map_err(|_| "Could not activate the Noise transport.".to_string())?;
-        Ok((NoiseTransportSession { state }, binding_hash))
+        Ok((
+            NoiseTransportSession {
+                state,
+                role: self.role,
+                peer_confirmed: self.role == NoiseRole::Initiator,
+                local_confirmed: self.role == NoiseRole::Responder,
+            },
+            binding_hash,
+        ))
     }
 
     /// Send one bounded, length-prefixed handshake message over a reliable stream.
@@ -286,11 +305,50 @@ impl NoiseHandshake {
 /// Established Noise channel. Records are ordered, authenticated and replay-protected.
 pub struct NoiseTransportSession {
     state: TransportState,
+    role: NoiseRole,
+    peer_confirmed: bool,
+    local_confirmed: bool,
 }
 
 impl NoiseTransportSession {
-    /// Encrypt one bounded plaintext record.
+    /// Create the initiator's first encrypted transport record, proving possession of the PAKE PSK.
+    /// The caller must send this ciphertext before sending any application frame.
+    pub fn write_peer_confirmation(&mut self) -> Result<Vec<u8>, String> {
+        if self.role != NoiseRole::Initiator || self.local_confirmed {
+            return Err("Noise initiator confirmation is out of order or already sent.".into());
+        }
+        let ciphertext = self.encrypt_unchecked(INITIATOR_CONFIRMATION)?;
+        self.local_confirmed = true;
+        Ok(ciphertext)
+    }
+
+    /// Verify the initiator's first encrypted record before accepting application traffic.
+    pub fn read_peer_confirmation(&mut self, ciphertext: &[u8]) -> Result<bool, String> {
+        if self.role != NoiseRole::Responder || self.peer_confirmed {
+            return Err("Noise peer confirmation is out of order or already received.".into());
+        }
+        let payload = self.decrypt_unchecked(ciphertext)?;
+        if payload != INITIATOR_CONFIRMATION {
+            return Err("Noise initiator key confirmation is invalid.".into());
+        }
+        self.peer_confirmed = true;
+        Ok(true)
+    }
+
+    /// Whether both parties have completed explicit PSK key confirmation.
+    pub fn is_mutually_confirmed(&self) -> bool {
+        self.local_confirmed && self.peer_confirmed
+    }
+
+    /// Encrypt one bounded plaintext record after mutual key confirmation.
     pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, String> {
+        if !self.is_mutually_confirmed() {
+            return Err("Noise mutual key confirmation is incomplete.".into());
+        }
+        self.encrypt_unchecked(plaintext)
+    }
+
+    fn encrypt_unchecked(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, String> {
         if plaintext.is_empty() || plaintext.len() > MAX_NOISE_PLAINTEXT_FRAME_BYTES {
             return Err("Noise plaintext frame is empty or oversized.".into());
         }
@@ -306,8 +364,15 @@ impl NoiseTransportSession {
         Ok(out)
     }
 
-    /// Authenticate and decrypt one bounded ciphertext record.
+    /// Authenticate and decrypt one bounded ciphertext record after mutual key confirmation.
     pub fn decrypt(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+        if !self.is_mutually_confirmed() {
+            return Err("Noise mutual key confirmation is incomplete.".into());
+        }
+        self.decrypt_unchecked(ciphertext)
+    }
+
+    fn decrypt_unchecked(&mut self, ciphertext: &[u8]) -> Result<Vec<u8>, String> {
         if ciphertext.len() <= 16 || ciphertext.len() > MAX_NOISE_CIPHERTEXT_FRAME_BYTES {
             return Err("Noise ciphertext frame is outside its size limit.".into());
         }
@@ -320,6 +385,16 @@ impl NoiseTransportSession {
             return Err("Noise plaintext frame is outside its size limit.".into());
         }
         Ok(plaintext[..count].to_vec())
+    }
+
+    /// Send the initiator key-confirmation record over a reliable stream.
+    pub fn write_peer_confirmation_frame<W: Write>(&mut self, stream: &mut W) -> Result<(), String> {
+        write_frame(stream, &self.write_peer_confirmation()?, MAX_NOISE_CIPHERTEXT_FRAME_BYTES)
+    }
+
+    /// Receive and verify the initiator key-confirmation record over a reliable stream.
+    pub fn read_peer_confirmation_frame<R: Read>(&mut self, stream: &mut R) -> Result<bool, String> {
+        self.read_peer_confirmation(&read_frame(stream, MAX_NOISE_CIPHERTEXT_FRAME_BYTES)?)
     }
 
     /// Encrypt and write one length-prefixed frame to a reliable stream.
@@ -414,9 +489,13 @@ mod tests {
         assert!(!responder.read_handshake_message(&first).unwrap());
         let second = responder.write_handshake_message().unwrap();
         assert!(initiator.read_handshake_message(&second).unwrap());
-        let (initiator_transport, initiator_hash) = initiator.into_transport().unwrap();
-        let (responder_transport, responder_hash) = responder.into_transport().unwrap();
+        let (mut initiator_transport, initiator_hash) = initiator.into_transport().unwrap();
+        let (mut responder_transport, responder_hash) = responder.into_transport().unwrap();
         assert_eq!(initiator_hash, responder_hash);
+        let confirmation = initiator_transport.write_peer_confirmation().unwrap();
+        assert!(responder_transport.read_peer_confirmation(&confirmation).unwrap());
+        assert!(initiator_transport.is_mutually_confirmed());
+        assert!(responder_transport.is_mutually_confirmed());
         (initiator_transport, responder_transport)
     }
 
@@ -437,6 +516,28 @@ mod tests {
         assert_eq!(responder.decrypt(&ciphertext).unwrap(), b"replication page");
         let ack = responder.encrypt(b"durable exact ACK").unwrap();
         assert_eq!(initiator.decrypt(&ack).unwrap(), b"durable exact ACK");
+    }
+
+    #[test]
+    fn application_frames_are_blocked_until_both_peers_confirm_the_pake_psk() {
+        let (joiner_key, inviter_key, transcript) = confirmed_keys();
+        let binding = binding(transcript);
+        let mut initiator = NoiseHandshake::new(joiner_key, NoiseRole::Initiator, &binding).unwrap();
+        let mut responder = NoiseHandshake::new(inviter_key, NoiseRole::Responder, &binding).unwrap();
+        let first = initiator.write_handshake_message().unwrap();
+        responder.read_handshake_message(&first).unwrap();
+        let second = responder.write_handshake_message().unwrap();
+        initiator.read_handshake_message(&second).unwrap();
+        let (mut initiator, _) = initiator.into_transport().unwrap();
+        let (mut responder, _) = responder.into_transport().unwrap();
+        assert!(initiator.encrypt(b"premature").is_err());
+        assert!(responder.encrypt(b"premature").is_err());
+        let confirmation = initiator.write_peer_confirmation().unwrap();
+        assert!(responder.read_peer_confirmation(&confirmation).unwrap());
+        assert!(initiator.is_mutually_confirmed());
+        assert!(responder.is_mutually_confirmed());
+        let page = initiator.encrypt(b"authorized page").unwrap();
+        assert_eq!(responder.decrypt(&page).unwrap(), b"authorized page");
     }
 
     #[test]
