@@ -89,8 +89,9 @@ pub fn bind_p2p_tcp_listener_pair(
     local_node_id: &str,
 ) -> Result<P2pTcpListenerPair, String> {
     validate_discovered_peer_endpoint(local_ip, local_node_id)?;
-    let pake_listener = TcpListener::bind(SocketAddr::new(local_ip, 0))
-        .map_err(|_| "Could not bind the PAKE TCP listener to the selected LAN interface.".to_string())?;
+    let pake_listener = TcpListener::bind(SocketAddr::new(local_ip, 0)).map_err(|_| {
+        "Could not bind the PAKE TCP listener to the selected LAN interface.".to_string()
+    })?;
     let noise_listener = NoiseTcpListener::bind(SocketAddr::new(local_ip, 0))?;
     let pake_port = pake_listener
         .local_addr()

@@ -800,7 +800,11 @@ fn update_discovery_status(hwnd: Hwnd) {
                                 pake,
                                 noise
                             ),
-                            _ => format!("{} ({}) · présence seule", peer.peer_name, peer.address.ip()),
+                            _ => format!(
+                                "{} ({}) · présence seule",
+                                peer.peer_name,
+                                peer.address.ip()
+                            ),
                         })
                         .collect::<Vec<_>>();
                     if peers.len() > 5 {
