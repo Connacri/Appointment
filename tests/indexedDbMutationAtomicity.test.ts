@@ -289,3 +289,85 @@ test('purchase-order dispatch actions await order persistence before changing se
   assert.match(panel, /await markOrderDispatched\(po, 'sms'\)/);
   assert.match(panel, /await handleCopyPoMessage\(po, activeOrderPreviewMessage\)/);
 });
+
+
+test('P2P inbound cursor and exact last-page receipt commit with the event transaction', () => {
+  const apply = methodBody(
+    'public async applyReceivedP2pBatch(',
+    'public async getP2pOutboundPage(',
+  );
+  assert.match(apply, /createStrictTransaction\([\s\S]*?'p2pPeerCursors'/);
+  assert.match(apply, /seenEventIds\.has\(event\.eventId\)/);
+  assert.match(apply, /lastPage:\s*\{/);
+  assert.match(apply, /expectedCursor:\s*batch\.expectedCursor/);
+  assert.match(apply, /nextCursor:\s*batch\.nextCursor/);
+  assert.match(apply, /eventIds:\s*batch\.events\.map\(\(event\) => event\.eventId\)/);
+  assert.match(apply, /waitForTransactionCompletion\(tx, 'applyReceivedP2pBatch'\)/);
+});
+
+test('lost-ACK replay requires the exact last committed cursor range and ordered event IDs', () => {
+  const replay = methodBody(
+    'public async isP2pInboundBatchAlreadyApplied(',
+    'public async applyReceivedP2pBatch(',
+  );
+  assert.match(replay, /stored\?\.lastPage\?\.expectedCursor !== batch\.expectedCursor/);
+  assert.match(replay, /stored\?\.lastPage\?\.nextCursor !== batch\.nextCursor/);
+  assert.match(replay, /committedIds\.length !== batch\.events\.length/);
+  assert.match(replay, /committedIds\.some\(\(eventId, index\) => eventId !== batch\.events\[index\]\.eventId\)/);
+  assert.match(replay, /mergeP2pEvents\(\[stored\], \[incoming\]\)/);
+  assert.match(replay, /waitForTransactionCompletion\(tx, 'isP2pInboundBatchAlreadyApplied'\)/);
+});
+
+
+test('P2P inbound commits are fenced by signed membership and local topology inside the same transaction', () => {
+  const body = methodBody(
+    'public async applyReceivedP2pBatch(',
+    'public async resolveP2pBookingConflict(',
+  );
+  assert.match(body, /createStrictTransaction\([\s\S]*?'p2pMeta'/);
+  assert.match(body, /deviceRegistry:\$\{batch\.workspaceId\}:\$\{batch\.establishmentId\}/);
+  assert.match(body, /deviceRegistryInitialized:\$\{batch\.workspaceId\}:\$\{batch\.establishmentId\}/);
+  assert.match(body, /storedRegistry\.deploymentMode !== 'MULTI_DEVICE'/);
+  assert.match(body, /membershipState\.revision !== batch\.membershipEpoch/);
+  assert.match(body, /localMembership\.status !== 'active'/);
+  assert.match(body, /peerMembership\.status !== 'active'/);
+  assert.match(body, /peerMembershipDeviceId/);
+  assert.match(body, /localDevice\.authorization !== 'active'/);
+  assert.match(body, /peer\.authorization !== 'active'/);
+  assert.match(body, /membershipAnchors/);
+  assert.match(body, /membershipAnchor\.ownerPublicKey\.length !== 65/);
+  assert.match(body, /membershipEvaluationState/);
+  assert.match(body, /membershipRegistry/);
+  assert.match(body, /p2pMembershipKeyFingerprint\(peerMembershipSnapshot\.publicKey\)/);
+});
+
+test('P2P membership fence is scoped to the atomic inbound apply transaction', () => {
+  const apply = methodBody(
+    'public async applyReceivedP2pBatch(',
+    'public async resolveP2pBookingConflict(',
+  );
+  assert.match(apply, /const validateMembershipAndCursor = \(\): void =>/);
+  assert.match(apply, /registryRequest\.onsuccess[\s\S]*?validateMembershipAndCursor\(\)/);
+  assert.match(apply, /const cursorRequest = tx\.objectStore\('p2pPeerCursors'\)/);
+  assert.ok(apply.indexOf('validateMembershipAndCursor') < apply.indexOf('const cursorRequest'));
+  assert.match(apply, /membershipState\.revision !== batch\.membershipEpoch/);
+  assert.match(apply, /localMembershipDeviceId/);
+  assert.match(apply, /peerMembershipDeviceId/);
+});
+
+test('lost-ACK replay verification rechecks the same current membership identity', () => {
+  const replay = methodBody(
+    'public async isP2pInboundBatchAlreadyApplied(',
+    'public async applyReceivedP2pBatch(',
+  );
+  assert.match(replay, /establishmentId: string/);
+  assert.match(replay, /membershipEpoch: number/);
+  assert.match(replay, /peerPublicKeyFingerprint: string/);
+  assert.match(replay, /membershipAnchors/);
+  assert.match(replay, /membershipAnchor\.ownerPublicKey\.length !== 65/);
+  assert.match(replay, /membershipEvaluationState/);
+  assert.match(replay, /membershipRegistry/);
+  assert.match(replay, /membershipState\.revision !== batch\.membershipEpoch/);
+  assert.match(replay, /peerMembership\.status !== 'active'/);
+  assert.match(replay, /p2pMembershipKeyFingerprint\(peerMembership\.publicKey\)/);
+});

@@ -313,3 +313,24 @@ Membership event identity is scoped by workspace, establishment and event ID. Th
 This change is a schema foundation only. Transactional repository methods, trusted-anchor loading, Rust/WASM-backed evaluation and projection rebuild, atomic inbound event/equivocation/cursor application, local signed append, restart/replay tests and browser runtime tests are not implemented by schema creation. No membership or business authorization may be inferred from these stores until those paths are implemented and verified. Private signing/recovery keys, PINs, PAKE scalars and session secrets must never be persisted in IndexedDB.
 
 Production topology remains SINGLE_DEVICE. Do not enable multi-device business writes until the membership acceptance gates in [P2P_MEMBERSHIP_LEDGER.md](P2P_MEMBERSHIP_LEDGER.md) pass on every supported platform.
+
+
+### P2P inbound replay receipt and ACK recovery
+
+The IndexedDB inbound cursor row stores the exact most recently committed page receipt:
+- the previous and resulting peer cursor;
+- the ordered event-ID list for that page;
+- the durable peer cursor itself.
+
+The receipt is written in the same strict transaction as the inbound immutable events, materialized records, booking conflict state and cursor. A receiver may re-ACK a retransmitted page after a lost ACK only when the cursor range and ordered event-ID list match the last committed receipt and every stored event is byte-semantically identical under the P2P canonical JSON comparison. A subset, reordered page, altered payload, stale cursor or uncommitted event is not acknowledged. Duplicate event IDs inside one inbound page are rejected before the transaction begins.
+
+This receipt is a bounded last-page recovery marker, not a general event-history index. The sender must stop advancing its next page until it receives the prior exact ACK; this keeps the last receipt sufficient for lost-ACK recovery. Windows SQLite parity and transport-level conformance tests remain required before cross-platform production enablement.
+
+Inbound P2P page application is additionally fenced by the establishment's persisted
+`DeviceRegistry` in the same strict IndexedDB transaction. The receiver requires:
+- the registry and initialization marker to exist and match the exact workspace/building;
+- `MULTI_DEVICE` mode and the exact membership epoch negotiated by the authenticated session;
+- both the local device and remote peer to be active in that registry;
+- the remote peer's stored signing-key fingerprint to match the authenticated session.
+
+A registry change racing an inbound page therefore aborts the event/projection/cursor commit. A peer revoked or moved to a newer registry epoch cannot continue writing through a previously established session. The transport session is revalidated before each bounded page as an additional early rejection; the transactional registry check is the final inbound write fence.

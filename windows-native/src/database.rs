@@ -83,6 +83,19 @@ pub struct P2pInboundBatch<'a> {
     pub events: &'a [P2pEvent],
 }
 
+/// Inbound page authorization pinned to the locally evaluated signed-membership projection.
+/// All values are rechecked inside the same SQLite transaction as event append and cursor advance.
+#[derive(Debug, Clone, Copy)]
+pub struct AuthenticatedP2pInboundBatch<'a> {
+    pub batch: P2pInboundBatch<'a>,
+    pub establishment_id: &'a str,
+    pub local_device_id: &'a [u8],
+    pub peer_device_id: &'a [u8],
+    pub local_public_key: &'a [u8; 65],
+    pub peer_public_key: &'a [u8; 65],
+    pub membership_frontier_digest: &'a [u8; 32],
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct P2pApplyReport {
     pub appended_events: u64,
@@ -721,11 +734,40 @@ impl PmsDatabase {
         Ok(true)
     }
 
-    /// Receive a transport page atomically: append events, compute causal frontiers,
-    /// apply resolved projections, persist conflicts and advance the peer cursor.
+    /// Test-only legacy entry point. Production code must use the membership-fenced API.
+    #[cfg(test)]
     pub fn apply_received_p2p_batch(
         &mut self,
         batch: P2pInboundBatch<'_>,
+    ) -> Result<P2pApplyReport, String> {
+        self.apply_received_p2p_batch_inner(batch, None)
+    }
+
+    /// Receive an authenticated transport page atomically. Both endpoint identities,
+    /// their current active signing keys, and the evaluated membership frontier are
+    /// checked in the same SQLite transaction as event append and cursor advancement.
+    pub fn apply_authenticated_p2p_batch(
+        &mut self,
+        authenticated: AuthenticatedP2pInboundBatch<'_>,
+    ) -> Result<P2pApplyReport, String> {
+        let batch = authenticated.batch;
+        if authenticated.establishment_id.trim().is_empty()
+            || authenticated.establishment_id.len() > 256
+            || authenticated.local_device_id.is_empty()
+            || authenticated.local_device_id.len() > 256
+            || authenticated.peer_device_id.is_empty()
+            || authenticated.peer_device_id.len() > 256
+            || authenticated.local_device_id == authenticated.peer_device_id
+        {
+            return Err("invalid authenticated P2P membership identity".into());
+        }
+        self.apply_received_p2p_batch_inner(batch, Some(authenticated))
+    }
+
+    fn apply_received_p2p_batch_inner(
+        &mut self,
+        batch: P2pInboundBatch<'_>,
+        authenticated: Option<AuthenticatedP2pInboundBatch<'_>>,
     ) -> Result<P2pApplyReport, String> {
         if batch.workspace_id.trim().is_empty()
             || batch.peer_id.trim().is_empty()
@@ -763,6 +805,60 @@ impl PmsDatabase {
 
         let tx = self.connection.transaction().map_err(|e| e.to_string())?;
         ensure_workspace_exists(&tx, batch.workspace_id)?;
+        if let Some(auth) = authenticated {
+            let has_trusted_anchor: bool = tx
+                .query_row(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM membership_anchors
+                       WHERE workspace_id=?1 AND establishment_id=?2
+                     )",
+                    params![batch.workspace_id, auth.establishment_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if !has_trusted_anchor {
+                return Err(
+                    "P2P membership trust anchor is missing; refusing inbound apply".into(),
+                );
+            }
+            let stored_frontier: Option<Vec<u8>> = tx
+                .query_row(
+                    "SELECT frontier_digest FROM membership_evaluation_state
+                     WHERE workspace_id=?1 AND establishment_id=?2",
+                    params![batch.workspace_id, auth.establishment_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|error| error.to_string())?;
+            if stored_frontier.as_deref() != Some(auth.membership_frontier_digest.as_slice()) {
+                return Err("P2P membership frontier changed; refusing inbound apply".into());
+            }
+
+            let endpoint_is_active =
+                |device_id: &[u8], public_key: &[u8; 65]| -> Result<bool, String> {
+                    let stored: Option<(Vec<u8>, String)> = tx
+                        .query_row(
+                            "SELECT public_key,status FROM membership_registry
+                             WHERE workspace_id=?1 AND establishment_id=?2 AND device_id=?3",
+                            params![batch.workspace_id, auth.establishment_id, device_id],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .optional()
+                        .map_err(|error| error.to_string())?;
+                    Ok(matches!(stored, Some((key, status))
+                        if status == "active" && key.as_slice() == public_key.as_slice()))
+                };
+            if !endpoint_is_active(auth.local_device_id, auth.local_public_key)?
+                || !endpoint_is_active(auth.peer_device_id, auth.peer_public_key)?
+            {
+                return Err(
+                    "P2P endpoint is not an active member with the pinned signing key".into(),
+                );
+            }
+        } else if !cfg!(test) {
+            return Err("unauthenticated P2P inbound apply is disabled".into());
+        }
+
         let persisted_cursor: Option<i64> = tx
             .query_row(
                 "SELECT cursor FROM p2p_peer_cursors WHERE workspace_id=?1 AND peer_id=?2",
@@ -2893,6 +2989,215 @@ mod tests {
         value.start_date = "2026-11-21".into();
         value.end_date = "2026-11-24".into();
         value
+    }
+
+    fn seed_authenticated_membership(
+        db: &PmsDatabase,
+        local_key: &[u8; 65],
+        peer_key: &[u8; 65],
+        frontier: &[u8; 32],
+    ) {
+        db.connection
+            .execute(
+                "INSERT INTO membership_anchors(
+                   workspace_id,establishment_id,owner_device_id,owner_public_key,anchor_source
+                 ) VALUES ('w-1','hotel',?1,?2,'local_creation')",
+                params![b"local-device".as_slice(), local_key.as_slice()],
+            )
+            .unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO membership_registry(
+                   workspace_id,establishment_id,device_id,public_key,role,capabilities,status,
+                   admission_event_id,revocation_event_id
+                 ) VALUES
+                   ('w-1','hotel',?1,?2,0,0,'active',?3,NULL),
+                   ('w-1','hotel',?4,?5,0,0,'active',?6,NULL)",
+                params![
+                    b"local-device".as_slice(),
+                    local_key.as_slice(),
+                    [1u8; 32].as_slice(),
+                    b"node-b".as_slice(),
+                    peer_key.as_slice(),
+                    [2u8; 32].as_slice()
+                ],
+            )
+            .unwrap();
+        db.connection
+            .execute(
+                "INSERT INTO membership_evaluation_state(
+                   workspace_id,establishment_id,frontier_digest,recovery_public_key
+                 ) VALUES ('w-1','hotel',?1,NULL)",
+                params![frontier.as_slice()],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn authenticated_inbound_page_requires_both_active_membership_keys_and_frontier() {
+        let mut db = database();
+        let local_key = [3u8; 65];
+        let peer_key = [4u8; 65];
+        let frontier = [5u8; 32];
+        seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
+        let event = remote_event(
+            "node-b",
+            1,
+            &[("node-b", 1)],
+            "booking",
+            "secure-booking",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("secure-booking")).unwrap()),
+        );
+        let result = db
+            .apply_authenticated_p2p_batch(AuthenticatedP2pInboundBatch {
+                batch: P2pInboundBatch {
+                    workspace_id: "w-1",
+                    peer_id: "node-b",
+                    expected_cursor: 0,
+                    next_cursor: 1,
+                    events: std::slice::from_ref(&event),
+                },
+                establishment_id: "hotel",
+                local_device_id: b"local-device",
+                peer_device_id: b"node-b",
+                local_public_key: &local_key,
+                peer_public_key: &peer_key,
+                membership_frontier_digest: &frontier,
+            })
+            .unwrap();
+        assert_eq!(result.appended_events, 1);
+        let cursor: i64 = db
+            .connection
+            .query_row(
+                "SELECT cursor FROM p2p_peer_cursors WHERE workspace_id='w-1' AND peer_id='node-b'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cursor, 1);
+    }
+
+    #[test]
+    fn authenticated_inbound_page_rejects_revoked_peer_and_changed_frontier_atomically() {
+        let mut db = database();
+        let local_key = [6u8; 65];
+        let peer_key = [7u8; 65];
+        let frontier = [8u8; 32];
+        seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
+        db.connection
+            .execute(
+                "UPDATE membership_registry SET status='revoked'
+                 WHERE workspace_id='w-1' AND establishment_id='hotel' AND device_id=?1",
+                params![b"node-b".as_slice()],
+            )
+            .unwrap();
+        let event = remote_event(
+            "node-b",
+            1,
+            &[("node-b", 1)],
+            "booking",
+            "revoked-booking",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("revoked-booking")).unwrap()),
+        );
+        let result = db.apply_authenticated_p2p_batch(AuthenticatedP2pInboundBatch {
+            batch: P2pInboundBatch {
+                workspace_id: "w-1",
+                peer_id: "node-b",
+                expected_cursor: 0,
+                next_cursor: 1,
+                events: std::slice::from_ref(&event),
+            },
+            establishment_id: "hotel",
+            local_device_id: b"local-device",
+            peer_device_id: b"node-b",
+            local_public_key: &local_key,
+            peer_public_key: &peer_key,
+            membership_frontier_digest: &frontier,
+        });
+        assert!(result.unwrap_err().contains("active member"));
+        let event_count: i64 = db
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM p2p_events WHERE workspace_id='w-1' AND event_id='node-b:1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(event_count, 0);
+        let cursor_exists: bool = db.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM p2p_peer_cursors WHERE workspace_id='w-1' AND peer_id='node-b')",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert!(!cursor_exists);
+    }
+
+    #[test]
+    fn authenticated_inbound_page_rejects_key_or_frontier_substitution_atomically() {
+        let local_key = [9u8; 65];
+        let peer_key = [10u8; 65];
+        let frontier = [11u8; 32];
+        let wrong_local_key = [12u8; 65];
+        let wrong_peer_key = [13u8; 65];
+        let wrong_frontier = [14u8; 32];
+
+        for (local_pin, peer_pin, frontier_pin) in [
+            (&wrong_local_key, &peer_key, &frontier),
+            (&local_key, &wrong_peer_key, &frontier),
+            (&local_key, &peer_key, &wrong_frontier),
+        ] {
+            let mut db = database();
+            seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
+            let event = remote_event(
+                "node-b",
+                1,
+                &[("node-b", 1)],
+                "booking",
+                "substituted-booking",
+                P2pOperation::Upsert,
+                Some(serde_json::to_value(booking("substituted-booking")).unwrap()),
+            );
+            let result = db.apply_authenticated_p2p_batch(AuthenticatedP2pInboundBatch {
+                batch: P2pInboundBatch {
+                    workspace_id: "w-1",
+                    peer_id: "node-b",
+                    expected_cursor: 0,
+                    next_cursor: 1,
+                    events: std::slice::from_ref(&event),
+                },
+                establishment_id: "hotel",
+                local_device_id: b"local-device",
+                peer_device_id: b"node-b",
+                local_public_key: local_pin,
+                peer_public_key: peer_pin,
+                membership_frontier_digest: frontier_pin,
+            });
+            assert!(result.is_err());
+
+            let event_count: i64 = db
+                .connection
+                .query_row(
+                    "SELECT COUNT(*) FROM p2p_events
+                     WHERE workspace_id='w-1' AND event_id='node-b:1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(event_count, 0);
+            let cursor_exists: bool = db
+                .connection
+                .query_row(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM p2p_peer_cursors
+                       WHERE workspace_id='w-1' AND peer_id='node-b'
+                     )",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!cursor_exists);
+        }
     }
 
     #[test]
