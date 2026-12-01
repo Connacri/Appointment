@@ -43,7 +43,7 @@ export interface PakeCorePlugin {
   startNoiseHandshake(options: {
     sessionKeyHandle: string;
     role: 'initiator' | 'responder';
-    /** Base64-encoded canonical APPNSV01 membership and PAKE transcript binding. */
+    /** Base64-encoded canonical APPNSV02 membership and PAKE transcript binding. */
     binding: string;
   }): Promise<{ noiseHandshakeHandle: string }>;
 

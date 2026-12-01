@@ -60,3 +60,12 @@ Snow 0.10.0 currently resolves curve25519-dalek 4.1.3 for its X25519 Diffie-Hell
 - `NoiseHandshake` retains the exact binding used as the Noise prologue. `NoiseTcpConnection` retains that binding and the local Noise role. Android JNI exposes readback from the live connection handle; JavaScript does not reconstruct it from caller-supplied metadata.
 - Windows PAKE enrollment now consumes the confirmed session key directly into the shared TCP Noise adapter. Its regression test performs a localhost TCP handshake, mutual key confirmation and a multi-frame application-message round trip.
 - This still does not implement durable pairwise credential storage. The PAKE session key is single-use; reconnecting after a TCP disconnect requires a fresh PAKE exchange until platform secure-storage wrapping is implemented. Production topology remains `SINGLE_DEVICE`.
+
+
+## 2026-12-01 — Noise replication RPC transport (Android bridge)
+
+- Added a bounded JSON RPC layer over the existing native Noise TCP application-message API. It covers outbound/inbound pages, durable page ACKs, contiguous frontiers, exact repair-range reads/applies and repair ACK verification.
+- The PAKE joiner (Noise initiator) is the sole RPC client; the inviter (Noise responder) serves requests. Requests are strictly sequential with monotonic per-channel IDs. This is intentional: the current native connection handle exposes one mutable TCP stream operation at a time and does not yet provide split concurrent read/write halves. Do not run two replication initiators on one connection.
+- Every inbound RPC re-reads the live APPNSV02 binding, checks the local database node ID against the bound node identity, and re-evaluates signed membership before accessing the repository. Event scope, page cursors, repair ranges and exact event-ID ACKs are checked before responding.
+- The Android adapter uses opaque native connection handles; Noise keys remain in Rust. The in-memory transport tests cover the RPC operations and role constraints but do not prove Android↔Windows physical interoperability.
+- Remaining: Windows native must implement the same RPC wire contract and database dispatch; Android native socket blocking/timeout lifecycle requires device validation; connection teardown/reconnect and physical fault-injection remain open. Production topology remains `SINGLE_DEVICE`.
