@@ -96,6 +96,14 @@ pub struct AuthenticatedP2pInboundBatch<'a> {
     pub membership_frontier_digest: &'a [u8; 32],
 }
 
+/// Exact origin-sequence interval for an authenticated anti-entropy repair.
+#[derive(Debug, Clone, Copy)]
+pub struct P2pRepairRange<'a> {
+    pub node_id: &'a str,
+    pub from_sequence: u64,
+    pub to_sequence: u64,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct P2pApplyReport {
     pub appended_events: u64,
@@ -740,7 +748,7 @@ impl PmsDatabase {
         &mut self,
         batch: P2pInboundBatch<'_>,
     ) -> Result<P2pApplyReport, String> {
-        self.apply_received_p2p_batch_inner(batch, None)
+        self.apply_received_p2p_batch_inner(batch, None, None)
     }
 
     /// Receive an authenticated transport page atomically. Both endpoint identities,
@@ -761,28 +769,72 @@ impl PmsDatabase {
         {
             return Err("invalid authenticated P2P membership identity".into());
         }
-        self.apply_received_p2p_batch_inner(batch, Some(authenticated))
+        self.apply_received_p2p_batch_inner(batch, Some(authenticated), None)
+    }
+
+    /// Apply an authenticated anti-entropy range through the same strict SQLite
+    /// transaction as an ordinary inbound page, without changing the page cursor.
+    pub fn apply_authenticated_p2p_repair_range(
+        &mut self,
+        authenticated: AuthenticatedP2pInboundBatch<'_>,
+        range: P2pRepairRange<'_>,
+    ) -> Result<P2pApplyReport, String> {
+        let batch = authenticated.batch;
+        if authenticated.establishment_id.trim().is_empty()
+            || authenticated.establishment_id.len() > 256
+            || authenticated.local_device_id.is_empty()
+            || authenticated.local_device_id.len() > 256
+            || authenticated.peer_device_id.is_empty()
+            || authenticated.peer_device_id.len() > 256
+            || authenticated.local_device_id == authenticated.peer_device_id
+        {
+            return Err("invalid authenticated P2P membership identity".into());
+        }
+        let range_len = range
+            .to_sequence
+            .checked_sub(range.from_sequence)
+            .and_then(|distance| distance.checked_add(1));
+        if range.node_id.trim().is_empty()
+            || range.node_id.len() > 128
+            || range.node_id != batch.peer_id
+            || range.from_sequence == 0
+            || range_len != Some(batch.events.len() as u64)
+            || batch.events.is_empty()
+            || batch.events.len() > 500
+            || batch.expected_cursor < 0
+            || batch.expected_cursor != batch.next_cursor
+        {
+            return Err("invalid authenticated P2P repair range or cursor isolation".into());
+        }
+        self.apply_received_p2p_batch_inner(batch, Some(authenticated), Some(range))
     }
 
     fn apply_received_p2p_batch_inner(
         &mut self,
         batch: P2pInboundBatch<'_>,
         authenticated: Option<AuthenticatedP2pInboundBatch<'_>>,
+        repair_range: Option<P2pRepairRange<'_>>,
     ) -> Result<P2pApplyReport, String> {
         if batch.workspace_id.trim().is_empty()
             || batch.peer_id.trim().is_empty()
             || batch.expected_cursor < 0
-            || batch.next_cursor < batch.expected_cursor
             || batch.events.len() > 500
-            // Never advance a durable peer cursor for an empty page: doing so can
+            || (repair_range.is_some() && authenticated.is_none())
+            || (repair_range.is_some() && batch.next_cursor != batch.expected_cursor)
+            || (repair_range.is_none() && batch.next_cursor < batch.expected_cursor)
+            // Never advance a durable peer cursor for an empty ordinary page: doing so can
             // permanently skip events if a transport returns an incomplete page.
-            || (batch.events.is_empty() && batch.next_cursor != batch.expected_cursor)
-            || (!batch.events.is_empty() && batch.next_cursor == batch.expected_cursor)
+            || (repair_range.is_none()
+                && batch.events.is_empty()
+                && batch.next_cursor != batch.expected_cursor)
+            || (repair_range.is_none()
+                && !batch.events.is_empty()
+                && batch.next_cursor == batch.expected_cursor)
         {
             return Err("invalid P2P inbound batch identity, cursor range or page size".into());
         }
         let mut batch_bytes = 0usize;
-        for event in batch.events {
+        for (index, event) in batch.events.iter().enumerate() {
             if event.workspace_id != batch.workspace_id {
                 return Err("P2P inbound batch contains an event from another workspace".into());
             }
@@ -791,6 +843,14 @@ impl PmsDatabase {
                     "P2P peer may only submit events authored by its authenticated node identity"
                         .into(),
                 );
+            }
+            if let Some(range) = repair_range {
+                let expected_sequence = range.from_sequence.checked_add(index as u64);
+                if event.node_id != range.node_id || expected_sequence != Some(event.sequence) {
+                    return Err(
+                        "P2P repair range contains an out-of-order or out-of-scope event".into(),
+                    );
+                }
             }
             event.validate().map_err(str::to_string)?;
             let event_bytes = serde_json::to_vec(event).map_err(|e| e.to_string())?.len();
@@ -1021,14 +1081,16 @@ impl PmsDatabase {
         )?;
         apply_booking_conflict_resolutions_in_transaction(&tx, batch.workspace_id)?;
 
-        tx.execute(
-            "INSERT INTO p2p_peer_cursors(workspace_id,peer_id,cursor)
-             VALUES (?1,?2,?3)
-             ON CONFLICT(workspace_id,peer_id) DO UPDATE SET
-               cursor=excluded.cursor, updated_at=CURRENT_TIMESTAMP",
-            params![batch.workspace_id, batch.peer_id, batch.next_cursor],
-        )
-        .map_err(|e| e.to_string())?;
+        if repair_range.is_none() {
+            tx.execute(
+                "INSERT INTO p2p_peer_cursors(workspace_id,peer_id,cursor)
+                 VALUES (?1,?2,?3)
+                 ON CONFLICT(workspace_id,peer_id) DO UPDATE SET
+                   cursor=excluded.cursor, updated_at=CURRENT_TIMESTAMP",
+                params![batch.workspace_id, batch.peer_id, batch.next_cursor],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(report)
     }
@@ -3076,6 +3138,198 @@ mod tests {
             )
             .unwrap();
         assert_eq!(cursor, 1);
+    }
+
+    #[test]
+    fn authenticated_repair_range_applies_events_without_moving_page_cursor() {
+        let mut db = database();
+        let local_key = [21u8; 65];
+        let peer_key = [22u8; 65];
+        let frontier = [23u8; 32];
+        seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
+        db.connection
+            .execute(
+                "INSERT INTO p2p_peer_cursors(workspace_id,peer_id,cursor)
+                 VALUES ('w-1','node-b',7)",
+                [],
+            )
+            .unwrap();
+
+        let first = remote_event(
+            "node-b",
+            1,
+            &[("node-b", 1)],
+            "booking",
+            "repair-booking-a",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("repair-booking-a")).unwrap()),
+        );
+        let second = remote_event(
+            "node-b",
+            2,
+            &[("node-b", 2)],
+            "booking",
+            "repair-booking-b",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("repair-booking-b")).unwrap()),
+        );
+        let events = [first, second];
+        let authenticated = AuthenticatedP2pInboundBatch {
+            batch: P2pInboundBatch {
+                workspace_id: "w-1",
+                peer_id: "node-b",
+                expected_cursor: 7,
+                next_cursor: 7,
+                events: &events,
+            },
+            establishment_id: "hotel",
+            local_device_id: b"local-device",
+            peer_device_id: b"node-b",
+            local_public_key: &local_key,
+            peer_public_key: &peer_key,
+            membership_frontier_digest: &frontier,
+        };
+        let range = P2pRepairRange {
+            node_id: "node-b",
+            from_sequence: 1,
+            to_sequence: 2,
+        };
+
+        let report = db
+            .apply_authenticated_p2p_repair_range(authenticated, range)
+            .unwrap();
+        assert_eq!(report.appended_events, 2);
+        assert_eq!(report.applied_records, 2);
+        assert!(db.get_booking("w-1", "repair-booking-a").unwrap().is_some());
+        assert!(db.get_booking("w-1", "repair-booking-b").unwrap().is_some());
+        let cursor: i64 = db
+            .connection
+            .query_row(
+                "SELECT cursor FROM p2p_peer_cursors
+                 WHERE workspace_id='w-1' AND peer_id='node-b'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cursor, 7);
+
+        let replay = db
+            .apply_authenticated_p2p_repair_range(authenticated, range)
+            .unwrap();
+        assert_eq!(replay.appended_events, 0);
+        assert_eq!(db.p2p_event_count("w-1").unwrap(), 2);
+        let cursor_after_replay: i64 = db
+            .connection
+            .query_row(
+                "SELECT cursor FROM p2p_peer_cursors
+                 WHERE workspace_id='w-1' AND peer_id='node-b'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cursor_after_replay, 7);
+    }
+
+    #[test]
+    fn authenticated_repair_range_rejects_sequence_gaps_before_writing() {
+        let mut db = database();
+        let local_key = [24u8; 65];
+        let peer_key = [25u8; 65];
+        let frontier = [26u8; 32];
+        seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
+        let first = remote_event(
+            "node-b",
+            1,
+            &[("node-b", 1)],
+            "booking",
+            "repair-gap-a",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("repair-gap-a")).unwrap()),
+        );
+        let second = remote_event(
+            "node-b",
+            3,
+            &[("node-b", 3)],
+            "booking",
+            "repair-gap-b",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("repair-gap-b")).unwrap()),
+        );
+        let events = [first, second];
+        let result = db.apply_authenticated_p2p_repair_range(
+            AuthenticatedP2pInboundBatch {
+                batch: P2pInboundBatch {
+                    workspace_id: "w-1",
+                    peer_id: "node-b",
+                    expected_cursor: 0,
+                    next_cursor: 0,
+                    events: &events,
+                },
+                establishment_id: "hotel",
+                local_device_id: b"local-device",
+                peer_device_id: b"node-b",
+                local_public_key: &local_key,
+                peer_public_key: &peer_key,
+                membership_frontier_digest: &frontier,
+            },
+            P2pRepairRange {
+                node_id: "node-b",
+                from_sequence: 1,
+                to_sequence: 2,
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(db.p2p_event_count("w-1").unwrap(), 0);
+        assert!(db.get_booking("w-1", "repair-gap-a").unwrap().is_none());
+    }
+
+    #[test]
+    fn authenticated_repair_range_rejects_revoked_peer_atomically() {
+        let mut db = database();
+        let local_key = [27u8; 65];
+        let peer_key = [28u8; 65];
+        let frontier = [29u8; 32];
+        seed_authenticated_membership(&db, &local_key, &peer_key, &frontier);
+        db.connection
+            .execute(
+                "UPDATE membership_registry SET status='revoked'
+                 WHERE workspace_id='w-1' AND establishment_id='hotel' AND device_id=?1",
+                params![b"node-b".as_slice()],
+            )
+            .unwrap();
+        let event = remote_event(
+            "node-b",
+            1,
+            &[("node-b", 1)],
+            "booking",
+            "repair-revoked",
+            P2pOperation::Upsert,
+            Some(serde_json::to_value(booking("repair-revoked")).unwrap()),
+        );
+        let result = db.apply_authenticated_p2p_repair_range(
+            AuthenticatedP2pInboundBatch {
+                batch: P2pInboundBatch {
+                    workspace_id: "w-1",
+                    peer_id: "node-b",
+                    expected_cursor: 0,
+                    next_cursor: 0,
+                    events: std::slice::from_ref(&event),
+                },
+                establishment_id: "hotel",
+                local_device_id: b"local-device",
+                peer_device_id: b"node-b",
+                local_public_key: &local_key,
+                peer_public_key: &peer_key,
+                membership_frontier_digest: &frontier,
+            },
+            P2pRepairRange {
+                node_id: "node-b",
+                from_sequence: 1,
+                to_sequence: 1,
+            },
+        );
+        assert!(result.unwrap_err().contains("active member"));
+        assert_eq!(db.p2p_event_count("w-1").unwrap(), 0);
     }
 
     #[test]
