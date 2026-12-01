@@ -1325,7 +1325,6 @@ class IndexedDbStore {
   }
 
   /**
-  /**
    * Return the contiguous prefix of events actually stored for one origin.
    * Do not use p2pClock here: an event may advertise causal knowledge of a
    * predecessor that has not arrived locally yet.
@@ -1431,6 +1430,7 @@ class IndexedDbStore {
     return events;
   }
 
+  /**
    * Verify a page whose ACK may have been lost after local commit. The durable
    * cursor and every immutable event must match; no cursor is advanced here.
    */
