@@ -65,7 +65,8 @@ pub struct NoiseSessionBinding {
 
 fn identity_bytes(value: &str) -> Result<&[u8], String> {
     let bytes = value.as_bytes();
-    if value.trim().is_empty() || value.trim() != value || bytes.is_empty() || bytes.len() > MAX_ID {
+    if value.trim().is_empty() || value.trim() != value || bytes.is_empty() || bytes.len() > MAX_ID
+    {
         return Err("Noise binding contains an empty, non-canonical or oversized identity.".into());
     }
     Ok(bytes)
@@ -250,7 +251,11 @@ impl NoiseHandshake {
             NoiseRole::Responder => builder.build_responder(),
         }
         .map_err(|_| "Could not initialize the Noise handshake.".to_string())?;
-        Ok(Self { state, role, binding: binding.clone() })
+        Ok(Self {
+            state,
+            role,
+            binding: binding.clone(),
+        })
     }
 
     /// Return the role bound to this handshake.
