@@ -19,6 +19,11 @@ fn configure_stream(stream: &TcpStream, timeout: Duration) -> Result<(), String>
     if timeout.is_zero() || timeout > MAX_PAKE_IO_TIMEOUT {
         return Err("PAKE TCP timeout must be between 1 ms and 30 seconds.".into());
     }
+    // Accepted sockets can inherit nonblocking mode from the listener on
+    // Windows. Reset it before using read_exact/write_all with socket timeouts.
+    stream
+        .set_nonblocking(false)
+        .map_err(|_| "Could not configure PAKE TCP blocking mode.".to_string())?;
     stream
         .set_read_timeout(Some(timeout))
         .map_err(|_| "Could not configure PAKE TCP read timeout.".to_string())?;
