@@ -753,7 +753,10 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReadNoiseHand
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
         let finished = match registry.get_mut(&handshake_handle) {
-            Some(NativeHandle::NoiseHandshake { handshake, expires_at }) => {
+            Some(NativeHandle::NoiseHandshake {
+                handshake,
+                expires_at,
+            }) => {
                 *expires_at = native_handle_expiry();
                 handshake
                     .read_handshake_message(&message)
@@ -843,7 +846,10 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseDecrypt<
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
         let plaintext = match registry.get_mut(&transport_handle) {
-            Some(NativeHandle::NoiseTransport { transport, expires_at }) => {
+            Some(NativeHandle::NoiseTransport {
+                transport,
+                expires_at,
+            }) => {
                 *expires_at = native_handle_expiry();
                 transport
                     .decrypt(&ciphertext)
@@ -856,9 +862,10 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseDecrypt<
     })
 }
 
-
 #[no_mangle]
-pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseWritePeerConfirmation<'local>(
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseWritePeerConfirmation<
+    'local,
+>(
     unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     transport_handle: i64,
@@ -867,9 +874,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseWritePee
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
         let ciphertext = match registry.get_mut(&transport_handle) {
-            Some(NativeHandle::NoiseTransport { transport, expires_at }) => {
+            Some(NativeHandle::NoiseTransport {
+                transport,
+                expires_at,
+            }) => {
                 *expires_at = native_handle_expiry();
-                transport.write_peer_confirmation()
+                transport
+                    .write_peer_confirmation()
                     .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
             }
             Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),
@@ -880,7 +891,9 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseWritePee
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReadPeerConfirmation<'local>(
+pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReadPeerConfirmation<
+    'local,
+>(
     unowned_env: EnvUnowned<'local>,
     _class: JClass<'local>,
     transport_handle: i64,
@@ -892,9 +905,13 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReadPeer
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
         let confirmed = match registry.get_mut(&transport_handle) {
-            Some(NativeHandle::NoiseTransport { transport, expires_at }) => {
+            Some(NativeHandle::NoiseTransport {
+                transport,
+                expires_at,
+            }) => {
                 *expires_at = native_handle_expiry();
-                transport.read_peer_confirmation(&ciphertext)
+                transport
+                    .read_peer_confirmation(&ciphertext)
                     .map_err(|_| map_bridge_error(env, BridgeError::Noise))?
             }
             Some(_) => return Err(map_bridge_error(env, BridgeError::WrongHandleType)),

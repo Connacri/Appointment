@@ -630,7 +630,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn windows_pake_session_key_is_consumed_directly_into_noise_handshake() {
         let pin = b"0123456789";
@@ -693,7 +692,9 @@ mod tests {
         let (mut initiator_transport, _) = initiator.into_transport().unwrap();
         let (mut responder_transport, _) = responder.into_transport().unwrap();
         let confirmation = initiator_transport.write_peer_confirmation().unwrap();
-        assert!(responder_transport.read_peer_confirmation(&confirmation).unwrap());
+        assert!(responder_transport
+            .read_peer_confirmation(&confirmation)
+            .unwrap());
         assert!(initiator_transport.is_mutually_confirmed());
         assert!(responder_transport.is_mutually_confirmed());
         assert!(joiner

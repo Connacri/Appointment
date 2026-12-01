@@ -17,7 +17,7 @@ const wasmFile = path.join(
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: root,
-    stdio: 'inherit',
+    stdio: options.stdio ?? 'inherit',
     env: options.env ? { ...process.env, ...options.env } : process.env,
   });
 
@@ -39,6 +39,16 @@ if (version.error || version.status !== 0 || !version.stdout.includes('0.2.130')
     'wasm-bindgen CLI 0.2.130 is required. Install it with: cargo install wasm-bindgen-cli --locked --version 0.2.130',
   );
 }
+
+// Resolve the workspace lockfile before the locked membership-WASM build.
+// appointment-pake-core is another workspace member and may add transport dependencies.
+run('cargo', [
+  'metadata',
+  '--manifest-path',
+  'pake-core/Cargo.toml',
+  '--format-version',
+  '1',
+], { stdio: 'ignore' });
 
 run('cargo', [
   'build',
