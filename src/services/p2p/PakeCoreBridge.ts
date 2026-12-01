@@ -40,6 +40,36 @@ export interface PakeCorePlugin {
 
   cancelInvite(options: { inviteHandle: string }): Promise<void>;
   releaseHandle(options: { handle: string }): Promise<void>;
+  startNoiseHandshake(options: {
+    sessionKeyHandle: string;
+    role: 'initiator' | 'responder';
+    /** Base64-encoded canonical APPNSV01 membership and PAKE transcript binding. */
+    binding: string;
+  }): Promise<{ noiseHandshakeHandle: string }>;
+
+  writeNoiseHandshake(options: {
+    handshakeHandle: string;
+  }): Promise<{ message: string }>;
+
+  readNoiseHandshake(options: {
+    handshakeHandle: string;
+    message: string;
+  }): Promise<{ handshakeFinished: boolean }>;
+
+  finishNoiseHandshake(options: {
+    handshakeHandle: string;
+  }): Promise<{ noiseTransportHandle: string; handshakeHash: string }>;
+
+  encryptNoiseFrame(options: {
+    transportHandle: string;
+    plaintext: string;
+  }): Promise<{ ciphertext: string }>;
+
+  decryptNoiseFrame(options: {
+    transportHandle: string;
+    ciphertext: string;
+  }): Promise<{ plaintext: string }>;
+
 }
 
 /**

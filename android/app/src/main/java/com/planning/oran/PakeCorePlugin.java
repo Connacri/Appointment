@@ -22,6 +22,10 @@ public final class PakeCorePlugin extends Plugin {
     private static final int MAX_IDENTITY_BYTES = 256;
     private static final int MAX_BINDING_CONTEXT_BYTES = 4096;
     private static final int MAX_CONTEXT_WIRE_BYTES = 4658;
+    private static final int MAX_NOISE_BINDING_BYTES = 1200;
+    private static final int MAX_NOISE_HANDSHAKE_BYTES = 1024;
+    private static final int MAX_NOISE_PLAINTEXT_BYTES = 60 * 1024;
+    private static final int MAX_NOISE_CIPHERTEXT_BYTES = MAX_NOISE_PLAINTEXT_BYTES + 16;
 
     private static String requiredString(PluginCall call, String key) {
         String value = call.getString(key);
@@ -50,6 +54,17 @@ public final class PakeCorePlugin extends Plugin {
         if (decoded.length != expectedBytes) {
             Arrays.fill(decoded, (byte) 0);
             throw new IllegalArgumentException(key + " has an invalid decoded length");
+        }
+        return decoded;
+    }
+
+
+    private static byte[] decodeBase64Canonical(PluginCall call, String key, int maximumDecodedBytes) {
+        String encoded = requiredString(call, key);
+        byte[] decoded = decodeBase64(call, key, maximumDecodedBytes);
+        if (!encodeBase64(decoded).equals(encoded)) {
+            Arrays.fill(decoded, (byte) 0);
+            throw new IllegalArgumentException(key + " is not canonical Base64");
         }
         return decoded;
     }
@@ -316,4 +331,125 @@ public final class PakeCorePlugin extends Plugin {
             reject(call, "PAKE handle release failed", error);
         }
     }
+    @PluginMethod
+    public void startNoiseHandshake(PluginCall call) {
+        byte[] binding = null;
+        try {
+            long sessionKeyHandle = parseHandle(call, "sessionKeyHandle");
+            String role = requiredString(call, "role");
+            final int roleCode;
+            if ("initiator".equals(role)) roleCode = 0;
+            else if ("responder".equals(role)) roleCode = 1;
+            else throw new IllegalArgumentException("role must be initiator or responder");
+            binding = decodeBase64Canonical(call, "binding", MAX_NOISE_BINDING_BYTES);
+            byte[] response = PakeCoreNative.nativeStartNoiseHandshake(sessionKeyHandle, roleCode, binding);
+            ByteBuffer frame = requireFrame(response, HANDLE_BYTES, HANDLE_BYTES, "Noise handshake handle");
+            JSObject result = new JSObject();
+            result.put("noiseHandshakeHandle", readHandle(frame));
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise handshake initialization failed", error);
+        } finally {
+            if (binding != null) Arrays.fill(binding, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void writeNoiseHandshake(PluginCall call) {
+        try {
+            byte[] message = PakeCoreNative.nativeWriteNoiseHandshake(parseHandle(call, "handshakeHandle"));
+            if (message == null || message.length == 0 || message.length > MAX_NOISE_HANDSHAKE_BYTES) {
+                throw new IllegalStateException("Native Noise returned an invalid handshake message");
+            }
+            JSObject result = new JSObject();
+            result.put("message", encodeBase64(message));
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise handshake write failed", error);
+        }
+    }
+
+    @PluginMethod
+    public void readNoiseHandshake(PluginCall call) {
+        byte[] message = null;
+        try {
+            message = decodeBase64Canonical(call, "message", MAX_NOISE_HANDSHAKE_BYTES);
+            byte[] response = PakeCoreNative.nativeReadNoiseHandshake(
+                parseHandle(call, "handshakeHandle"), message
+            );
+            ByteBuffer frame = requireFrame(response, 1, 1, "Noise handshake status");
+            int finished = Byte.toUnsignedInt(frame.get());
+            if (finished > 1) throw new IllegalStateException("Native Noise returned an invalid handshake status");
+            JSObject result = new JSObject();
+            result.put("handshakeFinished", finished == 1);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise handshake read failed", error);
+        } finally {
+            if (message != null) Arrays.fill(message, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void finishNoiseHandshake(PluginCall call) {
+        try {
+            byte[] response = PakeCoreNative.nativeFinishNoiseHandshake(parseHandle(call, "handshakeHandle"));
+            ByteBuffer frame = requireFrame(response, HANDLE_BYTES + CONFIRMATION_BYTES,
+                HANDLE_BYTES + CONFIRMATION_BYTES, "Noise transport handle");
+            String transportHandle = readHandle(frame);
+            byte[] handshakeHash = new byte[CONFIRMATION_BYTES];
+            frame.get(handshakeHash);
+            JSObject result = new JSObject();
+            result.put("noiseTransportHandle", transportHandle);
+            result.put("handshakeHash", encodeBase64(handshakeHash));
+            Arrays.fill(handshakeHash, (byte) 0);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise transport activation failed", error);
+        }
+    }
+
+    @PluginMethod
+    public void encryptNoiseFrame(PluginCall call) {
+        byte[] plaintext = null;
+        try {
+            plaintext = decodeBase64Canonical(call, "plaintext", MAX_NOISE_PLAINTEXT_BYTES);
+            byte[] ciphertext = PakeCoreNative.nativeNoiseEncrypt(
+                parseHandle(call, "transportHandle"), plaintext
+            );
+            if (ciphertext == null || ciphertext.length <= 16 || ciphertext.length > MAX_NOISE_CIPHERTEXT_BYTES) {
+                throw new IllegalStateException("Native Noise returned an invalid ciphertext frame");
+            }
+            JSObject result = new JSObject();
+            result.put("ciphertext", encodeBase64(ciphertext));
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise frame encryption failed", error);
+        } finally {
+            if (plaintext != null) Arrays.fill(plaintext, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void decryptNoiseFrame(PluginCall call) {
+        byte[] ciphertext = null;
+        try {
+            ciphertext = decodeBase64Canonical(call, "ciphertext", MAX_NOISE_CIPHERTEXT_BYTES);
+            byte[] plaintext = PakeCoreNative.nativeNoiseDecrypt(
+                parseHandle(call, "transportHandle"), ciphertext
+            );
+            if (plaintext == null || plaintext.length == 0 || plaintext.length > MAX_NOISE_PLAINTEXT_BYTES) {
+                throw new IllegalStateException("Native Noise returned an invalid plaintext frame");
+            }
+            JSObject result = new JSObject();
+            result.put("plaintext", encodeBase64(plaintext));
+            Arrays.fill(plaintext, (byte) 0);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise frame decryption failed", error);
+        } finally {
+            if (ciphertext != null) Arrays.fill(ciphertext, (byte) 0);
+        }
+    }
+
 }

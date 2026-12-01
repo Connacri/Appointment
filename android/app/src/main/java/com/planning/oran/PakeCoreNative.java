@@ -37,4 +37,20 @@ final class PakeCoreNative {
     static native void nativeCancelInvite(long inviteHandle);
 
     static native void nativeReleaseHandle(long handle);
+    static native byte[] nativeStartNoiseHandshake(
+        long sessionKeyHandle,
+        int role,
+        byte[] binding
+    );
+
+    static native byte[] nativeWriteNoiseHandshake(long handshakeHandle);
+
+    static native byte[] nativeReadNoiseHandshake(long handshakeHandle, byte[] message);
+
+    static native byte[] nativeFinishNoiseHandshake(long handshakeHandle);
+
+    static native byte[] nativeNoiseEncrypt(long transportHandle, byte[] plaintext);
+
+    static native byte[] nativeNoiseDecrypt(long transportHandle, byte[] ciphertext);
+
 }

@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use zeroize::{Zeroize, Zeroizing};
 
 pub mod noise_transport;
+pub use noise_transport::{NoiseHandshake, NoiseRole, NoiseSessionBinding, NoiseTransportSession};
 
 extern crate alloc;
 
