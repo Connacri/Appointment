@@ -36,7 +36,11 @@ impl P2pNoiseResponderWorker {
             let database_guard = database
                 .lock()
                 .map_err(|_| "P2P SQLite database lock is poisoned.".to_string())?;
-            P2pNoiseReplicationConnection::new(connection, &database_guard, expected_local_node_id)?
+            P2pNoiseReplicationConnection::new(
+                connection,
+                &database_guard,
+                expected_local_node_id,
+            )?
         };
 
         let stop = Arc::new(AtomicBool::new(false));
