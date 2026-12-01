@@ -1018,7 +1018,7 @@ Implemented on `feat/p2p-anti-entropy-session-integration`:
 - IndexedDB repair application reuses the existing strict inbound transaction and its membership epoch, active-device, signing-key fingerprint and legacy fail-closed topology checks. It reuses the same event merge, vector-clock, record projection and booking-conflict processing.
 - Repair commits compare-and-check the existing peer page cursor but do not advance it or overwrite the ordinary last-page replay receipt. This prevents anti-entropy from skipping or corrupting the normal transport cursor. A concurrent page commit causes the repair transaction to abort and be retried in a later session.
 - Outbound repair is considered complete only when the remote adapter returns an exact ACK containing the workspace, origin, range and ordered event IDs after its durable apply. Inbound repair is ACKed only after the local IndexedDB transaction commits.
-- The anti-entropy planner and storage regression suites are now included in `npm test`.
+- The anti-entropy planner and storage regression suites are now included in `npm test`. A two-peer in-memory integration test now runs both session directions against asymmetric, previously acknowledged event loss and verifies identical final event sets without moving either normal inbound cursor.
 
 Important limits:
 
