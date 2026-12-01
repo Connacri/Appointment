@@ -124,19 +124,14 @@ pub struct P2pSourceRateLimiter {
 
 impl P2pSourceRateLimiter {
     pub fn record_attempt(&mut self, source: IpAddr, now: Instant) -> Result<(), String> {
-        let remove_source = if let Some(attempts) = self.attempts.get_mut(&source) {
+        self.attempts.retain(|_, attempts| {
             while attempts.front().is_some_and(|attempt| {
                 now.saturating_duration_since(*attempt) >= P2P_SOURCE_RATE_WINDOW
             }) {
                 attempts.pop_front();
             }
-            attempts.is_empty()
-        } else {
-            false
-        };
-        if remove_source {
-            self.attempts.remove(&source);
-        }
+            !attempts.is_empty()
+        });
 
         if !self.attempts.contains_key(&source)
             && self.attempts.len() >= MAX_TRACKED_P2P_SOURCES
@@ -336,7 +331,6 @@ fn digest_hex(value: &[u8; 32]) -> String {
 }
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 pub struct P2pNoiseResponderWorker {
@@ -436,6 +430,22 @@ mod tests {
             .is_err());
         assert!(limiter
             .record_attempt(source, start + P2P_SOURCE_RATE_WINDOW)
+            .is_ok());
+
+        let mut bounded = P2pSourceRateLimiter::default();
+        for index in 0..MAX_TRACKED_P2P_SOURCES {
+            let address = IpAddr::V4(Ipv4Addr::new(
+                10,
+                ((index / 250) + 1) as u8,
+                ((index / 250) + 1) as u8,
+                (index % 250 + 1) as u8,
+            ));
+            assert!(bounded.record_attempt(address, start).is_ok());
+        }
+        let overflow_source = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 90));
+        assert!(bounded.record_attempt(overflow_source, start).is_err());
+        assert!(bounded
+            .record_attempt(overflow_source, start + P2P_SOURCE_RATE_WINDOW)
             .is_ok());
     }
 
