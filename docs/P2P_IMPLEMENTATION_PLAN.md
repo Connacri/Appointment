@@ -986,7 +986,7 @@ This is an evidence-based gate review, not a readiness declaration. The result i
 
 ### Immediate engineering work
 
-1. Keep the replication PR in draft until current-head TypeScript, regression, production and Android checks pass.
+1. PR #44 may be merged as non-production replication infrastructure under the project owner's explicit 2026-12-01 waiver of physical-device validation for merge only. This does not authorize production P2P activation; keep `SINGLE_DEVICE` until every production gate below passes.
 2. Replace the unsigned local topology record as the security authority with a channel-bound identity verified against the Rust-evaluated signed membership ledger. Make revocation/epoch validation atomic with inbound business commits.
 3. Implement and independently review the platform transport and full PAKE-to-signed-admission workflow before connecting a real network adapter.
 4. Implement Windows session orchestration and shared IndexedDB/SQLite conformance and fault-injection tests.
