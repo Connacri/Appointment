@@ -857,6 +857,33 @@ mod tests {
     }
 
     #[test]
+    fn anti_entropy_frontier_rejects_corrupt_stored_event_envelopes() {
+        let db = database();
+        for sequence in 1..=2 {
+            local_booking_event(
+                &db,
+                "workspace-a",
+                "node-a",
+                &format!("booking-{sequence}"),
+                P2pOperation::Upsert,
+                Some(json!({"sequence": sequence})),
+                "2026-11-23T08:00:00Z",
+            );
+        }
+        db.connection
+            .execute(
+                "UPDATE p2p_events SET event_json='null'
+                 WHERE workspace_id=?1 AND node_id=?2 AND sequence=?3",
+                params!["workspace-a", "node-a", 2],
+            )
+            .unwrap();
+
+        assert!(db
+            .get_p2p_contiguous_node_sequence("workspace-a", "node-a")
+            .is_err());
+    }
+
+    #[test]
     fn anti_entropy_reads_only_exact_bounded_contiguous_event_ranges() {
         let db = database();
         for sequence in 1..=3 {
