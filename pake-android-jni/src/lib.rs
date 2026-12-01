@@ -19,7 +19,7 @@ use jni::{
 };
 use std::{
     collections::HashMap,
-    net::SocketAddr,
+    net::{Shutdown, SocketAddr, TcpStream},
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{Mutex, MutexGuard, OnceLock},
     time::{Duration, Instant},
@@ -98,6 +98,63 @@ fn handles() -> &'static Mutex<HashMap<i64, NativeHandle>> {
     HANDLES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+// Socket clones remain addressable while a NoiseConnection is temporarily
+// removed from HANDLES during a blocking receive/send operation.
+static NOISE_INTERRUPTS: OnceLock<Mutex<HashMap<i64, TcpStream>>> = OnceLock::new();
+
+fn noise_interrupts() -> &'static Mutex<HashMap<i64, TcpStream>> {
+    NOISE_INTERRUPTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_noise_interrupts() -> NativeResult<MutexGuard<'static, HashMap<i64, TcpStream>>> {
+    match noise_interrupts().lock() {
+        Ok(guard) => Ok(guard),
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            guard.clear();
+            noise_interrupts().clear_poison();
+            Err(BridgeError::RegistryPoisoned)
+        }
+    }
+}
+
+fn interrupt_noise_handle(handle: i64) -> NativeResult<bool> {
+    let stream = lock_noise_interrupts()?.remove(&handle);
+    if let Some(stream) = stream {
+        let _ = stream.shutdown(Shutdown::Both);
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+fn insert_noise_connection_locked(
+    registry: &mut HashMap<i64, NativeHandle>,
+    connection: NoiseTcpConnection,
+) -> NativeResult<i64> {
+    let interrupt = connection
+        .try_clone_stream_for_shutdown()
+        .map_err(|_| BridgeError::Noise)?;
+    let handle = insert_handle_locked(
+        registry,
+        NativeHandle::NoiseConnection {
+            connection: Box::new(connection),
+            expires_at: native_handle_expiry(),
+        },
+    )?;
+    match lock_noise_interrupts() {
+        Ok(mut interrupts) => {
+            interrupts.insert(handle, interrupt);
+            Ok(handle)
+        }
+        Err(error) => {
+            registry.remove(&handle);
+            let _ = interrupt.shutdown(Shutdown::Both);
+            Err(error)
+        }
+    }
+}
+
 fn lock_handles() -> NativeResult<MutexGuard<'static, HashMap<i64, NativeHandle>>> {
     match handles().lock() {
         Ok(guard) => Ok(guard),
@@ -136,6 +193,7 @@ fn prune_expired_handles_locked(registry: &mut HashMap<i64, NativeHandle>) {
         .collect::<Vec<_>>();
     for handle in expired {
         registry.remove(&handle);
+        let _ = interrupt_noise_handle(handle);
     }
     prune_expired_invites_locked(registry);
 }
@@ -668,9 +726,15 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
     with_env_catching(unowned_env, |env| -> JniResult<_> {
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
-        let removed = registry
-            .remove(&handle)
-            .ok_or_else(|| map_bridge_error(env, BridgeError::InvalidHandle))?;
+        let removed = registry.remove(&handle);
+        let interrupted = interrupt_noise_handle(handle)
+            .map_err(|error| map_bridge_error(env, error))?;
+        let Some(removed) = removed else {
+            if interrupted {
+                return Ok(());
+            }
+            return Err(map_bridge_error(env, BridgeError::InvalidHandle));
+        };
         if let NativeHandle::Invite { invite, .. } = removed {
             invalidate_invite_locked(&mut registry, handle);
             invite
@@ -1008,14 +1072,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeConnectNoiseC
         )
         .map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
-        let connection_handle = insert_handle_locked(
-            &mut registry,
-            NativeHandle::NoiseConnection {
-                connection: Box::new(connection),
-                expires_at: native_handle_expiry(),
-            },
-        )
-        .map_err(|error| map_bridge_error(env, error))?;
+        let connection_handle = insert_noise_connection_locked(&mut registry, connection)
+            .map_err(|error| map_bridge_error(env, error))?;
         let mut output = Vec::with_capacity(40);
         append_handle(&mut output, connection_handle);
         output.extend_from_slice(&handshake_hash);
@@ -1106,14 +1164,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeAcceptNoiseCo
         );
         let (connection, handshake_hash) =
             connection_result.map_err(|_| map_bridge_error(env, BridgeError::Noise))?;
-        let connection_handle = insert_handle_locked(
-            &mut registry,
-            NativeHandle::NoiseConnection {
-                connection: Box::new(connection),
-                expires_at: native_handle_expiry(),
-            },
-        )
-        .map_err(|error| map_bridge_error(env, error))?;
+        let connection_handle = insert_noise_connection_locked(&mut registry, connection)
+            .map_err(|error| map_bridge_error(env, error))?;
         let mut output = Vec::with_capacity(40);
         append_handle(&mut output, connection_handle);
         output.extend_from_slice(&handshake_hash);
@@ -1222,6 +1274,26 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeNoiseReceiveM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noise_interrupt_handle_unblocks_a_blocking_socket_read() {
+        use std::{io::Read, net::TcpListener, thread};
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        let interrupt = client.try_clone().unwrap();
+        let handle = i64::MAX;
+        lock_noise_interrupts().unwrap().insert(handle, interrupt);
+
+        let reader = thread::spawn(move || {
+            let mut byte = [0u8; 1];
+            server.read_exact(&mut byte)
+        });
+        assert!(interrupt_noise_handle(handle).unwrap());
+        assert!(reader.join().unwrap().is_err());
+        assert!(!interrupt_noise_handle(handle).unwrap());
+    }
 
     #[test]
     fn native_join_context_validation_binds_both_device_ids_and_frontier() {

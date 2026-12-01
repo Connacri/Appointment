@@ -188,6 +188,17 @@ impl NoiseTcpConnection {
         self.role
     }
 
+    /// Clone the underlying socket solely for out-of-band shutdown.
+    ///
+    /// JNI keeps this clone in a separate interrupt registry so releasing a
+    /// handle can unblock a receive call while the connection itself is
+    /// temporarily removed from the ordinary handle map.
+    pub fn try_clone_stream_for_shutdown(&self) -> Result<TcpStream, String> {
+        self.stream
+            .try_clone()
+            .map_err(|_| "Could not clone the Noise TCP shutdown handle.".to_string())
+    }
+
     /// Return the connected peer address.
     pub fn peer_addr(&self) -> Result<SocketAddr, String> {
         self.stream
