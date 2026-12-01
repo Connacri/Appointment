@@ -79,11 +79,42 @@ export interface PakeCorePlugin {
     ciphertext: string;
   }): Promise<{ peerConfirmed: boolean }>;
 
+  startNoiseListener(options: {
+    localAddress: string;
+    /** Zero asks the OS to choose an ephemeral port. */
+    port: number;
+  }): Promise<{ listenerHandle: string; boundPort: number }>;
+
+  connectNoiseConnection(options: {
+    remoteAddress: string;
+    port: number;
+    handshakeHandle: string;
+    timeoutMs?: number;
+  }): Promise<{ connectionHandle: string; handshakeHash: string }>;
+
+  acceptNoiseConnection(options: {
+    listenerHandle: string;
+    handshakeHandle: string;
+    timeoutMs?: number;
+  }): Promise<{ connectionHandle: string; handshakeHash: string }>;
+
+  sendNoiseMessage(options: {
+    connectionHandle: string;
+    /** Base64 application message; native transport chunks up to 4 MiB. */
+    payload: string;
+  }): Promise<{ sent: boolean }>;
+
+  receiveNoiseMessage(options: {
+    connectionHandle: string;
+  }): Promise<{ payload: string }>;
+
 }
 
 /**
  * Thin Android bridge. PAKE state and session keys remain in the native Rust
- * process; only public protocol messages and opaque handles cross this API.
- * This bridge does not authorize membership or enable PMS mutations.
+ * process; JavaScript receives opaque handles, handshake messages, ciphertext
+ * and application payloads only after authenticated Noise decryption. PSKs and
+ * transport keys never cross this API. Membership authorization and PMS
+ * mutation guards remain separate requirements.
  */
 export const PakeCoreBridge = registerPlugin<PakeCorePlugin>('PakeCore');

@@ -26,6 +26,7 @@ public final class PakeCorePlugin extends Plugin {
     private static final int MAX_NOISE_HANDSHAKE_BYTES = 1024;
     private static final int MAX_NOISE_PLAINTEXT_BYTES = 60 * 1024;
     private static final int MAX_NOISE_CIPHERTEXT_BYTES = MAX_NOISE_PLAINTEXT_BYTES + 16;
+    private static final int MAX_NOISE_MESSAGE_BYTES = 4 * 1024 * 1024;
 
     private static String requiredString(PluginCall call, String key) {
         String value = call.getString(key);
@@ -67,6 +68,24 @@ public final class PakeCorePlugin extends Plugin {
             throw new IllegalArgumentException(key + " is not canonical Base64");
         }
         return decoded;
+    }
+
+
+    private static byte[] socketAddressBytes(
+        PluginCall call,
+        String addressKey,
+        String portKey,
+        boolean allowZeroPort
+    ) {
+        String host = requiredString(call, addressKey);
+        int port = call.getInt(portKey, -1);
+        if (port < (allowZeroPort ? 0 : 1) || port > 65535) {
+            throw new IllegalArgumentException(portKey + " is outside the valid TCP port range");
+        }
+        String socketAddress = host.indexOf(':') >= 0 && !host.startsWith("[")
+            ? "[" + host + "]:" + port
+            : host + ":" + port;
+        return socketAddress.getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] identityBytes(PluginCall call, String key) {
@@ -488,6 +507,114 @@ public final class PakeCorePlugin extends Plugin {
             reject(call, "Noise peer confirmation read failed", error);
         } finally {
             if (ciphertext != null) Arrays.fill(ciphertext, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void startNoiseListener(PluginCall call) {
+        byte[] address = null;
+        try {
+            address = socketAddressBytes(call, "localAddress", "port", true);
+            byte[] response = PakeCoreNative.nativeBindNoiseListener(address);
+            ByteBuffer frame = requireFrame(response, HANDLE_BYTES + 2, HANDLE_BYTES + 2,
+                "Noise TCP listener handle");
+            JSObject result = new JSObject();
+            result.put("listenerHandle", readHandle(frame));
+            result.put("boundPort", Short.toUnsignedInt(frame.getShort()));
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise TCP listener start failed", error);
+        } finally {
+            if (address != null) Arrays.fill(address, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void connectNoiseConnection(PluginCall call) {
+        byte[] address = null;
+        try {
+            address = socketAddressBytes(call, "remoteAddress", "port", false);
+            long handshakeHandle = parseHandle(call, "handshakeHandle");
+            int timeoutMs = call.getInt("timeoutMs", 5000);
+            byte[] response = PakeCoreNative.nativeConnectNoiseConnection(
+                address, handshakeHandle, timeoutMs
+            );
+            ByteBuffer frame = requireFrame(response, HANDLE_BYTES + CONFIRMATION_BYTES,
+                HANDLE_BYTES + CONFIRMATION_BYTES, "Noise TCP connection handle");
+            JSObject result = new JSObject();
+            result.put("connectionHandle", readHandle(frame));
+            byte[] handshakeHash = new byte[CONFIRMATION_BYTES];
+            frame.get(handshakeHash);
+            result.put("handshakeHash", encodeBase64(handshakeHash));
+            Arrays.fill(handshakeHash, (byte) 0);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise TCP connection failed", error);
+        } finally {
+            if (address != null) Arrays.fill(address, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void acceptNoiseConnection(PluginCall call) {
+        try {
+            long listenerHandle = parseHandle(call, "listenerHandle");
+            long handshakeHandle = parseHandle(call, "handshakeHandle");
+            int timeoutMs = call.getInt("timeoutMs", 5000);
+            byte[] response = PakeCoreNative.nativeAcceptNoiseConnection(
+                listenerHandle, handshakeHandle, timeoutMs
+            );
+            ByteBuffer frame = requireFrame(response, HANDLE_BYTES + CONFIRMATION_BYTES,
+                HANDLE_BYTES + CONFIRMATION_BYTES, "Noise TCP connection handle");
+            JSObject result = new JSObject();
+            result.put("connectionHandle", readHandle(frame));
+            byte[] handshakeHash = new byte[CONFIRMATION_BYTES];
+            frame.get(handshakeHash);
+            result.put("handshakeHash", encodeBase64(handshakeHash));
+            Arrays.fill(handshakeHash, (byte) 0);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise TCP accept failed", error);
+        }
+    }
+
+    @PluginMethod
+    public void sendNoiseMessage(PluginCall call) {
+        byte[] message = null;
+        try {
+            long connectionHandle = parseHandle(call, "connectionHandle");
+            message = decodeBase64Canonical(call, "payload", MAX_NOISE_MESSAGE_BYTES);
+            byte[] response = PakeCoreNative.nativeNoiseSendMessage(connectionHandle, message);
+            ByteBuffer frame = requireFrame(response, 1, 1, "Noise TCP send status");
+            if (Byte.toUnsignedInt(frame.get()) != 1) {
+                throw new IllegalStateException("Native Noise TCP send was not accepted");
+            }
+            JSObject result = new JSObject();
+            result.put("sent", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise TCP message send failed", error);
+        } finally {
+            if (message != null) Arrays.fill(message, (byte) 0);
+        }
+    }
+
+    @PluginMethod
+    public void receiveNoiseMessage(PluginCall call) {
+        byte[] message = null;
+        try {
+            long connectionHandle = parseHandle(call, "connectionHandle");
+            message = PakeCoreNative.nativeNoiseReceiveMessage(connectionHandle);
+            if (message == null || message.length == 0 || message.length > MAX_NOISE_MESSAGE_BYTES) {
+                throw new IllegalStateException("Native Noise TCP returned an invalid application message");
+            }
+            JSObject result = new JSObject();
+            result.put("payload", encodeBase64(message));
+            call.resolve(result);
+        } catch (Exception error) {
+            reject(call, "Noise TCP message receive failed", error);
+        } finally {
+            if (message != null) Arrays.fill(message, (byte) 0);
         }
     }
 

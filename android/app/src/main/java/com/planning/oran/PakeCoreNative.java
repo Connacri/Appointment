@@ -57,4 +57,22 @@ final class PakeCoreNative {
 
     static native byte[] nativeNoiseReadPeerConfirmation(long transportHandle, byte[] ciphertext);
 
+    static native byte[] nativeBindNoiseListener(byte[] socketAddress);
+
+    static native byte[] nativeConnectNoiseConnection(
+        byte[] socketAddress,
+        long handshakeHandle,
+        int timeoutMs
+    );
+
+    static native byte[] nativeAcceptNoiseConnection(
+        long listenerHandle,
+        long handshakeHandle,
+        int timeoutMs
+    );
+
+    static native byte[] nativeNoiseSendMessage(long connectionHandle, byte[] message);
+
+    static native byte[] nativeNoiseReceiveMessage(long connectionHandle);
+
 }
