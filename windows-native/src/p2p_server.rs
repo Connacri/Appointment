@@ -10,6 +10,29 @@ use appointment_pake_core::{NoiseHandshake, NoiseRole, NoiseTcpConnection, Noise
 use std::net::{IpAddr, Shutdown, TcpStream};
 use std::time::Duration;
 
+fn validate_discovered_peer_endpoint(
+    expected_peer_ip: IpAddr,
+    expected_peer_node_id: &str,
+) -> Result<(), String> {
+    let IpAddr::V4(ip) = expected_peer_ip else {
+        return Err("Discovered P2P peers must use IPv4 LAN addresses.".into());
+    };
+    let octets = ip.octets();
+    let shared_address_space = octets[0] == 100 && (64..=127).contains(&octets[1]);
+    if ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_loopback()
+        || !(ip.is_private() || ip.is_link_local() || shared_address_space)
+        || expected_peer_node_id.trim().is_empty()
+        || expected_peer_node_id.trim() != expected_peer_node_id
+        || expected_peer_node_id.len() > 256
+    {
+        return Err("Invalid discovered P2P peer endpoint or identity.".into());
+    }
+    Ok(())
+}
+
 /// Accept one Noise responder connection from the IP address observed by LAN discovery.
 ///
 /// Discovery packets are unauthenticated and their peer IDs are untrusted. The source
@@ -24,14 +47,7 @@ pub fn accept_noise_responder_for_discovered_peer(
     expected_peer_node_id: &str,
     timeout: Duration,
 ) -> Result<(NoiseTcpConnection, std::net::SocketAddr), String> {
-    if expected_peer_ip.is_unspecified()
-        || expected_peer_ip.is_multicast()
-        || expected_peer_node_id.trim().is_empty()
-        || expected_peer_node_id.trim() != expected_peer_node_id
-        || expected_peer_node_id.len() > 256
-    {
-        return Err("Invalid discovered P2P peer endpoint or identity.".into());
-    }
+    validate_discovered_peer_endpoint(expected_peer_ip, expected_peer_node_id)?;
 
     let (stream, remote_addr) = listener.accept_stream(timeout)?;
     if remote_addr.ip() != expected_peer_ip {
@@ -130,6 +146,44 @@ impl Drop for P2pNoiseResponderWorker {
         let _ = self.shutdown_stream.shutdown(Shutdown::Both);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn discovered_peer_endpoint_matches_lan_discovery_address_policy() {
+        for address in [
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 20)),
+            IpAddr::V4(Ipv4Addr::new(172, 16, 0, 20)),
+            IpAddr::V4(Ipv4Addr::new(169, 254, 1, 20)),
+            IpAddr::V4(Ipv4Addr::new(100, 96, 1, 20)),
+        ] {
+            assert!(validate_discovered_peer_endpoint(address, "peer-node").is_ok());
+        }
+
+        for address in [
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            IpAddr::V4(Ipv4Addr::BROADCAST),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ] {
+            assert!(validate_discovered_peer_endpoint(address, "peer-node").is_err());
+        }
+    }
+
+    #[test]
+    fn discovered_peer_endpoint_rejects_noncanonical_identity() {
+        let address = IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20));
+        for identity in ["", " ", " peer", "peer ", &"x".repeat(257)] {
+            assert!(validate_discovered_peer_endpoint(address, identity).is_err());
         }
     }
 }
