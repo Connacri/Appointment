@@ -746,8 +746,8 @@ pub extern "system" fn Java_com_planning_oran_PakeCoreNative_nativeReleaseHandle
         let mut registry = lock_handles().map_err(|error| map_bridge_error(env, error))?;
         prune_expired_handles_locked(&mut registry);
         let removed = registry.remove(&handle);
-        let interrupted = interrupt_noise_handle(handle)
-            .map_err(|error| map_bridge_error(env, error))?;
+        let interrupted =
+            interrupt_noise_handle(handle).map_err(|error| map_bridge_error(env, error))?;
         let Some(removed) = removed else {
             if interrupted {
                 return Ok(());
