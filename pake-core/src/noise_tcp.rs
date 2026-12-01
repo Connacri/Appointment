@@ -339,8 +339,11 @@ fn validate_timeout(timeout: Duration) -> Result<(), String> {
 }
 
 fn configure_stream(stream: &TcpStream, timeout: Duration) -> Result<(), String> {
+    // Windows may inherit the listener's nonblocking mode on accepted sockets.
+    // Reset it explicitly before relying on read/write timeouts and read_exact/write_all.
     stream
-        .set_nodelay(true)
+        .set_nonblocking(false)
+        .and_then(|_| stream.set_nodelay(true))
         .and_then(|_| stream.set_read_timeout(Some(timeout)))
         .and_then(|_| stream.set_write_timeout(Some(timeout)))
         .map_err(|_| "Could not configure the Noise TCP stream.".to_string())
