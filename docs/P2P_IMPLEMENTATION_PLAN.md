@@ -44,6 +44,18 @@ On PR #44 candidate `4512a25e361bfabf7ec3c2aeb6b6498f03e49e88`:
 
 This is a fail-closed orchestration contract and CI-verified regression coverage, **not** a deployed authenticated transport. `verifyAuthenticatedChannel` remains an adapter boundary: no production TLS 1.3/Noise socket implementation currently supplies a cryptographically verified binding, and no complete PAKE-to-membership-admission workflow is wired across Windows and Android. Anti-entropy/missing-range repair and physical hardware acceptance also remain open. Keep production `SINGLE_DEVICE`; keep PR #44 draft/unmerged.
 
+## Verified implementation delta — 2026-12-01 — anti-entropy storage primitives
+
+On branch `feat/p2p-noise-transport-core`:
+
+- Added a bounded anti-entropy planner that computes missing origin-sequence ranges in chunks of at most 500 events and at most 16 ranges per pass. It reports remaining work rather than attempting an unbounded catch-up.
+- The planner deliberately consumes a **contiguous stored-event prefix**, not the vector-clock maximum. A received event can carry causal knowledge of a predecessor that is not yet stored; treating the vector-clock component as an availability watermark would hide that gap.
+- IndexedDB now exposes a contiguous-prefix scan over the `workspaceNodeSequence` index and an exact range reader. Both enforce workspace/origin scope, sequence continuity, a 100,000-row scan ceiling, a 500-event range ceiling and the 4 MiB batch ceiling.
+- Windows SQLite now exposes the equivalent contiguous-prefix and exact-range reads over `p2p_events`, with the same scan, range and byte limits. Regression tests include a deliberately deleted middle event while the vector clock still reports the later sequence.
+- TypeScript planner tests cover empty repair, multi-range chunking, bounded/truncated catch-up, invalid frontiers, wrong scope and sequence gaps. Cross-adapter source-contract tests assert the IndexedDB/SQLite range boundaries.
+
+**Scope limitation:** this is the storage and planning foundation only. It does not yet exchange anti-entropy summaries over a live authenticated channel, apply repaired ranges transactionally, or reconcile ACK/cursor state for repair pages. It must not be described as completed anti-entropy or production replication. The production transport adapter, end-to-end PAKE admission and physical acceptance remain open; production stays `SINGLE_DEVICE`.
+
 ## Product and architecture decisions
 
 - Default installation mode is `SINGLE_DEVICE`. The device operates locally without requiring a peer or cloud coordinator.
