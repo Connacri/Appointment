@@ -6,6 +6,7 @@ import {
   finishBoundPakeJoin,
   finishBoundPakeVerifier,
   startBoundPakeJoin,
+  shouldInvalidatePakeInvite,
 } from '../src/services/p2p/pakeEnrollmentBridge';
 import { encodeEnrollmentBinding } from '../src/services/p2p/pakeEnrollmentCodec';
 
@@ -177,4 +178,13 @@ test('PAKE transcript hash comparison rejects invalid hash widths', () => {
     /exactly 32 bytes/i,
   );
   assert.equal(encodeEnrollmentBinding(binding).length, 8 + 2 + 11 + 2 + 7 + 32);
+});
+
+test('failed TCP admission preserves an invite while native retries remain', () => {
+  assert.equal(shouldInvalidatePakeInvite({ remainingAttempts: 4, remainingMs: 299_000 }), false);
+  assert.equal(shouldInvalidatePakeInvite({ remainingAttempts: 1, remainingMs: 1 }), false);
+  assert.equal(shouldInvalidatePakeInvite({ remainingAttempts: 0, remainingMs: 10_000 }), true);
+  assert.equal(shouldInvalidatePakeInvite({ remainingAttempts: 4, remainingMs: 0 }), true);
+  assert.equal(shouldInvalidatePakeInvite(null), true);
+  assert.equal(shouldInvalidatePakeInvite({ remainingAttempts: 6, remainingMs: 10_000 }), true);
 });

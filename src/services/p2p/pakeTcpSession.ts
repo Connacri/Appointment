@@ -10,6 +10,7 @@ import {
   finishBoundPakeVerifier,
   startBoundPakeJoin,
   startBoundPakeVerifier,
+  shouldInvalidatePakeInvite,
   type BoundPakeInvite,
   type ConfirmedPakeSession,
 } from './pakeEnrollmentBridge';
@@ -305,7 +306,20 @@ export async function acceptPakeTcpInvitation(
       await PakeCoreBridge.releaseHandle({ handle: sessionKeyHandle }).catch(() => undefined);
     }
     if (!inviteConsumed) {
-      await PakeCoreBridge.cancelInvite({ inviteHandle: options.invite.inviteHandle }).catch(() => undefined);
+      let invalidateInvite = true;
+      try {
+        const status = await PakeCoreBridge.getInviteStatus({
+          inviteHandle: options.invite.inviteHandle,
+        });
+        invalidateInvite = shouldInvalidatePakeInvite(status);
+      } catch {
+        // If native invite state cannot be inspected, fail closed.
+      }
+      if (invalidateInvite) {
+        await PakeCoreBridge.cancelInvite({
+          inviteHandle: options.invite.inviteHandle,
+        }).catch(() => undefined);
+      }
     }
     throw error;
   } finally {

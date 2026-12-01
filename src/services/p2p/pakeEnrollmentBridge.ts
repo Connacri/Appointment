@@ -207,6 +207,23 @@ export async function finishBoundPakeVerifier(
   }
 }
 
+/**
+ * A failed transport attempt must not cancel an invitation while its native
+ * five-attempt budget and five-minute lifetime still permit a retry.
+ * Malformed or unavailable status fails closed and invalidates the invite.
+ */
+export function shouldInvalidatePakeInvite(
+  status: { remainingAttempts: number; remainingMs: number } | null,
+): boolean {
+  return status === null
+    || !Number.isSafeInteger(status.remainingAttempts)
+    || status.remainingAttempts < 0
+    || status.remainingAttempts > 5
+    || !Number.isSafeInteger(status.remainingMs)
+    || status.remainingMs <= 0
+    || status.remainingMs > 5 * 60 * 1000;
+}
+
 /** Compare the locally confirmed PAKE transcript with the signed admission event. */
 export function assertPakeTranscriptHashMatches(
   locallyConfirmedHash: Uint8Array,
