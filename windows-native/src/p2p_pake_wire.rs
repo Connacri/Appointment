@@ -73,6 +73,49 @@ impl PakeWireMessage {
         Ok(frame)
     }
 
+    /// Write one complete frame to a stream. The caller must configure a bounded
+    /// socket read/write timeout before invoking the corresponding read operation.
+    pub fn write_to<W: std::io::Write>(&self, writer: &mut W) -> Result<(), String> {
+        let frame = self.encode()?;
+        writer
+            .write_all(&frame)
+            .map_err(|_| "Could not write the complete PAKE enrollment frame.".to_string())
+    }
+
+    /// Read exactly one frame without allocating from an untrusted length until
+    /// the fixed header, version and global payload bound have been validated.
+    pub fn read_from<R: std::io::Read>(reader: &mut R) -> Result<Self, String> {
+        let mut header = [0u8; HEADER_LENGTH];
+        reader
+            .read_exact(&mut header)
+            .map_err(|_| "Could not read the complete PAKE enrollment header.".to_string())?;
+        if header.get(..8) != Some(MAGIC.as_slice()) {
+            return Err("PAKE frame magic is invalid.".into());
+        }
+        let version = u16::from_be_bytes([header[8], header[9]]);
+        if version != VERSION {
+            return Err("Unsupported PAKE wire protocol version.".into());
+        }
+        let payload_length =
+            u32::from_be_bytes([header[11], header[12], header[13], header[14]]) as usize;
+        if payload_length == 0 || payload_length > MAX_CONTEXT_WIRE_LENGTH {
+            return Err("PAKE frame payload length is outside the permitted range.".into());
+        }
+        let total_length = HEADER_LENGTH
+            .checked_add(payload_length)
+            .ok_or_else(|| "PAKE frame length overflow.".to_string())?;
+        if total_length > MAX_PAKE_FRAME_BYTES {
+            return Err("PAKE frame exceeds the configured maximum.".into());
+        }
+        let mut frame = Vec::with_capacity(total_length);
+        frame.extend_from_slice(&header);
+        frame.resize(total_length, 0);
+        reader
+            .read_exact(&mut frame[HEADER_LENGTH..])
+            .map_err(|_| "PAKE frame payload is truncated.".to_string())?;
+        Self::decode(&frame)
+    }
+
     /// Decode one untrusted frame. Rejects unknown versions, invalid type lengths,
     /// truncated payloads, oversized payloads and trailing bytes.
     pub fn decode(frame: &[u8]) -> Result<Self, String> {
@@ -189,6 +232,31 @@ mod tests {
             .unwrap();
         wrong_type_length[10] = 2;
         assert!(PakeWireMessage::decode(&wrong_type_length).is_err());
+    }
+
+    #[test]
+    fn stream_framing_reads_one_message_and_leaves_following_frame_untouched() {
+        let first = PakeWireMessage::JoinerProof([0x31; CONFIRMATION_LENGTH]);
+        let second = PakeWireMessage::Accepted([0x42; 32]);
+        let mut stream = Vec::new();
+        first.write_to(&mut stream).unwrap();
+        second.write_to(&mut stream).unwrap();
+        let mut cursor = std::io::Cursor::new(stream);
+        assert_eq!(PakeWireMessage::read_from(&mut cursor).unwrap(), first);
+        assert_eq!(PakeWireMessage::read_from(&mut cursor).unwrap(), second);
+        assert_eq!(cursor.position() as usize, cursor.get_ref().len());
+    }
+
+    #[test]
+    fn stream_reader_rejects_untrusted_oversized_length_before_payload_read() {
+        let mut header = [0u8; HEADER_LENGTH];
+        header[..8].copy_from_slice(MAGIC);
+        header[8..10].copy_from_slice(&VERSION.to_be_bytes());
+        header[10] = 1;
+        header[11..15].copy_from_slice(&u32::MAX.to_be_bytes());
+        let mut cursor = std::io::Cursor::new(header);
+        assert!(PakeWireMessage::read_from(&mut cursor).is_err());
+        assert_eq!(cursor.position() as usize, HEADER_LENGTH);
     }
 
     #[test]
