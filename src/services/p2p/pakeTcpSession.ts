@@ -1,7 +1,6 @@
 import { PakeCoreBridge } from './PakeCoreBridge';
 import {
   assertPakeTranscriptHashMatches,
-  createBoundPakeInvite,
   finishBoundPakeJoin,
   finishBoundPakeVerifier,
   startBoundPakeJoin,
