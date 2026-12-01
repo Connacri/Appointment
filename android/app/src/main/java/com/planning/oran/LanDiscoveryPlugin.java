@@ -59,11 +59,15 @@ public final class LanDiscoveryPlugin extends Plugin {
     private static final class PeerSeen {
         final String address;
         final String peerName;
+        final int pakePort;
+        final int noisePort;
         final long lastSeenAt;
 
-        PeerSeen(String address, String peerName, long lastSeenAt) {
+        PeerSeen(String address, String peerName, int pakePort, int noisePort, long lastSeenAt) {
             this.address = address;
             this.peerName = peerName;
+            this.pakePort = pakePort;
+            this.noisePort = noisePort;
             this.lastSeenAt = lastSeenAt;
         }
     }
@@ -75,6 +79,8 @@ public final class LanDiscoveryPlugin extends Plugin {
     private volatile boolean discoveryRequested;
     private volatile boolean permissionGranted;
     private volatile String nodeId;
+    private volatile int advertisedPakePort;
+    private volatile int advertisedNoisePort;
     private WifiManager.MulticastLock multicastLock;
 
     @PluginMethod
@@ -106,6 +112,17 @@ public final class LanDiscoveryPlugin extends Plugin {
         discoveryRequested = true;
         try {
             String requestedNodeId = call.getString("nodeId");
+            int pakePort = call.getInt("pakePort", 0);
+            int noisePort = call.getInt("noisePort", 0);
+            if (pakePort < 0 || pakePort > 65535 || noisePort < 0 || noisePort > 65535
+                || ((pakePort == 0) != (noisePort == 0))
+                || (pakePort != 0 && pakePort == noisePort)) {
+                throw new IllegalArgumentException(
+                    "Les ports PAKE et Noise doivent être absents ensemble ou former une paire distincte."
+                );
+            }
+            advertisedPakePort = pakePort;
+            advertisedNoisePort = noisePort;
             nodeId = requestedNodeId == null || requestedNodeId.trim().isEmpty()
                 ? getOrCreateNodeId()
                 : persistNodeId(requestedNodeId);
@@ -153,6 +170,10 @@ public final class LanDiscoveryPlugin extends Plugin {
             result.put("nodeId", nodeId);
             result.put("protocolVersion", PROTOCOL_VERSION);
             result.put("discoveryOnly", true);
+            if (advertisedPakePort != 0) {
+                result.put("pakePort", advertisedPakePort);
+                result.put("noisePort", advertisedNoisePort);
+            }
             call.resolve(result);
         } catch (Exception error) {
             if (Build.VERSION.SDK_INT == 36
@@ -220,6 +241,8 @@ public final class LanDiscoveryPlugin extends Plugin {
     public void stopDiscovery(PluginCall call) {
         discoveryRequested = false;
         permissionGranted = false;
+        advertisedPakePort = 0;
+        advertisedNoisePort = 0;
         stopWorker();
         call.resolve();
     }
@@ -431,21 +454,39 @@ public final class LanDiscoveryPlugin extends Plugin {
                         continue;
                     }
 
+                    int remotePakePort = message.optInt("pakePort", 0);
+                    int remoteNoisePort = message.optInt("noisePort", 0);
+                    if (remotePakePort < 0 || remotePakePort > 65535
+                        || remoteNoisePort < 0 || remoteNoisePort > 65535
+                        || ((remotePakePort == 0) != (remoteNoisePort == 0))
+                        || (remotePakePort != 0 && remotePakePort == remoteNoisePort)) {
+                        continue;
+                    }
+
                     String remoteIp = remoteAddress.getHostAddress();
                     String remoteName = sanitizePeerName(message.optString("peerName", ""));
                     if (!lastSeen.containsKey(remoteId) && lastSeen.size() >= MAX_DISCOVERED_PEERS) continue;
                     long seenAt = System.currentTimeMillis();
-                    PeerSeen previous = lastSeen.put(remoteId, new PeerSeen(remoteIp, remoteName, seenAt));
+                    PeerSeen previous = lastSeen.put(
+                        remoteId,
+                        new PeerSeen(remoteIp, remoteName, remotePakePort, remoteNoisePort, seenAt)
+                    );
                     if (
                         previous == null
                         || !previous.address.equals(remoteIp)
                         || !previous.peerName.equals(remoteName)
+                        || previous.pakePort != remotePakePort
+                        || previous.noisePort != remoteNoisePort
                     ) {
                         JSObject peer = new JSObject();
                         peer.put("peerId", remoteId);
                         peer.put("peerName", remoteName);
                         peer.put("address", remoteIp);
                         peer.put("protocolVersion", PROTOCOL_VERSION);
+                        if (remotePakePort != 0) {
+                            peer.put("pakePort", remotePakePort);
+                            peer.put("noisePort", remoteNoisePort);
+                        }
                         notifyListeners("peerFound", peer);
                     }
                 } catch (java.net.SocketTimeoutException timeout) {
@@ -511,6 +552,10 @@ public final class LanDiscoveryPlugin extends Plugin {
         json.put("protocolVersion", PROTOCOL_VERSION);
         json.put("peerId", nodeId);
         json.put("peerName", currentPeerName());
+        if (advertisedPakePort != 0 && advertisedNoisePort != 0) {
+            json.put("pakePort", advertisedPakePort);
+            json.put("noisePort", advertisedNoisePort);
+        }
         byte[] packet = json.toString().getBytes(StandardCharsets.UTF_8);
         if (packet.length > MAX_PACKET_BYTES) throw new IllegalStateException("Annonce LAN trop volumineuse.");
         return packet;
