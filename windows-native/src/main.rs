@@ -13,6 +13,7 @@ pub mod p2p;
 pub mod p2p_discovery;
 pub mod p2p_server;
 pub mod p2p_pake_wire;
+pub mod p2p_pake_session;
 pub mod p2p_transport;
 pub mod pake_enrollment;
 pub mod supabase_auth;

@@ -453,6 +453,14 @@ impl WindowsPakeEnrollment {
         self.verifiers.remove(session_id).is_some()
     }
 
+    /// Release an established but not yet consumed local session-key handle.
+    /// This is used when the remote peer disconnects before both sides confirm
+    /// the PAKE transcript. It never exposes or serializes key material.
+    pub fn release_session_key(&mut self, session_key_id: &str) -> bool {
+        self.prune_expired_handles();
+        self.session_keys.remove(session_key_id).is_some()
+    }
+
     /// Transfer an established secret directly to a Rust Noise transport.
     /// Never serialize, log, persist or expose this value through UI/FFI.
     pub fn take_session_key(&mut self, session_key_id: &str) -> Option<SessionKey> {
