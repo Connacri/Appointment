@@ -431,7 +431,10 @@ impl PmsDatabase {
                 || event.node_id != node_id
                 || event.sequence != from_sequence + events.len() as u64
             {
-                return Err("P2P anti-entropy event range contains a scope mismatch or sequence gap.".into());
+                return Err(
+                    "P2P anti-entropy event range contains a scope mismatch or sequence gap."
+                        .into(),
+                );
             }
             total_bytes = total_bytes
                 .checked_add(json.len())
