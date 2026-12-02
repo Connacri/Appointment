@@ -90,7 +90,7 @@ QR) ne sont téléchargées qu'au premier usage. Voir [docs/ARCHITECTURE.md](./d
 
 ### État des données et synchronisation
 
-Appointment PMS est **offline-first** : IndexedDB reste la source de vérité locale. Le projet Supabase distant utilise PostgreSQL 17 et expose 21 tables publiques, toutes avec RLS activé (état vérifié le 27-11-2026). Le moteur de synchronisation push/pull est livré et déclenché par l'application (mutations Outbox, reprise au focus, invalidations Realtime, watchdog périodique et synchronisation manuelle). Ses dispatchers couvrent 11 entités, mais la couverture CRUD reste incomplète : factures et tarifs dynamiques ne sont pas envoyés, et certains modules (Channel Manager, Spa, audit) restent locaux ou partiels. Le P2P LAN livré ne fait que découvrir les pairs ; il ne transporte pas encore les événements métier et n'est pas prêt pour le multi-appareils en production. Un statut réseau ou une présence de pair ne prouve jamais la synchronisation ni l'exclusivité des réservations. Voir [le plan Supabase/P2P](./docs/SUPABASE_SYNC_PLAN.md) et [l'audit CRUD](./docs/CRUD_SYNC_AUDIT.md).
+Appointment PMS est **offline-first** : IndexedDB reste la source de vérité locale. Le projet Supabase distant utilise PostgreSQL 17 et expose 21 tables publiques, toutes avec RLS activé (état vérifié le 27-11-2026). Le moteur de synchronisation push/pull Supabase est déclenché par l'application (mutations Outbox, reprise au focus, invalidations Realtime, watchdog périodique et synchronisation manuelle). Ses dispatchers couvrent 11 entités, mais la couverture CRUD reste incomplète : factures et tarifs dynamiques ne sont pas envoyés, et certains modules (Channel Manager, Spa, audit) restent locaux ou partiels. Le socle P2P comprend la découverte LAN, le PAKE SPAKE2+ natif, des opérations TCP Noise natives Windows/Android, le registre de membres signé et les premières primitives de réplication/réparation. **Le pairing complet, l'admission signée de bout en bout, le branchement applicatif des transports, les ACK/reprises, la convergence métier et les tests physiques restent en développement ; le P2P multi-appareils n'est pas disponible en production.** Un statut réseau ou une présence de pair ne prouve jamais l'authentification, la synchronisation ni l'exclusivité des réservations. Voir [le plan Supabase/P2P](./docs/SUPABASE_SYNC_PLAN.md), [le plan d'implémentation P2P](./docs/P2P_IMPLEMENTATION_PLAN.md), [le contrat de membership](./docs/P2P_MEMBERSHIP.md), [la matrice d'acceptation physique](./docs/P2P_PHYSICAL_ACCEPTANCE.md) et [l'audit CRUD](./docs/CRUD_SYNC_AUDIT.md).
 
 ### Import de la base proUSB CardLock
 
@@ -190,7 +190,10 @@ Les artefacts de release utilisent le préfixe `Appointment-PMS` et la version d
 - [Réconciliation avec les manuels ProUSB et tests matériels requis](./docs/PROUSB_VENDOR_MANUAL_RECONCILIATION.md)
 - [Récupération non destructive de CardLock.mdb](./docs/PROUSB_MDB_RECOVERY.md)
 - [Contrat du registre de membres P2P](./docs/P2P_MEMBERSHIP_LEDGER.md)
-- [Plan d'implémentation P2P](./docs/P2P_IMPLEMENTATION_PLAN.md)
+- [Contrat normatif PAKE et admission P2P](./docs/P2P_MEMBERSHIP.md)
+- [Plan d'implémentation et état d'exécution P2P](./docs/P2P_IMPLEMENTATION_PLAN.md)
+- [Matrice de validation physique P2P](./docs/P2P_PHYSICAL_ACCEPTANCE.md)
+- [État du projet et handoff](./docs/PROJECT_STATUS.md)
 - [Guide des cartes](./README_CARDS.md)
 - [Cartes système](./README_SYSTEM_CARD.md)
 - [Journal des modifications](./CHANGELOG.md)
