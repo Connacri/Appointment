@@ -50,7 +50,7 @@ Pinned baseline:
 - The debug variant uses com.planning.oran.rnbootstrap for side-by-side emulator smoke tests. The release variant is configured with com.planning.oran, but no production signing configuration or secrets are present.
 - Existing Android permissions, singleTask launch mode and FileProvider authority/path contract are carried into the isolated manifest. The existing Capacitor manifest and Gradle files are untouched.
 
-Workflow [Android React Native (Hermes), run 46870582615](https://github.com/Connacri/Appointment/actions/runs/46870582615) builds a bundled debug APK, launches it on an API 36 emulator, and checks the accessibility startup marker plus the Hermes runtime marker. It was still in progress at the time this update was written. A successful CI run will prove only the bootstrap emulator path, not physical-device acceptance or production signing compatibility.
+CI iterations first corrected unavailable API 37 to API 36, then raised Node to 22.13.0 and fixed the Jest ambient type configuration; TypeScript now passes. The first Gradle compile generated the Metro bundle but failed in react-native-safe-area-context 5.5.2 on the removed UIImplementation API. The app now pins 5.11.1. Replacement workflow [46872122681](https://github.com/Connacri/Appointment/actions/runs/46872122681) is pending/in progress. The emulator startup/Hermes assertions have not passed yet. A successful CI run will prove only the bootstrap emulator path, not physical-device acceptance or production signing compatibility.
 
 The canonical UI skill path required by AGENTS.md was restored from the full .claude/skills/ui-ux-design-master/SKILL.md source in commit [b8462d9](https://github.com/Connacri/Appointment/commit/b8462d943c04fb3ed284576cb9bddf88e25dd3d6).
 
