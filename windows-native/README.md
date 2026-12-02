@@ -51,4 +51,4 @@ If startup fails with `Access denied (os error 5)` (data directory or `appointme
 2. Check Windows Security > Protection history, Controlled Folder Access and any endpoint-protection policy.
 3. Read `%TEMP%\appointment-pms-startup.log`: it records the executable path, working directory, `LOCALAPPDATA`, `TEMP`, user, version and the exact Windows error.
 
-The application never relocates, truncates or deletes an existing database to work around a startup error.
+The application never relocates, truncates or deletes an existing database to work around a startup error. The startup log is append-only and is written outside the application data directory so it remains available when that directory cannot be accessed.
