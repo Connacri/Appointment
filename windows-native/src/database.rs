@@ -237,12 +237,10 @@ const MAX_P2P_BATCH_BYTES: usize = 4 * 1024 * 1024;
 impl PmsDatabase {
     pub fn open(path: impl AsRef<std::path::Path>) -> rusqlite::Result<Self> {
         let path = path.as_ref();
-        let connection = Connection::open(path).map_err(|error| {
-            rusqlite::Error::InvalidParameterName(format!(
-                "cannot open SQLite database file {}: {error}",
-                path.display()
-            ))
-        })?;
+        // Preserve rusqlite's original error variant and SQLite result code.
+        // The Windows startup boundary adds the database path without replacing
+        // the underlying SQLite error with an unrelated rusqlite variant.
+        let connection = Connection::open(path)?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
 
         // WAL requires SQLite to create <db>-wal and <db>-shm next to the database.
