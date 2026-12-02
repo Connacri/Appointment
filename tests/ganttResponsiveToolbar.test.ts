@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { isInitialSyncReady } from '../src/services/supabase/initialSyncReadiness';
+import { hasRealNamedEstablishment, isInitialSyncReady } from '../src/services/supabase/initialSyncReadiness';
 
 const topBar = readFileSync(new URL('../src/components/TopBar.tsx', import.meta.url), 'utf8');
 const gantt = readFileSync(new URL('../src/components/PlanningTimeline.tsx', import.meta.url), 'utf8');
@@ -85,4 +85,30 @@ test('Gantt remains usable after local hydration in offline and local-only deplo
   assert.equal(isInitialSyncReady(base), true);
   assert.equal(isInitialSyncReady({ ...base, isConfigured: false, isOffline: false }), true);
   assert.equal(isInitialSyncReady({ ...base, isOffline: false, workspaceId: '', syncPhase: 'unauthenticated' }), true);
+});
+
+test('Gantt virtualization recalculates its visible day range when its container resizes', () => {
+  assert.match(gantt, /new ResizeObserver\(measureViewport\)/);
+  assert.match(gantt, /observer\?\.observe\(element\)/);
+  assert.match(gantt, /window\.addEventListener\('resize', measureViewport/);
+  assert.match(gantt, /updateVisibleDayRange\(element\)/);
+});
+
+test('Gantt requires a named profile linked to a real active-workspace establishment', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(app, /const isGanttReady = isInitialSyncReady && isEstablishmentReferenceReady/);
+
+  const base = {
+    profileId: 'est-hotel-oasis',
+    profileName: 'Hotel Oasis',
+    selectedEstablishmentId: 'all' as const,
+    establishments: [{ id: 'est-hotel-oasis', name: 'Hotel Oasis' }],
+    allowLocalOnly: false,
+  };
+  assert.equal(hasRealNamedEstablishment(base), true);
+  assert.equal(hasRealNamedEstablishment({ ...base, profileId: 'establishment-draft' }), false);
+  assert.equal(hasRealNamedEstablishment({ ...base, profileName: '   ' }), false);
+  assert.equal(hasRealNamedEstablishment({ ...base, establishments: [] }), false);
+  assert.equal(hasRealNamedEstablishment({ ...base, selectedEstablishmentId: 'est-other-hotel' }), false);
+  assert.equal(hasRealNamedEstablishment({ ...base, allowLocalOnly: true, establishments: [] }), true);
 });
