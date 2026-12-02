@@ -39,7 +39,7 @@ A sender persists the offered page and cursor before transmission. A receiver va
 
 ## PAKE-bound Noise transport core — implementation status
 
-The shared Rust PAKE core now implements a bounded cryptographic channel engine using the standard protocol name Noise_NNpsk0_25519_ChaChaPoly_SHA256 with Snow 0.10.0. It consumes the single-use SPAKE2+ session-key object and derives the domain-separated PSK inside Rust. The PSK is never returned through JNI, TypeScript, Java or the Windows UI.
+The shared Rust PAKE core now implements a bounded cryptographic channel engine using the standard protocol name Noise_NNpsk0_25519_ChaChaPoly_SHA256 with Snow 0.10.2. It consumes the single-use SPAKE2+ session-key object and derives the domain-separated PSK inside Rust. The PSK is never returned through JNI, TypeScript, Java or the Windows UI.
 
 The canonical APPNSV01 Noise prologue binds, in fixed initiator/responder order, both device IDs, workspace, establishment, membership epoch, accepted membership-frontier digest, both membership signing-key fingerprints and the confirmed PAKE transcript hash. The joining device is always the Noise initiator; the inviter is always the responder. A prologue mismatch or wrong PAKE-derived PSK causes handshake authentication to fail.
 
@@ -48,10 +48,11 @@ The responder authenticates the PAKE PSK in its encrypted second handshake messa
 This is the cryptographic channel engine, not a complete network transport. The TCP listener/client lifecycle, LAN peer address binding, Android socket plugin, Windows accept/connect worker, membership-authorizer hookup, replication-session adapter, ACK protocol and physical cross-platform validation are still open. The selected Snow implementation has not received an independent formal audit; its transport-state key zeroization behavior also requires explicit security review. Do not enable production multi-device mode until these issues are closed.
 
 
-### RustSec RUSTSEC-2026-0620 scoped exception
+### RustSec RUSTSEC-2026-0620 — fixed dependency; no exception retained
 
-Snow 0.10.0 currently resolves curve25519-dalek 4.1.3 for its X25519 Diffie-Hellman provider. The RustSec advisory is specifically about the AVX-512 Edwards/Ristretto scalar-multiplication backend and explicitly states that x-only multiplication used by X25519 is unaffected. Snow's Dh25519 implementation calls MontgomeryPoint::mul_base_clamped and MontgomeryPoint::mul_clamped, not the affected Edwards/Ristretto operations. All project builds use stable Rust and do not set AVX-512 cfgs or target-cpu=native. The advisory is therefore ignored in .cargo/audit.toml with this rationale. Revisit and remove the exception when Snow upgrades its Curve25519 dependency or the transport provider changes.
+PR #51 upgraded Snow to `0.10.2`. Both committed lockfiles now resolve `curve25519-dalek 5.1.0`, which is the patched version listed by the [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0620). The advisory affects versions below 5.1.0; the prior `.cargo/audit.toml` ignore is therefore removed. Rust dependency auditing must remain fail-closed with no ignored advisories.
 
+The current source locks are `pake-core/Cargo.lock` and `windows-native/Cargo.lock`. Do not reintroduce an ignore for RUSTSEC-2026-0620 unless a future lockfile demonstrably resolves an affected version and a new reviewed mitigation is documented.
 
 ## 2026-12-01 — authenticated channel binding v2 and native readback
 
