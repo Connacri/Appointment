@@ -176,3 +176,23 @@ No physical acceptance runs have been supplied or completed as of this document'
 - Automated Windows test coverage includes a loopback PAKE exchange on one TCP endpoint followed by Noise mutual key confirmation and encrypted request/response on a second endpoint, plus source-IP limiter window/capacity tests.
 - The transport functions are not yet connected to the Windows Win32 pairing UI or Android UI approval flow. PAKE does not create signed membership admission. The successful tests above are CI/local-loopback evidence only.
 - No physical Windows↔Android session was executed. HW-01..HW-04, PA-01..PA-10 and TR-01..TR-10 remain NOT RUN. Production remains `SINGLE_DEVICE`.
+
+
+### 2026-12-02 — current-main implementation reconciliation
+
+Audited main baseline: `d4e7e437fb1f4909a49d4a51a707776c44d59c60` (release `v1.3.3`).
+
+Current source includes additional implementation components that should be exercised by this matrix:
+
+- Windows native PAKE TCP listener pairing and a separate Noise TCP endpoint bound to the selected LAN interface.
+- Windows PAKE→Noise loopback integration coverage: [Quality Checks 46676834321](https://github.com/Connacri/Appointment/actions/runs/46676834321) and [Windows Native 46676833687](https://github.com/Connacri/Appointment/actions/runs/46676833687).
+- Android Capacitor native JNI operations for Noise TCP listener, connect, accept, encrypted send and receive, plus bounded PAKE listener/socket handles.
+- Windows per-source-IP admission throttling and bounded rejection of unselected Noise connection sources.
+- IndexedDB atomic trusted-Genesis provisioning and the shared Rust historical membership evaluator.
+- PR #51 dependency hardening merged `snow 0.10.2`; this is a security dependency update, not transport interoperability evidence.
+
+These changes increase the available test surface but do not change the execution status below. Windows loopback tests do not prove Windows↔Android LAN interoperability. The Android native socket bridge does not prove that the Android application UI completes PAKE, signed admission and durable activation. No sanitized physical-device evidence has been supplied.
+
+The current development branch `feat/p2p-atomic-windows-genesis-bootstrap` additionally contains a candidate combined Windows SQLite trusted-anchor + signed-Genesis transaction. It is not merged and must pass CI/review before it is considered part of the supported baseline. It does not change any physical test result.
+
+**Execution status remains unchanged:** HW-01..HW-04, PA-01..PA-10, TR-01..TR-10, network/fault tests, PMS business invariants, persistence/recovery and independent security review remain NOT RUN until actual device evidence is recorded. Production remains `SINGLE_DEVICE`.
