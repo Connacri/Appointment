@@ -383,7 +383,10 @@ mod tests {
         let database_path = directory.path().join("appointment.sqlite3");
         std::fs::create_dir(&database_path).unwrap();
 
-        let error = initialize_local_database(directory.path()).unwrap_err();
+        let error = match initialize_local_database(directory.path()) {
+            Ok(_) => panic!("a directory cannot be used as the SQLite database file"),
+            Err(error) => error,
+        };
         assert!(error.contains("appointment.sqlite3"));
         assert!(error.contains("filesystem preflight"));
     }
