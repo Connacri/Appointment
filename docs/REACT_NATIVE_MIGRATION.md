@@ -1,7 +1,8 @@
 # React Native Android Migration — Appointment PMS
 
-**Status: architecture decision selected; implementation not started.**  
+**Status: isolated React Native/Hermes bootstrap implemented; first CI build and emulator smoke test pending. Production migration and data cutover have not started.**  
 **Decision date:** 2026-11-30  
+**Bootstrap update:** 2026-12-02  
 **Target:** replace the Android Capacitor/WebView UI with a real React Native application. Keep the Web/PWA application as React DOM + Vite.
 
 ## 1. Decision and non-goals
@@ -36,6 +37,24 @@ At repository commit [814a49e5e0248b11d6ffd0d176aa5dd865f6c56d](https://github.c
 - The current proUSB transport contract is browser-oriented. The Android USB Host implementation and real-device protocol verification are separate native tasks.
 
 These facts describe the current build, not the target architecture.
+
+## 2.1 React Native bootstrap implementation — 2026-12-02
+
+Commit [9d04a25](https://github.com/Connacri/Appointment/commit/9d04a25f35cee809832fbb6580fb04192a9ae887) adds the isolated apps/android-native/ target. It is intentionally independent of the existing root package and android/ Capacitor project.
+
+Pinned baseline:
+- React Native 0.88.1 / React 19.3.0, Hermes enabled and New Architecture enabled.
+- Node 22.11.0+; GitHub Actions uses JDK 21.
+- Gradle wrapper 9.4.1; compile SDK 37; Build Tools 37.0.0; target SDK 36; min SDK 24; NDK 27.1.12297006; Kotlin 2.2.0.
+- Metro watches the shared root src/ folder and resolves dependencies from the native app before root node_modules, so shared modules can be adopted without resolving a second React runtime.
+- The debug variant uses com.planning.oran.rnbootstrap for side-by-side emulator smoke tests. The release variant is configured with com.planning.oran, but no production signing configuration or secrets are present.
+- Existing Android permissions, singleTask launch mode and FileProvider authority/path contract are carried into the isolated manifest. The existing Capacitor manifest and Gradle files are untouched.
+
+Workflow [Android React Native (Hermes), run 46870582615](https://github.com/Connacri/Appointment/actions/runs/46870582615) builds a bundled debug APK, launches it on an API 36 emulator, and checks the accessibility startup marker plus the Hermes runtime marker. It was still in progress at the time this update was written. A successful CI run will prove only the bootstrap emulator path, not physical-device acceptance or production signing compatibility.
+
+The canonical UI skill path required by AGENTS.md was restored from the full .claude/skills/ui-ux-design-master/SKILL.md source in commit [b8462d9](https://github.com/Connacri/Appointment/commit/b8462d943c04fb3ed284576cb9bddf88e25dd3d6).
+
+**Not implemented:** PMS screens, native SQLite persistence, IndexedDB export/import, Rust membership/PAKE RN modules, LAN discovery RN module, USB Host, camera, file/print adapters, offline domain command integration or production cutover. Continue with #35/#36 as hard data gates; #38/#39 remain dependent workstreams.
 
 ### Initial browser / Capacitor API inventory
 
