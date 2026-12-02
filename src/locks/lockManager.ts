@@ -265,95 +265,134 @@ class LockManager {
    * Once imported the app works on the very same rooms, guests and cards as
    * CardLock.exe — including byte-for-byte reuse of existing card records.
    */
-  public async importMdb(file: File): Promise<MdbSnapshot> {
-    // Keep a reference to the previously loaded database for the migration
-    // guard, then force-clear the cached snapshot so stale data from a
-    // previous import can never mask a freshly read file.
-    const hadLoadedDatabase = !!this.mdbSnapshot?.systemProfile;
-    this.mdbSnapshot = null;
-    localStorage.removeItem('omnibook_prousb_mdb_snapshot');
-    // Also clear any previously imported cards so they don't mask new data.
-    this.issuedCards = this.issuedCards.filter((card) => !card.id.startsWith('mdb-card-'));
-    this.saveIssuedCards();
+  public async previewMdb(file: File): Promise<MdbSnapshot> {
     const data = await file.arrayBuffer();
     const snapshot = await parseCardLockMdb(data, file.name);
-    // Kept so the UI can flag a frozen `Program Files` copy (Windows writes the
-    // VirtualStore one) without reading the file again.
     snapshot.fileLastModified =
       typeof file.lastModified === 'number' && file.lastModified > 0
         ? new Date(file.lastModified).toISOString()
         : null;
+    return snapshot;
+  }
 
+  /**
+   * Imports the original software database (CardLock.mdb).
+   * Parsing, structural validation and hotel-identity checks complete before
+   * any active state is changed. A corrupt, empty or refused import therefore
+   * cannot erase the currently loaded hotel or its issued-card history.
+   */
+  public async importMdb(file: File): Promise<MdbSnapshot> {
+    const snapshot = await this.previewMdb(file);
+    return this.importMdbSnapshot(snapshot);
+  }
+
+  /**
+   * Commits a previously previewed CardLock snapshot after rechecking it
+   * against the currently active hotel identity.
+   */
+  public async importMdbSnapshot(snapshot: MdbSnapshot): Promise<MdbSnapshot> {
+    if (snapshot.buildings.length === 0 && snapshot.rooms.length === 0) {
+      throw new Error('Aucun bâtiment déclaré dans BuildingInfo ni aucune chambre dans RoomInfo. L’inventaire existant a été conservé.');
+    }
+    // Wait for the IndexedDB hydration before calculating the replacement set;
+    // otherwise a fast import could race the initial card-store load.
+    await this.issuedCardsReady;
+
+    // Capture the old identity BEFORE replacing the snapshot. Clearing the
+    // active snapshot first makes getSiteCode() return undefined and bypasses
+    // the hotel-switch/recommissioning guard.
+    const previousSnapshot = this.mdbSnapshot;
+    const hadLoadedDatabase = !!previousSnapshot?.systemProfile;
+    const currentSiteCode = previousSnapshot?.systemProfile
+      ? ((previousSnapshot.systemProfile.site[0] << 8) | previousSnapshot.systemProfile.site[1]) & 0x3fff
+      : undefined;
     const nextSiteCode = snapshot.systemProfile
       ? ((snapshot.systemProfile.site[0] << 8) | snapshot.systemProfile.site[1]) & 0x3fff
       : null;
     const previousSiteRaw = localStorage.getItem('appointment_prousb_previous_site');
-    const currentSiteCode = this.getSiteCode();
+    const recommissioningRequired =
+      localStorage.getItem('appointment_prousb_recommissioning_required') === 'true';
+
     const decision = resolveCardLockImport({
       nextSiteCode,
       currentSiteCode,
-      // A loaded database means the user is still attached to a hotel: going
-      // back to the previous site must stay refused until every lock has been
-      // physically reprogrammed. Without a loaded database the markers can
-      // only come from a purge/disconnect, where the same site is the same
-      // hotel and the import must be allowed (otherwise both import and card
-      // issuance deadlock).
       hasLoadedDatabase: hadLoadedDatabase,
       previousSite: previousSiteRaw,
-      recommissioningRequired:
-        localStorage.getItem('appointment_prousb_recommissioning_required') === 'true',
+      recommissioningRequired,
     });
     if (decision.blocked) {
       throw new Error('Sécurité hôtel : la nouvelle base CardLock utilise le même code système que l’ancien hôtel. Créez une identité système CardLock différente avant de programmer les serrures.');
     }
-    if (decision.clearGuard) {
-      // Same hotel identity: a plain disconnect/re-import or a re-import after
-      // a data purge. Never a migration, so drop the stale markers.
-      localStorage.removeItem('appointment_prousb_previous_site');
-      localStorage.removeItem('appointment_prousb_recommissioning_required');
-    }
+
+    // Prepare the complete replacement in memory before committing it.
+    // App-issued cards survive a same-hotel refresh; a hotel switch retains
+    // only reset/system cards from the previous hotel.
+    let localCards = this.issuedCards.filter((card) => !card.id.startsWith('mdb-card-'));
     if (decision.siteChanged) {
-      if (previousSiteRaw === null && currentSiteCode !== undefined) {
-        localStorage.setItem('appointment_prousb_previous_site', String(currentSiteCode));
+      localCards = localCards.filter((card) => card.type === 'reset' || card.type === 'hard_reset');
+    }
+    const knownHex = new Set(localCards.map((card) => card.rawHex.toUpperCase()));
+    const importedCards = snapshot.cards.flatMap((card) => {
+      const rawHex = card.hex.toUpperCase();
+      if (knownHex.has(rawHex)) return [];
+      knownHex.add(rawHex);
+      return [{
+        id: `mdb-card-${card.id}`,
+        rawHex: card.hex,
+        type: this.mapCardTypeFromDai(card.typeIndex & 0xf0),
+        cardIndex: card.typeIndex & 0x0f,
+        holderName: card.holder || `Carte ${card.id}`,
+        operator: card.operator || 'MDB',
+        issuedAt: snapshot.importedAt,
+        status: (card.status && /erase/i.test(card.status) ? 'revoked' : 'active') as IssuedCardRecord['status'],
+        validUntil: 'N/A',
+      }];
+    });
+
+    // Stage local metadata, then durably replace the card projection. The
+    // IndexedDB operation is transactional; any failure restores the previous
+    // snapshot and hotel-migration markers before the import can be reported.
+    const nextIssuedCards = [...localCards, ...importedCards];
+    const metadataKeys = [
+      'omnibook_prousb_mdb_snapshot',
+      'appointment_prousb_previous_site',
+      'appointment_prousb_recommissioning_required',
+    ] as const;
+    const previousMetadata = new Map<string, string | null>(
+      metadataKeys.map((key) => [key, localStorage.getItem(key)]),
+    );
+    try {
+      localStorage.setItem('omnibook_prousb_mdb_snapshot', JSON.stringify(snapshot));
+      if (decision.clearGuard) {
+        localStorage.removeItem('appointment_prousb_previous_site');
+        localStorage.removeItem('appointment_prousb_recommissioning_required');
       }
-      localStorage.setItem('appointment_prousb_recommissioning_required', 'true');
-      // Old access cards must not be offered for the new hotel. Keep only the
-      // system/reset record needed to audit the transition.
-      this.issuedCards = this.issuedCards.filter((card) => card.type === 'reset' || card.type === 'hard_reset');
-      this.saveIssuedCards();
+      if (decision.siteChanged) {
+        if (previousSiteRaw === null && currentSiteCode !== undefined) {
+          localStorage.setItem('appointment_prousb_previous_site', String(currentSiteCode));
+        }
+        localStorage.setItem('appointment_prousb_recommissioning_required', 'true');
+      }
+      await indexedDb.replaceStore('issuedCards', nextIssuedCards);
+      try { localStorage.removeItem('omnibook_prousb_issued_cards'); } catch { /* legacy cleanup only */ }
+    } catch (error) {
+      for (const [key, value] of previousMetadata) {
+        try {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+        } catch (rollbackError) {
+          console.error('[LockManager] CardLock import metadata rollback failed:', { key, rollbackError });
+        }
+      }
+      throw new Error(
+        `Import CardLock non validé : échec de persistance locale. Les cartes précédentes restent la référence. ${(error as Error).message}`,
+      );
     }
 
+    // Publish the new state only after durable persistence succeeds.
     this.mdbSnapshot = snapshot;
-    this.saveMdbSnapshot();
-    console.log('[LockManager] Imported:', file.name, 'modified:', file.lastModified, 'counts:', snapshot.counts, 'systemId:', snapshot.systemProfile ? ((snapshot.systemProfile.site[0] << 8) | snapshot.systemProfile.site[1]) & 0x3fff : 'none');
-
-    // Reflect the imported data in the app model. Cards written by this app do
-    // not exist in CardLock.mdb, so they must survive the import: keep the
-    // local ones, replace only the previously imported rows, and de-duplicate
-    // on the 32-hex image.
-    if (snapshot.cards.length > 0) {
-      const localCards = this.issuedCards.filter((card) => !card.id.startsWith('mdb-card-'));
-      const knownHex = new Set(localCards.map((card) => card.rawHex.toUpperCase()));
-      const importedCards = snapshot.cards
-        .map((card) => ({
-          id: `mdb-card-${card.id}`,
-          rawHex: card.hex,
-          type: this.mapCardTypeFromDai(card.typeIndex & 0xf0),
-          cardIndex: card.typeIndex & 0x0f,
-          holderName: card.holder || `Carte ${card.id}`,
-          operator: card.operator || 'MDB',
-          issuedAt: snapshot.importedAt,
-          status: (card.status && /erase/i.test(card.status) ? 'revoked' : 'active') as IssuedCardRecord['status'],
-          validUntil: 'N/A',
-        }))
-        .filter((card) => !knownHex.has(card.rawHex.toUpperCase()));
-      this.issuedCards = [...localCards, ...importedCards];
-      this.saveIssuedCards();
-    }
-
-    // BuildingInfo contains buildings, not the parent hotel's identity or a user-selected default.
-    // Do not copy the first building into hotelName/defaultBuildingNo.
-
+    this.issuedCards = nextIssuedCards;
+    console.log('[LockManager] Imported:', snapshot.fileName, 'modified:', snapshot.fileLastModified, 'counts:', snapshot.counts, 'systemId:', nextSiteCode ?? 'none');
     this.notifyStateListeners();
     console.log('[LockManager] CardLock.mdb imported:', snapshot.counts, snapshot.systemProfile);
     return snapshot;
