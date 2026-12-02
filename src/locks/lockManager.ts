@@ -299,6 +299,9 @@ class LockManager {
     if (snapshot.buildings.length === 0 && snapshot.rooms.length === 0) {
       throw new Error('Aucun bâtiment déclaré dans BuildingInfo ni aucune chambre dans RoomInfo. L’inventaire existant a été conservé.');
     }
+    // Wait for the IndexedDB hydration before calculating the replacement set;
+    // otherwise a fast import could race the initial card-store load.
+    await this.issuedCardsReady;
 
     // Capture the old identity BEFORE replacing the snapshot. Clearing the
     // active snapshot first makes getSiteCode() return undefined and bypasses
@@ -334,8 +337,11 @@ class LockManager {
       localCards = localCards.filter((card) => card.type === 'reset' || card.type === 'hard_reset');
     }
     const knownHex = new Set(localCards.map((card) => card.rawHex.toUpperCase()));
-    const importedCards = snapshot.cards
-      .map((card) => ({
+    const importedCards = snapshot.cards.flatMap((card) => {
+      const rawHex = card.hex.toUpperCase();
+      if (knownHex.has(rawHex)) return [];
+      knownHex.add(rawHex);
+      return [{
         id: `mdb-card-${card.id}`,
         rawHex: card.hex,
         type: this.mapCardTypeFromDai(card.typeIndex & 0xf0),
@@ -345,26 +351,52 @@ class LockManager {
         issuedAt: snapshot.importedAt,
         status: (card.status && /erase/i.test(card.status) ? 'revoked' : 'active') as IssuedCardRecord['status'],
         validUntil: 'N/A',
-      }))
-      .filter((card) => !knownHex.has(card.rawHex.toUpperCase()));
+      }];
+    });
 
-    // Commit only after parsing and all refusal conditions have passed.
-    this.mdbSnapshot = snapshot;
-    this.issuedCards = [...localCards, ...importedCards];
-
-    if (decision.clearGuard) {
-      localStorage.removeItem('appointment_prousb_previous_site');
-      localStorage.removeItem('appointment_prousb_recommissioning_required');
-    }
-    if (decision.siteChanged) {
-      if (previousSiteRaw === null && currentSiteCode !== undefined) {
-        localStorage.setItem('appointment_prousb_previous_site', String(currentSiteCode));
+    // Stage local metadata, then durably replace the card projection. The
+    // IndexedDB operation is transactional; any failure restores the previous
+    // snapshot and hotel-migration markers before the import can be reported.
+    const nextIssuedCards = [...localCards, ...importedCards];
+    const metadataKeys = [
+      'omnibook_prousb_mdb_snapshot',
+      'appointment_prousb_previous_site',
+      'appointment_prousb_recommissioning_required',
+    ] as const;
+    const previousMetadata = new Map<string, string | null>(
+      metadataKeys.map((key) => [key, localStorage.getItem(key)]),
+    );
+    try {
+      localStorage.setItem('omnibook_prousb_mdb_snapshot', JSON.stringify(snapshot));
+      if (decision.clearGuard) {
+        localStorage.removeItem('appointment_prousb_previous_site');
+        localStorage.removeItem('appointment_prousb_recommissioning_required');
       }
-      localStorage.setItem('appointment_prousb_recommissioning_required', 'true');
+      if (decision.siteChanged) {
+        if (previousSiteRaw === null && currentSiteCode !== undefined) {
+          localStorage.setItem('appointment_prousb_previous_site', String(currentSiteCode));
+        }
+        localStorage.setItem('appointment_prousb_recommissioning_required', 'true');
+      }
+      await indexedDb.replaceStore('issuedCards', nextIssuedCards);
+      try { localStorage.removeItem('omnibook_prousb_issued_cards'); } catch { /* legacy cleanup only */ }
+    } catch (error) {
+      for (const [key, value] of previousMetadata) {
+        try {
+          if (value === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, value);
+        } catch (rollbackError) {
+          console.error('[LockManager] CardLock import metadata rollback failed:', { key, rollbackError });
+        }
+      }
+      throw new Error(
+        `Import CardLock non validé : échec de persistance locale. Les cartes précédentes restent la référence. ${(error as Error).message}`,
+      );
     }
 
-    this.saveMdbSnapshot();
-    this.saveIssuedCards();
+    // Publish the new state only after durable persistence succeeds.
+    this.mdbSnapshot = snapshot;
+    this.issuedCards = nextIssuedCards;
     console.log('[LockManager] Imported:', snapshot.fileName, 'modified:', snapshot.fileLastModified, 'counts:', snapshot.counts, 'systemId:', nextSiteCode ?? 'none');
     this.notifyStateListeners();
     console.log('[LockManager] CardLock.mdb imported:', snapshot.counts, snapshot.systemProfile);
