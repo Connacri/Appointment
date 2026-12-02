@@ -6,7 +6,7 @@
 
 ## 1. Current verified repository snapshot
 
-**Current main head: `1331e50531c5fd010c4e4cef5bc71b42589cd7dd` (2026-12-02 11:33 UTC); last audited pre-bootstrap baseline: `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f`; published release: `v1.3.6`.** PR #51 is merged. It upgrades the Rust Noise dependency `snow` to `0.10.2` and refreshes the Android JNI lockfile. PR #50's installer resilience work and PR #54's writable-temp recovery for the Windows uninstall smoke test are also merged.
+**Last audited pre-bootstrap baseline: `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f`; latest published release at this review: `v1.3.6` (2026-12-02).** PR #51 is merged. It upgrades the Rust Noise dependency `snow` to `0.10.2` and refreshes the Android JNI lockfile. PR #50's installer resilience work and PR #54's writable-temp recovery for the Windows uninstall smoke test are also merged.
 
 This snapshot is intentionally separated from the historical engineering notes below. Historical entries retain their original dates and must not override this current-main register.
 
