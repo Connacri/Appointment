@@ -180,7 +180,7 @@ No physical acceptance runs have been supplied or completed as of this document'
 
 ### 2026-12-02 — current-main implementation reconciliation
 
-Audited main baseline: `d4e7e437fb1f4909a49d4a51a707776c44d59c60` (release `v1.3.3`).
+Audited main baseline: `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f` (2026-12-02 11:06 UTC; release `v1.3.3`). PR #54 changes the Windows uninstall smoke-test environment only.
 
 Current source includes additional implementation components that should be exercised by this matrix:
 
