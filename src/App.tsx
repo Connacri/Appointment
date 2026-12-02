@@ -17,6 +17,7 @@ import { WorkspaceProvider } from './services/supabase/WorkspaceContext';
 import { PullToRefresh } from './components/PullToRefresh';
 import { useBrandIconSync } from './hooks/useBrandIconSync';
 import { getTranslation } from './i18n/translations';
+import { hasRealNamedEstablishment } from './services/supabase/initialSyncReadiness';
 
 const BookingModal = React.lazy(() =>
   import('./components/BookingModal').then((m) => ({ default: m.BookingModal })),
@@ -189,6 +190,9 @@ const MainLayout: React.FC = () => {
     hasOnboarded,
     refreshWorkspaces,
     establishmentProfile,
+    establishments,
+    selectedEstablishmentId,
+    isOffline,
     activeRoleDefinition,
     deviceMutationAvailability,
     deviceRegistry,
@@ -215,6 +219,19 @@ const MainLayout: React.FC = () => {
       setIsConfiguringDevice(false);
     }
   };
+
+  const hasNamedEstablishmentProfile =
+    establishmentProfile.id.trim().length > 0 &&
+    establishmentProfile.id !== 'establishment-draft' &&
+    establishmentProfile.name.trim().length > 0;
+  const isEstablishmentReferenceReady = hasRealNamedEstablishment({
+    profileId: establishmentProfile.id,
+    profileName: establishmentProfile.name,
+    selectedEstablishmentId,
+    establishments,
+    allowLocalOnly: isOffline || ['offline', 'unconfigured', 'unauthenticated'].includes(cloudSyncStatus.phase),
+  });
+  const isGanttReady = isInitialSyncReady && isEstablishmentReferenceReady;
 
   useBrandIconSync(establishmentProfile?.logoUrl, establishmentProfile?.name);
 
@@ -351,7 +368,7 @@ const MainLayout: React.FC = () => {
             <ViewErrorBoundary language={language}>
               <Suspense fallback={<ViewFallback />}>
                 {activeView === 'planning' && activeRoleDefinition.allowedTabs.includes('planning') && (
-                  isInitialSyncReady ? (
+                  isGanttReady ? (
                     <>
                       <PlanningTimeline />
                       <LegendBar />
@@ -361,26 +378,42 @@ const MainLayout: React.FC = () => {
                       <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
                         <span className={`mx-auto mb-3 block h-8 w-8 rounded-full border-2 border-blue-200 border-t-blue-600 ${cloudSyncStatus.isSyncing ? 'animate-spin' : ''}`} />
                         <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                          {language === 'fr' ? 'Synchronisation requise avant le Gantt' : language === 'ar' ? 'المزامنة مطلوبة قبل المخطط' : 'Sync required before opening Gantt'}
+                          {isInitialSyncReady
+                            ? (language === 'fr' ? 'Établissement requis avant le Gantt' : language === 'ar' ? 'المؤسسة مطلوبة قبل المخطط' : 'Establishment required before Gantt')
+                            : (language === 'fr' ? 'Synchronisation requise avant le Gantt' : language === 'ar' ? 'المزامنة مطلوبة قبل المخطط' : 'Sync required before opening Gantt')}
                         </h2>
                         <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                          {cloudSyncStatus.lastError
-                            ? cloudSyncStatus.lastError
-                            : cloudSyncStatus.phase === 'no_workspace'
-                              ? (language === 'fr' ? 'Aucun espace de travail autorisé pour ce compte. Le propriétaire de l’hôtel doit vous ajouter comme membre du workspace.' : language === 'ar' ? 'لا توجد مساحة عمل مصرح بها لهذا الحساب. يجب على مالك الفندق إضافتك كعضو.' : 'This account has no accessible workspace. The hotel owner must add you as a workspace member.')
-                              : cloudSyncStatus.isSyncing
-                                ? (language === 'fr' ? 'Chargement et vérification des données de cet espace…' : language === 'ar' ? 'جارٍ تحميل بيانات مساحة العمل والتحقق منها…' : 'Loading and verifying this workspace data…')
-                                : (language === 'fr' ? 'Le Gantt restera masqué tant que le premier chargement et la vérification de synchronisation ne sont pas terminés.' : language === 'ar' ? 'سيبقى المخطط مخفيًا حتى اكتمال التحميل الأول والتحقق من المزامنة.' : 'Gantt stays hidden until the initial load and sync verification are complete.')}
+                          {isInitialSyncReady
+                            ? (language === 'fr'
+                              ? 'Le profil doit référencer un établissement réel, nommé et présent dans cet espace de travail. Vérifiez sa fiche avant d’ouvrir le planning.'
+                              : language === 'ar'
+                                ? 'يجب أن يشير الملف الشخصي إلى مؤسسة حقيقية ذات اسم ومسجلة في مساحة العمل هذه. تحقق من بياناتها قبل فتح المخطط.'
+                                : 'The profile must reference a real, named establishment registered in this workspace. Verify its profile before opening the planner.')
+                            : cloudSyncStatus.lastError
+                              ? cloudSyncStatus.lastError
+                              : cloudSyncStatus.phase === 'no_workspace'
+                                ? (language === 'fr' ? 'Aucun espace de travail autorisé pour ce compte. Le propriétaire de l’hôtel doit vous ajouter comme membre du workspace.' : language === 'ar' ? 'لا توجد مساحة عمل مصرح بها لهذا الحساب. يجب على مالك الفندق إضافتك كعضو.' : 'This account has no accessible workspace. The hotel owner must add you as a workspace member.')
+                                : cloudSyncStatus.isSyncing
+                                  ? (language === 'fr' ? 'Chargement et vérification des données de cet espace…' : language === 'ar' ? 'جارٍ تحميل بيانات مساحة العمل والتحقق منها…' : 'Loading and verifying this workspace data…')
+                                  : (language === 'fr' ? 'Le Gantt restera masqué tant que le premier chargement et la vérification de synchronisation ne sont pas terminés.' : language === 'ar' ? 'سيبقى المخطط مخفيًا حتى اكتمال التحميل الأول والتحقق من المزامنة.' : 'Gantt stays hidden until the initial load and sync verification are complete.')}
                         </p>
                         <button
                           type="button"
                           disabled={cloudSyncStatus.isSyncing}
-                          onClick={() => void forceSupabaseSync()}
+                          onClick={() => {
+                            if (isInitialSyncReady && (!hasNamedEstablishmentProfile || (selectedEstablishmentId !== 'all' && selectedEstablishmentId !== establishmentProfile.id))) {
+                              setIsEstablishmentModalOpen(true);
+                            } else {
+                              void forceSupabaseSync();
+                            }
+                          }}
                           className="mt-4 min-h-10 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-500 disabled:cursor-wait disabled:opacity-60"
                         >
                           {cloudSyncStatus.isSyncing
                             ? (language === 'fr' ? 'Synchronisation…' : language === 'ar' ? 'جارٍ التزامن…' : 'Synchronizing…')
-                            : (language === 'fr' ? 'Réessayer la synchronisation' : language === 'ar' ? 'إعادة محاولة المزامنة' : 'Retry synchronization')}
+                            : isInitialSyncReady
+                              ? (language === 'fr' ? 'Vérifier la fiche établissement' : language === 'ar' ? 'التحقق من ملف المؤسسة' : 'Verify establishment profile')
+                              : (language === 'fr' ? 'Réessayer la synchronisation' : language === 'ar' ? 'إعادة محاولة المزامنة' : 'Retry synchronization')}
                         </button>
                       </div>
                     </section>
