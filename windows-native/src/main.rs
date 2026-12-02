@@ -420,7 +420,13 @@ mod tests {
     fn database_open_uses_wal_mode_on_a_writable_directory() {
         let directory = tempfile::tempdir().unwrap();
         let database_path = directory.path().join("appointment.sqlite3");
-        assert!(database::PmsDatabase::open(&database_path).is_ok());
+        let _database = database::PmsDatabase::open(&database_path).unwrap();
+
+        let connection = rusqlite::Connection::open(&database_path).unwrap();
+        let journal_mode: String = connection
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
     }
 
 }
