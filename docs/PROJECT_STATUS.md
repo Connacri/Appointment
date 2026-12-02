@@ -30,6 +30,14 @@ This snapshot is intentionally separated from the historical engineering notes b
 - Restored the canonical UI/UX skill path from the complete existing .claude/skills/ source in commit [b8462d9](https://github.com/Connacri/Appointment/commit/b8462d943c04fb3ed284576cb9bddf88e25dd3d6); the missing-path blocker is resolved.
 - This is a startup/CI slice only. No IndexedDB export/import, native SQLite PMS repository, PAKE/membership bridge, LAN adapter, USB Host, camera, PMS screen parity or production cutover is implemented. Keep the legacy Capacitor path intact.
 
+
+### Native SQLite mapping audit — 2026-12-02
+
+- Added [docs/ANDROID_SQLITE_MAPPING.md](ANDROID_SQLITE_MAPPING.md) for the first evidence-based mapping of all 27 IndexedDB v18 stores against the existing Windows Rust SQLite implementation.
+- Existing Windows storage is PmsDatabase schema v12 using rusqlite 0.32 with bundled SQLite. Its executable crate is Windows-only, but database/domain/P2P modules are platform-neutral candidates for extraction into a shared Rust storage core and Android JNI adapter. This is the preferred direction; no extraction or Android JNI database code has been implemented yet.
+- Confirmed gaps include archive records/manifests, local-only business entities and P2P metadata; narrower booking indexes; non-unique invoice document-number index; membership conflict enum mismatch; and different equivocation key representation. The mapping doc marks generic entity-record mappings as candidates, not proven parity.
+- No SQLite database is opened by the RN bootstrap. No PMS data is migrated or switched to native storage. #35 remains the lossless IndexedDB export/import gate; #36 remains open.
+
 ### Current P2P implementation — verified source state
 
 | Component | Current state | Boundary / remaining work |
@@ -64,7 +72,7 @@ Relevant source evidence:
 4. **P1 — production session lifecycle:** wire the existing Noise/RPC adapters into Windows GUI accept and Android pairing UX; add secure pairwise credential persistence or a deliberately documented fresh-PAKE reconnect policy, lifecycle cancellation, reconnect and physical fault tests. Keep independent peer cursors and cloud cursors.
 5. **P1 — business convergence:** complete atomic mutation/event boundaries and domain validation for bookings, stock, invoices/payments and the remaining PMS entities.
 6. **P1 — interoperability and recovery:** shared vectors, browser/WebView harness, native crash/restart/fault tests, physical Windows↔Windows, Windows↔Android and Android↔Android.
-7. **P1 — Android migration:** #37 now has an isolated RN/Hermes bootstrap; first CI build and emulator smoke test are pending. Continue #35 legacy IndexedDB migration proof and #36 native SQLite contract before data access or production cutover; then #38 native adapters and #39 screen parity.
+7. **P1 — Android migration:** #37 has an isolated RN/Hermes bootstrap; CI has passed TypeScript and is compiling the bundled APK. #36 now has a first 27-store SQLite mapping audit; next is shared Rust storage-core extraction and Android JNI. #35 remains the lossless IndexedDB export/import gate; no data access or production cutover before #35/#36 pass.
 8. **P2 — independent security review and release evidence:** no unresolved critical/high finding; no production multi-device activation before all physical acceptance gates pass.
 
 ### Product and architecture decisions
