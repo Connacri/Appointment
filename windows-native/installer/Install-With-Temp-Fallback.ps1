@@ -44,38 +44,49 @@ try {
         throw 'Appointment-PMS-Setup-v*.exe was not found. Extract the complete Windows Native ZIP and retry.'
     }
 
-    # Inno SetupLdr creates its IS-*.tmp directory before the installer UI starts.
-    # Probe candidate locations first; never assume the configured Windows TEMP is writable.
+    # Inno Setup 6.5+ uses GetTempPath2 where available and creates its own
+    # secured IS-*.tmp child under the top-level per-user temp directory.
+    # Do not point it at an app-owned GUID subdirectory: endpoint protection or
+    # inherited ACLs may allow our probe but deny SetupLdr's secured child.
+    # Prefer the Windows-standard LocalAppData\Temp root, then safe user roots.
     $candidates = @(
-        (Join-Path $env:LOCALAPPDATA 'Connacri\Appointment\InstallerTemp'),
-        (Join-Path $env:USERPROFILE 'Appointment-PMS-InstallerTemp'),
-        (Join-Path $env:LOCALAPPDATA 'Temp\Appointment-PMS-InstallerTemp')
-    ) | Select-Object -Unique
+        (Join-Path $env:LOCALAPPDATA 'Temp'),
+        $env:TEMP,
+        $env:TMP,
+        (Join-Path $env:USERPROFILE 'AppData\Local\Temp'),
+        $env:USERPROFILE
+    ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
 
     $lastError = $null
     foreach ($candidate in $candidates) {
-        $candidatePath = Join-Path $candidate ([Guid]::NewGuid().ToString('N'))
-        $probe = Join-Path $candidatePath '.write-test'
+        $candidatePath = [System.IO.Path]::GetFullPath($candidate.Trim('"'))
+        $probeDirectory = Join-Path $candidatePath ('.appointment-pms-probe-' + [Guid]::NewGuid().ToString('N'))
+        $probe = Join-Path $probeDirectory '.write-test'
         try {
-            New-Item -ItemType Directory -Path $candidatePath -Force | Out-Null
+            if (-not (Test-Path -LiteralPath $candidatePath -PathType Container)) {
+                New-Item -ItemType Directory -Path $candidatePath -Force | Out-Null
+            }
+            # Test the same operation SetupLdr needs: creating a child directory,
+            # then writing a file inside it. A file-only probe is insufficient.
+            New-Item -ItemType Directory -Path $probeDirectory -ErrorAction Stop | Out-Null
             [System.IO.File]::WriteAllText($probe, 'Appointment PMS installer temp check')
-            Remove-Item -LiteralPath $probe -Force
+            Remove-Item -LiteralPath $probeDirectory -Recurse -Force
             $tempDirectory = $candidatePath
             break
         }
         catch {
             $lastError = $_
-            if (Test-Path -LiteralPath $candidatePath) {
-                Remove-Item -LiteralPath $candidatePath -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $probeDirectory) {
+                Remove-Item -LiteralPath $probeDirectory -Recurse -Force -ErrorAction SilentlyContinue
             }
         }
     }
 
     if (-not $tempDirectory) {
-        throw "No writable per-user temporary directory could be created. Check Windows profile ACLs, Controlled Folder Access and endpoint security. Last error: $lastError"
+        throw "No Windows temporary root allows SetupLdr-style child-directory creation. Check the Windows profile ACLs, Controlled Folder Access and endpoint security. Last error: $lastError"
     }
 
-    # SetupLdr inherits these process-scoped variables and creates IS-*.tmp below this path.
+    # SetupLdr must create its own IS-*.tmp directly below this top-level root.
     [Environment]::SetEnvironmentVariable('TMP', $tempDirectory, 'Process')
     [Environment]::SetEnvironmentVariable('TEMP', $tempDirectory, 'Process')
 
