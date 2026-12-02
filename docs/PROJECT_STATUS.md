@@ -6,22 +6,67 @@
 
 ## 1. Current verified repository snapshot
 
-**P2P implementation baseline: `cfdc51174c4200af6f65938bc6d238b59e517708` on `main`; release version: `1.2.89`.** Published [Appointment PMS v1.2.89](https://github.com/Connacri/Appointment/releases/tag/v1.2.89) with signed Android APK/AAB and native Windows executable/installer. The release includes the shared Noise RPC adapters and Windows native SQLite integration. The React Native migration commits are documentation/issues only; no application runtime or data schema was changed.
+**Audited main baseline: `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f` (2026-12-02 11:06 UTC); published release: `v1.3.3`.** PR #51 is merged. It upgrades the Rust Noise dependency `snow` to `0.10.2` and refreshes the Android JNI lockfile. PR #50's installer resilience work and PR #54's writable-temp recovery for the Windows uninstall smoke test are also merged.
 
-- Current Android runtime is still **Capacitor 8 / WebView**. `MainActivity` extends `BridgeActivity`; Gradle includes `:capacitor-android`; PAKE and LAN integrations are Capacitor plugins. No React Native application, dependency or CI target has been implemented.
-- Owner decision: migrate Android UI to **React Native + Hermes + native Android Views**. Keep the Web/PWA as React DOM + Vite. Share only platform-neutral domain/application contracts and Rust cores, not DOM components or CSS.
-- The migration architecture and gates are documented in [REACT_NATIVE_MIGRATION.md](REACT_NATIVE_MIGRATION.md). This remains an architecture decision and a source/documentation audit, not an implementation.
-- Current Android PMS persistence is IndexedDB in WebView: `OmniBook_ObjectBox_Store`, schema v18 on `main`, including the seven additive establishment-scoped membership stores. `src/db/indexedDb.ts` includes indexes, compound keys, transaction boundaries, Outbox, tombstones, archive and P2P state. The Windows native companion uses SQLite; the full cross-platform PMS migration/parity remains open.
-- Critical blockers: prove export/import from a real installed Capacitor APK; decide and implement the native SQLite contract; preserve package ID `com.planning.oran`, production signing identity and all existing user data. Never cut over to an empty or partially imported database.
-- Initial browser API inventory identifies React DOM, IndexedDB/network globals, DOM/localStorage/lifecycle behavior, WebHID, camera/QR, print/download/file APIs, clipboard/haptics and a document-based WASM loader. Exhaustive screen/import tracing remains open.
-- The exact UI skill path required by `AGENTS.md`, `.agents/skills/ui-ux-design-master/SKILL.md`, is absent (404). An alternate copy under `.claude/skills/` does not satisfy the repository's explicit canonical-path requirement. Resolve this before creating or porting UI.
-- Existing Rust PAKE JNI is reusable but its Java entry point is currently a Capacitor plugin. The current Capacitor Android branch now includes a non-exportable Android Keystore P-256 membership signing primitive in PR #40; Windows CNG has a corresponding primitive. React Native module adapters, the JNI membership evaluator bridge, LAN discovery integration, USB Host and camera integrations remain open.
-- Production P2P remains gated to `SINGLE_DEVICE`. PAKE/discovery do not establish signed membership or authenticated transport.
-- Open PR [#40](https://github.com/Connacri/Appointment/pull/40) contains the additive v18 membership schema, strict Rust/WASM event inspection/evaluation and builder, deterministic projection mapper, IndexedDB membership repository, Android Keystore signer orchestration and Windows CNG native event builder. The repository evaluates WASM outside IDB transactions and rechecks revision, cursor and trusted anchor inside the strict write transaction. Local append commits only when Rust returns `accepted`; pending/disputed/rejected/missing outcomes and idempotent replays of unaccepted rows are rejected. The Rust/WASM builder computes the admin-set digest, produces exact signing bytes/recovery challenge, verifies signatures and serializes the canonical envelope; the TypeScript layer checks Android signer keys against the trusted snapshot and validates final envelope scope. The Windows builder uses CNG directly, checks the local public key against the active administrator snapshot, signs event/recovery bytes and verifies quorum including peer cosignatures. On code head `49fb7dc5fbda75df5243c7734a2a1f3a389cd1b2`, CI passed: Quality Checks (`46396120209`), Android Native (`46396119897`) and Windows Native (`46396119943`). Issue #33 remains open for wiring the builders into the real Windows Win32/SQLite and Android Capacitor/IndexedDB flows, browser/WebView runtime/fault evidence, WebCrypto policy, shared signature vectors, PAKE admission orchestration and physical-device interoperability. Do not enable multi-device.
-- Published release: [Appointment PMS v1.2.76 — Build #1134](https://github.com/Connacri/Appointment/releases/tag/v1.2.76).
-- Quality Checks on the code baseline `b13b6d2`: [run 46373622054](https://github.com/Connacri/Appointment/actions/runs/46373622054), all 9 jobs passed. Web Deploy on the same baseline: [run 46373622084](https://github.com/Connacri/Appointment/actions/runs/46373622084), subsequently completed successfully. The documentation-only migration update run [Quality Checks 46374107087](https://github.com/Connacri/Appointment/actions/runs/46374107087) was pending at last inspection; run [46374102037](https://github.com/Connacri/Appointment/actions/runs/46374102037) for the preceding migration-plan commit had production build, TypeScript, regression, data-contract, P2P and Android JNI jobs green while Rust PAKE and Windows native jobs were still running. Do not claim the latest documentation commit CI is green until its own run completes.
-- Previous documentation CI for `f973889`: [Quality Checks 46373521329](https://github.com/Connacri/Appointment/actions/runs/46373521329) and [Web Deploy 46373521358](https://github.com/Connacri/Appointment/actions/runs/46373521358) both passed.
+This snapshot is intentionally separated from the historical engineering notes below. Historical entries retain their original dates and must not override this current-main register.
 
+### Current platform and persistence baseline
+
+- Web/PWA: React 19 + Vite; IndexedDB remains the local persistence engine.
+- Shipping Android: Capacitor 8 / WebView; IndexedDB remains the current PMS and P2P membership store. React Native + Hermes is the selected migration direction, not an implemented production runtime.
+- Windows native: Rust + SQLite; Windows CNG provides non-exportable P-256 membership signing identities.
+- Android: native Capacitor plugins expose PAKE/JNI, Keystore signing and native socket operations. They are not yet equivalent to a completed React Native application.
+- Supabase remains an independent cloud replica/recovery path, never a LAN coordinator.
+- No ObjectBox or FyroDB replacement is authorized. Existing user data, package identity `com.planning.oran` and production signing identity must be preserved during any Android migration.
+
+### Current P2P implementation — verified source state
+
+| Component | Current state | Boundary / remaining work |
+|---|---|---|
+| LAN discovery | Implemented on Windows and Android | Presence only; discovery never grants trust |
+| SPAKE2+ / P-256 PAKE | Rust core and Windows/Android native bridges implemented | App-level inviter/joiner approval and signed admission are not complete |
+| Invitation controls | Ten-digit, five-minute, single-use invite; five-attempt budget | UI orchestration and restart-safe policy integration remain |
+| Windows TCP/Noise | Native PAKE TCP + separate Noise TCP endpoint orchestration exists | Loopback CI is not physical LAN interoperability; Win32 approval flow is incomplete |
+| Android Noise TCP | Native JNI socket bind/connect/accept/send/receive operations exist | Not yet wired into a complete Android inviter/joiner and membership workflow |
+| Transport hardening | Source-IP attempt limiter, bounded Windows accept filtering, Android PAKE listener/connection caps | Same-source DoS and physical network fault behaviour still require validation |
+| Signed membership core | Rust canonical event codec, trusted Genesis evaluator, historical DAG evaluator and no_std/WASM ABI implemented | Independent cryptographic review and platform conformance evidence remain |
+| Platform signing | Windows CNG and Android Keystore P-256 signing providers implemented | WebCrypto policy and physical-device instrumentation remain |
+| IndexedDB membership | v18 stores, evaluator-backed repository, atomic inbound pages and local accepted-only append implemented | Browser/WebView crash/fault and cross-adapter parity evidence remain |
+| Trusted Genesis | Atomic anchor + signed Genesis provisioning command implemented for IndexedDB | Windows SQLite atomic anchor + Genesis command is being added on branch `feat/p2p-atomic-windows-genesis-bootstrap`; CI/review pending |
+| Replication session | Android `runP2pNoiseReplicationSession`, Windows `P2pNoiseReplicationConnection`, shared APPNSV02 sequential RPC, membership-fenced page transactions, durable page/repair ACK operations and in-memory two-peer convergence test implemented | Windows GUI accept worker and Android pairing UX are not wired; secure pairwise credentials, reconnect/teardown and physical acceptance remain |
+| Anti-entropy | Contiguous-prefix planner, bounded range reads, `get_range` / `apply_repair` / exact `ack_repair` RPC and in-memory bidirectional repair test implemented | Physical repair across real devices, crash/restart, reconnect and fault injection remain |
+| Business replication | Event schema, event log, conflict and inbound projection foundations exist | End-to-end Windows↔Android business convergence is not verified |
+| Production topology | `SINGLE_DEVICE` | `MULTI_DEVICE` must remain fail-closed |
+
+Relevant source evidence:
+- Windows PAKE → Noise TCP candidate and automated checks: [Quality Checks 46676834321](https://github.com/Connacri/Appointment/actions/runs/46676834321), [Windows Native 46676833687](https://github.com/Connacri/Appointment/actions/runs/46676833687).
+- Cross-platform RPC/session simulation: [Quality Checks 46643360200](https://github.com/Connacri/Appointment/actions/runs/46643360200), [Windows Native 46643360219](https://github.com/Connacri/Appointment/actions/runs/46643360219).
+- Windows/Android PAKE TCP and endpoint candidate: [Quality Checks 46669045310](https://github.com/Connacri/Appointment/actions/runs/46669045310), [Windows Native 46669045319](https://github.com/Connacri/Appointment/actions/runs/46669045319).
+- These are automated/loopback build and test results, not physical device acceptance.
+- [P2P physical acceptance matrix](P2P_PHYSICAL_ACCEPTANCE.md) remains NOT RUN for HW-01..HW-04 and the associated pairing, transport, fault, business and recovery scenarios.
+
+### Immediate execution queue
+
+1. **P0 — atomic Genesis parity:** complete and test Windows SQLite anchor + first signed Genesis in one transaction. Current implementation candidate is on `feat/p2p-atomic-windows-genesis-bootstrap`; do not call it merged or CI-green until the PR checks pass.
+2. **P0 — signed admission workflow:** connect discovery selection → invitation → PAKE mutual confirmation → public-key possession → explicit inviter approval → signed `admit_device` event → durable commit on inviter and joiner. Bind exact PAKE transcript, device key, workspace, establishment and membership frontier.
+3. **P0 — application integration:** wire the Windows Win32 and Android Capacitor flows to the native transport and membership repositories. A PAKE success must never activate membership by itself.
+4. **P1 — production session lifecycle:** wire the existing Noise/RPC adapters into Windows GUI accept and Android pairing UX; add secure pairwise credential persistence or a deliberately documented fresh-PAKE reconnect policy, lifecycle cancellation, reconnect and physical fault tests. Keep independent peer cursors and cloud cursors.
+5. **P1 — business convergence:** complete atomic mutation/event boundaries and domain validation for bookings, stock, invoices/payments and the remaining PMS entities.
+6. **P1 — interoperability and recovery:** shared vectors, browser/WebView harness, native crash/restart/fault tests, physical Windows↔Windows, Windows↔Android and Android↔Android.
+7. **P1 — Android migration:** issues #35–#39 remain separate migration gates; no production cutover until IndexedDB export/import and native SQLite parity are proven.
+8. **P2 — independent security review and release evidence:** no unresolved critical/high finding; no production multi-device activation before all physical acceptance gates pass.
+
+### Product and architecture decisions
+
+- Product name: Appointment PMS.
+- Offline-first; local persistence remains authoritative for local operations.
+- Coordinator-free P2P; no permanent/elected coordinator and no whole-database-file replication.
+- Supabase is independent from LAN P2P.
+- Preserve IndexedDB and SQLite. No ObjectBox/FyroDB.
+- No generic last-write-wins for bookings, inventory or financial records.
+- During partitions, operations requiring global exclusivity or shared quantity guarantees remain provisional or are withheld unless explicit escrow/quorum rights exist.
+- Success UI follows durable local commit. A local commit is not global confirmation.
+- Keep production topology `SINGLE_DEVICE` until the complete security, protocol, business and physical-device gates pass.
 
 ### 1.3 P2P membership implementation update — 2026-11-30
 
@@ -586,7 +631,7 @@ Status changes require a source diff, named test result and CI/device evidence. 
 - The shared Noise TCP engine, Android opaque-handle bridge, TypeScript replication RPC adapter, Windows native RPC/database adapter and bounded replication-session engine now exist. Application-level pairing/listener orchestration, LAN endpoint advertisement, secure persistent pairwise credentials and physical device proof remain open. Snow has no independent formal audit; review of transport-state key zeroization is outstanding. Keep production SINGLE_DEVICE.
 
 
-- Security audit note: RUSTSEC-2026-0620 is narrowly ignored in .cargo/audit.toml because Snow's X25519 path uses MontgomeryPoint x-only multiplication, which the advisory explicitly marks unaffected; CI uses stable Rust without AVX-512 build flags. Revisit this exception when the upstream dependency graph is patched.
+- Historical security audit note (superseded 2026-12-02): the temporary RUSTSEC-2026-0620 ignore was removed after PR #51 upgraded Snow to 0.10.2 and both committed lockfiles resolved `curve25519-dalek 5.1.0`, the RustSec-patched version. `.cargo/audit.toml` now has no ignored advisories.
 
 
 ### 2026-12-01 — APPNSV02 binding readback and Windows TCP integration

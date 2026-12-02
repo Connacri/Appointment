@@ -111,14 +111,14 @@ events; it never shares database files.
   `src/services/p2p/protocol.ts` and `windows-native/src/p2p.rs`. Events have a
   stable node/sequence identity, workspace and entity scope, operation, payload and
   causal vector clock. Exact replays are idempotent; event-ID equivocation is rejected.
-- Native SQLite schema v7 persists the append-only workspace event log, merged vector
+- Native SQLite schema v12 persists the append-only workspace event log, merged vector
   clock, peer cursors and per-record causal frontiers. The canonical local booking
   upsert/delete and entity-upsert APIs commit the business projection, tombstone where
   applicable, Supabase Outbox, P2P event, vector-clock advancement and local frontier
   in one SQLite transaction. Fault-injection tests verify rollback when event append
   fails. The explicitly named Outbox-only compatibility APIs are not safe entry points
   for new replicated business mutations.
-- IndexedDB schema v8 persists the shared node identity, P2P event log, vector clocks,
+- IndexedDB schema v18 persists the shared node identity, P2P event log, vector clocks,
   peer cursors and record frontiers. Local Outbox-backed mutations commit the business
   projection, Outbox intent, event and causal frontier in one IndexedDB transaction.
   Inbound pages append events, merge clocks, apply resolved projections, retain
@@ -196,19 +196,21 @@ database server. After admission, peers exchange signed membership events and re
 directly. Because LAN P2P has no central consensus service, simultaneous membership
 changes, competing administrator grants and partitioned registry histories need a
 deterministic governance/merge protocol; a 10-digit PIN does not solve registry consensus.
-No implementation may claim globally consistent membership until this protocol is
-specified and tested. Browser-only installations require the approved native companion or
+Membership event format, trusted Genesis anchor, deterministic historical evaluator and conflict policy are now specified and implemented in shared Rust. Production membership is still gated on complete inviter/joiner admission, two-sided durable activation, platform parity and physical/security acceptance. Browser-only installations require the approved native companion or
 browser-compatible transport; the companion must not become a coordinator.
 
 - Browser-only deployments cannot open arbitrary UDP sockets. They require a native
   companion or a separate browser-compatible signaling/transport path; a companion
   must never become a database server or coordinator.
 - **Production gate remains closed.** Native business workflows are not yet fully wired
-  to the canonical atomic APIs, and discovery does not implement authenticated event
-  transport. Encrypted peer pairing, workspace/user authorization, replay-safe transport,
-  anti-entropy/checkpointing, bounded tombstone retention, user-facing domain conflict
-  resolution, cross-platform crash/power-loss testing and restore drills remain release
-  gates. No UI may report P2P synchronization as operational until these gates pass.
+  to every canonical atomic API. Discovery itself remains presence-only. Native SPAKE2+
+  pairing, PAKE-bound Noise TCP, APPNSV02 Windows/Android RPC adapters, durable page and
+  repair ACKs, membership-fenced transactions and an in-memory two-peer anti-entropy test
+  now exist. The Windows GUI accept flow, Android pairing UX, signed admission workflow,
+  persistent pairwise credentials/reconnect, physical cross-platform acceptance, bounded
+  tombstone retention, user-facing domain conflict resolution, crash/power-loss testing
+  and restore drills remain release gates. No UI may report P2P synchronization as
+  operational until these gates pass.
 - With no coordinator or quorum, independent peers can accept conflicting operations
   while partitioned. Appointment cannot guarantee globally exclusive room allocation
   or globally serializable financial postings during a LAN partition; such conflicts

@@ -215,8 +215,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::PmsDatabase;
 use appointment_pake_core::{
     evaluate_membership_history, MembershipDeviceStatus, MembershipEvaluation,
-    MembershipEvaluationError, MembershipEvent, MembershipFrontierEntry, TrustedGenesisAnchor,
-    MAX_MEMBERSHIP_EVENT_LENGTH,
+    MembershipEvaluationError, MembershipEvent, MembershipEventKind, MembershipFrontierEntry,
+    MembershipRole, TrustedGenesisAnchor, MAX_MEMBERSHIP_EVENT_LENGTH,
 };
 
 const MAX_MEMBERSHIP_PAGE_EVENTS: usize = 500;
@@ -532,6 +532,150 @@ impl PmsDatabase {
             .map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())
+    }
+
+    /// Atomically create the external trust anchor and the first accepted owner Genesis event.
+    ///
+    /// This is the only ordinary local-creation bootstrap path. It refuses any pre-existing
+    /// membership data and commits anchor, immutable event, derived registry and evaluator
+    /// frontier in one SQLite transaction. Recovery must use a separate authenticated flow.
+    pub fn provision_trusted_membership_genesis(
+        &mut self,
+        workspace: &str,
+        establishment: &str,
+        owner_device_id: &[u8],
+        owner_public_key: &[u8; 65],
+        canonical_envelope: &[u8],
+    ) -> Result<MembershipApplyReport, String> {
+        if owner_device_id.is_empty()
+            || owner_device_id.len() > 256
+            || canonical_envelope.is_empty()
+            || canonical_envelope.len() > MAX_MEMBERSHIP_EVENT_LENGTH
+        {
+            return Err("Invalid owner identity or Genesis envelope size.".into());
+        }
+
+        let event = MembershipEvent::decode(canonical_envelope)
+            .map_err(|error| format!("Invalid Genesis membership envelope: {error:?}"))?;
+        if event
+            .encode()
+            .map_err(|error| format!("{error:?}"))?
+            .as_slice()
+            != canonical_envelope
+        {
+            return Err("Genesis membership envelope is not canonical.".into());
+        }
+        let draft = event.draft();
+        if draft.kind != MembershipEventKind::Genesis
+            || draft.workspace_id != workspace.as_bytes()
+            || draft.establishment_id != establishment.as_bytes()
+            || draft.actor_device_id != owner_device_id
+            || draft.actor_sequence != 1
+            || draft.previous_actor_event_id.is_some()
+            || !draft.causal_frontier.is_empty()
+            || draft.target_device_id != owner_device_id
+            || draft.target_public_key.as_ref() != Some(owner_public_key)
+            || draft.role != Some(MembershipRole::Administrator)
+            || draft.recovery_public_key.is_none()
+        {
+            return Err(
+                "Genesis must define the first owner administrator for this exact scope.".into(),
+            );
+        }
+
+        let anchor = TrustedGenesisAnchor::new(
+            workspace.as_bytes().to_vec(),
+            establishment.as_bytes().to_vec(),
+            owner_device_id.to_vec(),
+            *owner_public_key,
+        )
+        .map_err(|error| format!("Invalid trusted Genesis anchor: {error:?}"))?;
+        let evaluation = evaluate_membership_history(std::slice::from_ref(&event), &anchor)
+            .map_err(|error| format!("Genesis historical evaluation failed: {error:?}"))?;
+        if evaluation.accepted_event_ids.len() != 1
+            || evaluation.accepted_event_ids.first() != Some(event.event_id())
+            || !evaluation.pending_events.is_empty()
+            || !evaluation.disputed_events.is_empty()
+            || !evaluation.rejected_events.is_empty()
+            || evaluation.registry.len() != 1
+            || evaluation.registry[0].device_id != owner_device_id
+            || evaluation.registry[0].public_key != *owner_public_key
+            || evaluation.registry[0].status != MembershipDeviceStatus::Active
+        {
+            return Err("Rust evaluator did not accept exactly one active owner Genesis.".into());
+        }
+
+        let tx = self
+            .connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        check_scope(&tx, workspace, establishment)?;
+
+        let existing: i64 = tx.query_row(
+            "SELECT
+               (SELECT COUNT(*) FROM membership_anchors WHERE workspace_id=?1 AND establishment_id=?2)
+             + (SELECT COUNT(*) FROM membership_events WHERE workspace_id=?1 AND establishment_id=?2)
+             + (SELECT COUNT(*) FROM membership_event_equivocations WHERE workspace_id=?1 AND establishment_id=?2)
+             + (SELECT COUNT(*) FROM membership_registry WHERE workspace_id=?1 AND establishment_id=?2)
+             + (SELECT COUNT(*) FROM membership_conflicts WHERE workspace_id=?1 AND establishment_id=?2)
+             + (SELECT COUNT(*) FROM membership_evaluation_state WHERE workspace_id=?1 AND establishment_id=?2)
+             + (SELECT COUNT(*) FROM membership_peer_cursors WHERE workspace_id=?1 AND establishment_id=?2)",
+            params![workspace, establishment],
+            |row| row.get(0),
+        ).map_err(|error| error.to_string())?;
+        if existing != 0 {
+            return Err("Membership scope is already initialized or contains orphaned data; authenticated recovery is required.".into());
+        }
+
+        tx.execute(
+            "INSERT INTO membership_anchors(
+               workspace_id,establishment_id,owner_device_id,owner_public_key,anchor_source
+             ) VALUES (?1,?2,?3,?4,'local_creation')",
+            params![
+                workspace,
+                establishment,
+                owner_device_id,
+                owner_public_key.as_slice()
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+
+        let sequence = i64::try_from(draft.actor_sequence)
+            .map_err(|_| "Genesis actor sequence exceeds SQLite range.")?;
+        tx.execute(
+            "INSERT INTO membership_events(
+               workspace_id,establishment_id,event_id,actor_device_id,actor_sequence,
+               event_kind,canonical_envelope,evaluation_status
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,'pending')",
+            params![
+                workspace,
+                establishment,
+                event.event_id().as_slice(),
+                owner_device_id,
+                sequence,
+                draft.kind as u8,
+                canonical_envelope
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+
+        let mut report = persist_projection(
+            &tx,
+            workspace,
+            establishment,
+            std::slice::from_ref(&event),
+            &evaluation,
+        )?;
+        if report.accepted_events != 1
+            || report.pending_events != 0
+            || report.disputed_events != 0
+            || report.rejected_events != 0
+        {
+            return Err("Genesis projection did not produce exactly one accepted event.".into());
+        }
+        report.appended_events = 1;
+        tx.commit().map_err(|error| error.to_string())?;
+        Ok(report)
     }
 
     /// Atomically append and evaluate one authenticated peer page, then advance its cursor.
@@ -1399,6 +1543,85 @@ mod repository_tests {
                 .unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn trusted_genesis_bootstrap_commits_anchor_event_and_projection_atomically() {
+        let mut db = database();
+        let (anchor, wire, _) = genesis();
+
+        let report = db
+            .provision_trusted_membership_genesis(
+                "workspace-1",
+                "hotel-1",
+                anchor.owner_device_id(),
+                anchor.owner_public_key(),
+                &wire,
+            )
+            .unwrap();
+
+        assert_eq!(report.appended_events, 1);
+        assert_eq!(report.accepted_events, 1);
+        assert_eq!(report.pending_events, 0);
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.list_membership_registry("workspace-1", "hotel-1")
+                .unwrap()
+                .len(),
+            1
+        );
+        let snapshot = db
+            .get_membership_snapshot("workspace-1", "hotel-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(snapshot.owner_device_id, anchor.owner_device_id());
+        assert_eq!(snapshot.owner_public_key, *anchor.owner_public_key());
+        assert_ne!(snapshot.frontier_digest, ZERO_DIGEST);
+
+        assert!(db
+            .provision_trusted_membership_genesis(
+                "workspace-1",
+                "hotel-1",
+                anchor.owner_device_id(),
+                anchor.owner_public_key(),
+                &wire,
+            )
+            .is_err());
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn invalid_genesis_does_not_leave_a_partial_trust_anchor() {
+        let mut db = database();
+        let (anchor, mut wire, _) = genesis();
+        wire[0] ^= 0xff;
+
+        assert!(db
+            .provision_trusted_membership_genesis(
+                "workspace-1",
+                "hotel-1",
+                anchor.owner_device_id(),
+                anchor.owner_public_key(),
+                &wire,
+            )
+            .is_err());
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            0
+        );
+        assert!(db
+            .get_membership_snapshot("workspace-1", "hotel-1")
+            .unwrap()
+            .is_none());
     }
 
     #[test]

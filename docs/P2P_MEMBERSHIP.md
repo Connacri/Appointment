@@ -1,6 +1,6 @@
 # Appointment P2P Membership — normative contract
 
-Status: **normative protocol contract; substantial membership components implemented, end-to-end enrollment/transport and independent security review pending**.
+Status: **normative protocol contract; Rust membership evaluation, SQLite/IndexedDB repositories, platform signing providers and native PAKE/Noise transport components exist; complete app-level admission, cross-platform physical acceptance and independent security review remain pending**.
 
 This document defines the trust boundary between LAN discovery, PAKE pairing and permission to replicate business events. It does not claim that membership is implemented merely because the PAKE exchange succeeds.
 
@@ -167,3 +167,15 @@ Implemented components now present on `main` include the shared Rust `no_std + a
 These components do not yet constitute the complete protocol sequence above. The following remain open: production Genesis bootstrap wiring; inviter/joiner PAKE orchestration and transcript/target-key binding; two-sided durable admission state machine; WebCrypto identity policy; authenticated encrypted peer transport; durable ACK/retry and anti-entropy; business-event replication; cross-platform physical-device and fault testing; independent cryptographic review.
 
 Platform persistence distinction: Web and the current shipping Capacitor Android app use IndexedDB; Windows native uses SQLite. React Native Android is the intended target, but its native SQLite persistence contract and lossless migration are not yet approved or implemented. Issues #35 and #36 gate that work. Keep production topology `SINGLE_DEVICE` until all independent P2P acceptance criteria pass.
+
+
+## 11. Implementation status — 2026-12-02
+
+The following is an implementation register, not a relaxation of the normative protocol above.
+
+- **Implemented foundations:** Rust canonical membership event codec and historical evaluator; external trusted Genesis anchor; bounded membership DAG; P-256 signature/quorum/recovery proof checks; Windows CNG and Android Keystore signing providers; IndexedDB v18 membership repository; Windows SQLite membership repository; bounded/versioned WASM evaluator ABI.
+- **Genesis:** IndexedDB has a command that builds and atomically commits the trusted anchor, signed Genesis event and derived projection. Windows SQLite currently exposes anchor provisioning and local event append separately. A combined atomic Windows SQLite bootstrap is being implemented on branch `feat/p2p-atomic-windows-genesis-bootstrap`; it is not merged or CI-verified yet.
+- **PAKE:** Rust SPAKE2+ and native Windows/Android bridges exist. Windows has a PAKE→Noise TCP path and Android exposes native Noise TCP operations. These are transport components, not a complete user-facing enrollment flow.
+- **Still missing:** UI-driven peer selection and explicit approval; a single admission state machine shared by Windows and Android; binding of PAKE transcript hash and joining device public key into the signed `admit_device` event; durable commit and verification on both endpoints; restart/cancel/expiry/revocation recovery; complete native session wiring; physical Windows/Android interoperability; independent security review.
+- **Production restriction:** keep `SINGLE_DEVICE`. Do not activate multi-device business mutations based on successful PAKE, Noise handshake, CI or LAN discovery alone.
+
