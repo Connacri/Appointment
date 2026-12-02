@@ -224,19 +224,31 @@ fn verify_sqlite_filesystem_access(database_path: &std::path::Path) -> Result<()
     // Existing WAL/SHM files must also be accessible. Missing sidecars are normal;
     // SQLite creates them itself when WAL mode is enabled.
     for suffix in ["-wal", "-shm"] {
-        let sidecar = std::path::PathBuf::from(format!("{}{suffix}", database_path.display()));
-        if sidecar.exists() {
-            OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&sidecar)
-                .map_err(|error| {
-                    describe_io_error(
-                        "Cannot open existing SQLite sidecar for read/write.",
-                        &sidecar,
-                        &error,
-                    )
-                })?;
+        let mut sidecar_name = database_path.as_os_str().to_os_string();
+        sidecar_name.push(suffix);
+        let sidecar = std::path::PathBuf::from(sidecar_name);
+        match std::fs::symlink_metadata(&sidecar) {
+            Ok(_) => {
+                OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&sidecar)
+                    .map_err(|error| {
+                        describe_io_error(
+                            "Cannot open existing SQLite sidecar for read/write.",
+                            &sidecar,
+                            &error,
+                        )
+                    })?;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(describe_io_error(
+                    "Cannot inspect existing SQLite sidecar.",
+                    &sidecar,
+                    &error,
+                ));
+            }
         }
     }
 
