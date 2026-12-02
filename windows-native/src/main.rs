@@ -196,6 +196,7 @@ fn verify_sqlite_filesystem_access(database_path: &std::path::Path) -> Result<()
         .read(true)
         .write(true)
         .create(true)
+        .truncate(false)
         .open(database_path)
         .map_err(|error| {
             describe_io_error(
