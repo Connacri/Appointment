@@ -547,7 +547,8 @@ impl PmsDatabase {
         owner_public_key: &[u8; 65],
         canonical_envelope: &[u8],
     ) -> Result<MembershipApplyReport, String> {
-        if owner_device_id.is_empty() || owner_device_id.len() > 256
+        if owner_device_id.is_empty()
+            || owner_device_id.len() > 256
             || canonical_envelope.is_empty()
             || canonical_envelope.len() > MAX_MEMBERSHIP_EVENT_LENGTH
         {
@@ -556,7 +557,10 @@ impl PmsDatabase {
 
         let event = MembershipEvent::decode(canonical_envelope)
             .map_err(|error| format!("Invalid Genesis membership envelope: {error:?}"))?;
-        if event.encode().map_err(|error| format!("{error:?}"))?.as_slice()
+        if event
+            .encode()
+            .map_err(|error| format!("{error:?}"))?
+            .as_slice()
             != canonical_envelope
         {
             return Err("Genesis membership envelope is not canonical.".into());
@@ -574,7 +578,9 @@ impl PmsDatabase {
             || draft.role != Some(MembershipRole::Administrator)
             || draft.recovery_public_key.is_none()
         {
-            return Err("Genesis must define the first owner administrator for this exact scope.".into());
+            return Err(
+                "Genesis must define the first owner administrator for this exact scope.".into(),
+            );
         }
 
         let anchor = TrustedGenesisAnchor::new(
@@ -599,7 +605,10 @@ impl PmsDatabase {
             return Err("Rust evaluator did not accept exactly one active owner Genesis.".into());
         }
 
-        let tx = self.connection.transaction().map_err(|error| error.to_string())?;
+        let tx = self
+            .connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
         check_scope(&tx, workspace, establishment)?;
 
         let existing: i64 = tx.query_row(
@@ -622,8 +631,14 @@ impl PmsDatabase {
             "INSERT INTO membership_anchors(
                workspace_id,establishment_id,owner_device_id,owner_public_key,anchor_source
              ) VALUES (?1,?2,?3,?4,'local_creation')",
-            params![workspace, establishment, owner_device_id, owner_public_key.as_slice()],
-        ).map_err(|error| error.to_string())?;
+            params![
+                workspace,
+                establishment,
+                owner_device_id,
+                owner_public_key.as_slice()
+            ],
+        )
+        .map_err(|error| error.to_string())?;
 
         let sequence = i64::try_from(draft.actor_sequence)
             .map_err(|_| "Genesis actor sequence exceeds SQLite range.")?;
@@ -641,7 +656,8 @@ impl PmsDatabase {
                 draft.kind as u8,
                 canonical_envelope
             ],
-        ).map_err(|error| error.to_string())?;
+        )
+        .map_err(|error| error.to_string())?;
 
         let mut report = persist_projection(
             &tx,
@@ -1534,32 +1550,52 @@ mod repository_tests {
         let mut db = database();
         let (anchor, wire, _) = genesis();
 
-        let report = db.provision_trusted_membership_genesis(
-            "workspace-1",
-            "hotel-1",
-            anchor.owner_device_id(),
-            anchor.owner_public_key(),
-            &wire,
-        ).unwrap();
+        let report = db
+            .provision_trusted_membership_genesis(
+                "workspace-1",
+                "hotel-1",
+                anchor.owner_device_id(),
+                anchor.owner_public_key(),
+                &wire,
+            )
+            .unwrap();
 
         assert_eq!(report.appended_events, 1);
         assert_eq!(report.accepted_events, 1);
         assert_eq!(report.pending_events, 0);
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
-        assert_eq!(db.list_membership_registry("workspace-1", "hotel-1").unwrap().len(), 1);
-        let snapshot = db.get_membership_snapshot("workspace-1", "hotel-1").unwrap().unwrap();
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.list_membership_registry("workspace-1", "hotel-1")
+                .unwrap()
+                .len(),
+            1
+        );
+        let snapshot = db
+            .get_membership_snapshot("workspace-1", "hotel-1")
+            .unwrap()
+            .unwrap();
         assert_eq!(snapshot.owner_device_id, anchor.owner_device_id());
         assert_eq!(snapshot.owner_public_key, *anchor.owner_public_key());
         assert_ne!(snapshot.frontier_digest, ZERO_DIGEST);
 
-        assert!(db.provision_trusted_membership_genesis(
-            "workspace-1",
-            "hotel-1",
-            anchor.owner_device_id(),
-            anchor.owner_public_key(),
-            &wire,
-        ).is_err());
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 1);
+        assert!(db
+            .provision_trusted_membership_genesis(
+                "workspace-1",
+                "hotel-1",
+                anchor.owner_device_id(),
+                anchor.owner_public_key(),
+                &wire,
+            )
+            .is_err());
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
@@ -1568,15 +1604,24 @@ mod repository_tests {
         let (anchor, mut wire, _) = genesis();
         wire[0] ^= 0xff;
 
-        assert!(db.provision_trusted_membership_genesis(
-            "workspace-1",
-            "hotel-1",
-            anchor.owner_device_id(),
-            anchor.owner_public_key(),
-            &wire,
-        ).is_err());
-        assert_eq!(db.count_membership_events("workspace-1", "hotel-1").unwrap(), 0);
-        assert!(db.get_membership_snapshot("workspace-1", "hotel-1").unwrap().is_none());
+        assert!(db
+            .provision_trusted_membership_genesis(
+                "workspace-1",
+                "hotel-1",
+                anchor.owner_device_id(),
+                anchor.owner_public_key(),
+                &wire,
+            )
+            .is_err());
+        assert_eq!(
+            db.count_membership_events("workspace-1", "hotel-1")
+                .unwrap(),
+            0
+        );
+        assert!(db
+            .get_membership_snapshot("workspace-1", "hotel-1")
+            .unwrap()
+            .is_none());
     }
 
     #[test]
