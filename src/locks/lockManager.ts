@@ -120,6 +120,7 @@ class LockManager {
 
   private issuedCards: IssuedCardRecord[] = this.loadIssuedCards();
   private issuedCardsReady: Promise<void> = Promise.resolve();
+  private issuedCardsHydrationError: unknown = null;
   private auditRecords: LockAuditRecord[] = this.loadAuditRecords();
   private settings: ProUsbLockSettings = this.loadSettings();
   private readerInfo: ReaderInfo | null = null;
@@ -153,6 +154,7 @@ class LockManager {
       try { localStorage.removeItem('omnibook_prousb_issued_cards'); } catch { /* optional legacy cleanup */ }
       this.notifyStateListeners();
     } catch (error) {
+      this.issuedCardsHydrationError = error;
       console.error('[LockManager] Issued-card IndexedDB hydration failed:', error);
     }
   }
@@ -297,6 +299,11 @@ class LockManager {
     // Wait for the IndexedDB hydration before calculating the replacement set;
     // otherwise a fast import could race the initial card-store load.
     await this.issuedCardsReady;
+    if (this.issuedCardsHydrationError) {
+      throw new Error(
+        `Import CardLock refusé : impossible de charger l’historique durable des cartes. Aucune donnée active n’a été remplacée. ${(this.issuedCardsHydrationError as Error).message}`,
+      );
+    }
 
     // Capture the old identity BEFORE replacing the snapshot. Clearing the
     // active snapshot first makes getSiteCode() return undefined and bypasses
