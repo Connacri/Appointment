@@ -388,7 +388,7 @@ mod tests {
             Err(error) => error,
         };
         assert!(error.contains("appointment.sqlite3"));
-        assert!(error.contains("filesystem preflight"));
+        assert!(error.contains("Cannot open SQLite database file"));
     }
 
     #[test]
