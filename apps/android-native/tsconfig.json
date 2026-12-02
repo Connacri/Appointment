@@ -1,8 +1,18 @@
 {
   "extends": "@react-native/typescript-config",
-  "include": ["**/*.ts", "**/*.tsx"],
-  "exclude": ["**/node_modules", "**/Pods", "android"],
+  "include": [
+    "**/*.ts",
+    "**/*.tsx"
+  ],
+  "exclude": [
+    "**/node_modules",
+    "**/Pods",
+    "android"
+  ],
   "compilerOptions": {
-    "types": ["react"]
+    "types": [
+      "react",
+      "jest"
+    ]
   }
 }
