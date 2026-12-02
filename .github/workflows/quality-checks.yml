@@ -298,6 +298,18 @@ jobs:
           if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
             throw "Inno Setup uninstaller was not installed."
           }
+
+          # The wrapper runs in a child PowerShell process, so its TEMP/TMP
+          # fallback does not change this parent process. Restore a real,
+          # writable temp directory before invoking the uninstaller.
+          $uninstallTemp = Join-Path $env:RUNNER_TEMP "appointment-uninstall-temp"
+          if (Test-Path -LiteralPath $uninstallTemp) {
+            Remove-Item -LiteralPath $uninstallTemp -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $uninstallTemp -Force | Out-Null
+          $env:TEMP = $uninstallTemp
+          $env:TMP = $uninstallTemp
+
           $uninstallLog = Join-Path $env:RUNNER_TEMP "Appointment-PMS-Uninstall.log"
           $uninstallArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
           $uninstall = Start-Process -FilePath $uninstaller -WorkingDirectory $installDir -ArgumentList $uninstallArguments -PassThru -Wait
