@@ -1,8 +1,9 @@
 # P2P Membership Ledger — Normative Contract
 
-Status: normative contract; **partially implemented on Windows SQLite, not implemented in IndexedDB, and not production-ready**.
+Status: normative contract; **Rust evaluator, Windows SQLite and IndexedDB membership repositories are implemented in substantial part; application-level admission, complete platform parity and production acceptance remain open**.
 Scope: coordinator-free Windows/Android membership admission, revocation and role governance.
-The Rust `pake-core` event envelope and deterministic evaluator are implemented. Windows SQLite has a partial durable repository. This document remains normative for the missing IndexedDB parity, platform identity, admission orchestration and transport boundaries.
+The Rust `no_std + alloc` evaluator, canonical event builder and versioned WASM ABI are implemented. Windows SQLite and IndexedDB both persist trusted anchors, immutable event history, evaluator-derived projections and membership cursors with bounded inbound apply. IndexedDB also has an atomic trusted-Genesis provisioning command. Windows currently has separate anchor provisioning and local Genesis append operations; the atomic combined SQLite Genesis command is being added on branch `feat/p2p-atomic-windows-genesis-bootstrap` and is not yet merged/CI-verified.
+Windows CNG and Android Keystore signing providers exist. Native PAKE/Noise transport components exist, but no complete inviter/joiner workflow durably admits both endpoints and enables business replication. Production remains `SINGLE_DEVICE`.
 
 ## 1. Security and topology invariants
 
@@ -255,3 +256,31 @@ Added `append_local_membership_event` alongside the inbound peer-page API. The l
 - Rolls back locally authored events rejected by historical authorization; valid pending/disputed events are retained for deterministic reconciliation.
 
 The implementation and tests passed Quality Checks run `46320786125` on source commit `a51e255ad45e61612aa445e5109d331ef3b7ee27`. IndexedDB parity remains blocked on exposing the same Rust evaluator to Web; no TypeScript shadow evaluator is allowed.
+
+
+## 10. Implementation status — 2026-12-02
+
+Audited against `main` at `d4e7e437fb1f4909a49d4a51a707776c44d59c60`.
+
+| Layer | Verified implementation | Remaining acceptance |
+|---|---|---|
+| Rust policy | Canonical event codec, trusted Genesis anchor, bounded DAG analysis, historical evaluator, deterministic conflict classification | Independent cryptographic review and adversarial/fuzz vectors |
+| Windows identity | CNG non-exportable P-256 signing provider and native signed-event builder | Real establishment bootstrap and signed admission UI flow |
+| Android identity | Android Keystore P-256 provider and TypeScript signer orchestration | Real establishment bootstrap and signed admission UI flow |
+| Windows persistence | SQLite anchor, immutable event/equivocation log, registry/conflict/evaluation projections and peer cursors | Atomic combined Genesis bootstrap; current work branch adds it |
+| Web/Android-WebView persistence | IndexedDB v18 repository, WASM Rust evaluator, accepted-only local append, atomic inbound pages and atomic Genesis provisioning | Browser/WebView runtime fault and concurrency evidence |
+| PAKE | Rust SPAKE2+ core, native Windows/Android bridges, bounded invitations and transcript hash | Full UI-driven inviter/joiner state machine and two-sided durable admission |
+| Noise | Windows PAKE→Noise TCP orchestration and Android native Noise TCP operations | End-to-end platform wiring, physical interoperability and fault tests |
+| Authorization/session fence | Signed-membership endpoint identities, active-member/key fingerprint checks, revision revalidation and live-channel binding contract | Physical authenticated channel proof and complete app session lifecycle |
+
+### Current non-negotiable boundary
+
+- PAKE confirmation is not membership admission.
+- A Noise handshake is not permission to mutate PMS data.
+- A local Genesis event is not trusted unless its external owner anchor and recovery proof are validated.
+- A membership event is not committed locally unless the Rust historical evaluator accepts it.
+- An inbound page is not acknowledged until its event/projection/conflict/cursor transaction commits.
+- A peer with stale or revoked membership cannot be treated as globally current. Partitioned business operations remain provisional or withheld under the domain capability policy.
+- No production multi-device writes until both endpoints have durably accepted the same signed membership history and all physical/security gates pass.
+
+The next work item is the Windows SQLite atomic Genesis bootstrap, followed by the PAKE-transcript-bound signed `admit_device` command and its two-sided durable admission workflow. See [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md) and [P2P_PHYSICAL_ACCEPTANCE.md](P2P_PHYSICAL_ACCEPTANCE.md).
