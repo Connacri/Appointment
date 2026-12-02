@@ -32,7 +32,7 @@ At repository commit [814a49e5e0248b11d6ffd0d176aa5dd865f6c56d](https://github.c
 - `android/app/build.gradle` depends on `:capacitor-android` and applies `capacitor.build.gradle`.
 - `PakeCorePlugin.java` and `LanDiscoveryPlugin.java` are Capacitor plugins registered by `MainActivity`.
 - Rust PAKE is already compiled for Android through `pake-android-jni`; this is a reusable native core, not a React Native bridge.
-- The local PMS store is currently browser IndexedDB. `src/db/indexedDb.ts` opens database `OmniBook_ObjectBox_Store`, schema version 17, and contains the existing persistence, migration, Outbox and P2P transaction logic.
+- The local PMS store is currently browser IndexedDB. `src/db/indexedDb.ts` opens database `OmniBook_ObjectBox_Store`, schema version 18, and contains the existing persistence, migration, Outbox, P2P and signed-membership transaction logic.
 - The current proUSB transport contract is browser-oriented. The Android USB Host implementation and real-device protocol verification are separate native tasks.
 
 These facts describe the current build, not the target architecture.
@@ -50,16 +50,25 @@ This is a source-search inventory, not yet a file-by-file exhaustive audit:
 - The browser membership WASM loader references `document.baseURI`; React Native must call the same Rust membership core through JNI and must not load the browser WASM artifact.
 - The IndexedDB implementation is a substantial persistence adapter (4,260 source lines at the audited baseline), not a thin key/value wrapper. Its transaction boundaries and query semantics must be represented explicitly in the native storage contract.
 
-At the audited schema v17 baseline, the adapter creates 20 object stores:
+At the current schema v18 baseline, the adapter creates **27 object stores**. The
+original 20 operational, archive, Outbox and P2P stores are:
 `bookings`, `invoices`, `resources`, `outbox`, `tombstones`,
 `workspaceEntities`, `bookingArchiveRecords`, `bookingArchiveManifests`,
 `localBusinessEntities`, `issuedCards`, `resourceGroups`, `eventLogs`,
 `p2pEvents`, `p2pClock`, `p2pMeta`, `p2pPeerCursors`,
 `p2pRecordFrontiers`, `p2pTransportQueue`, `p2pPeerAcks` and
-`p2pBookingConflicts`. The adapter defines compound keys/indexes and transaction-level
-atomicity; a migration that copies only visible PMS entities would lose sync/P2P state.
-The signed membership-ledger anchor/event/equivocation stores are not part of this
-IndexedDB schema at this baseline.
+`p2pBookingConflicts`.
+
+Schema v18 adds seven establishment-scoped signed-membership stores:
+`membershipAnchors`, `membershipEvents`, `membershipRegistry`,
+`membershipConflicts`, `membershipPeerCursors`, `membershipEvaluationState`
+and `membershipEventEquivocations`. A migration that copies only visible PMS
+entities, or only the former 20 stores, would lose durable sync/P2P/membership state.
+The adapter defines compound keys/indexes and transaction-level atomicity; export
+must preserve every store, each store's key path and indexes, and unknown structured
+cloned values. The inventory is guarded by
+`tests/indexedDbMigrationInventory.test.ts`; this source-level guard does not replace
+runtime export/import or physical-device acceptance.
 
 Before implementation, extend this inventory by tracing every imported helper from the Android screen graph, native permissions, background/resume behavior, file exports/imports, notifications and all data-store methods. Search results alone do not establish that an API is unused.
 
