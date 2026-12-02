@@ -56,6 +56,12 @@ The canonical UI skill path required by AGENTS.md was restored from the full .cl
 
 **Not implemented:** PMS screens, native SQLite persistence, IndexedDB export/import, Rust membership/PAKE RN modules, LAN discovery RN module, USB Host, camera, file/print adapters, offline domain command integration or production cutover. Continue with #35/#36 as hard data gates; #38/#39 remain dependent workstreams.
 
+## 2.2 Native SQLite mapping audit — 2026-12-02
+
+The first 27-store mapping against the existing Windows SQLite implementation is recorded in [docs/ANDROID_SQLITE_MAPPING.md](ANDROID_SQLITE_MAPPING.md). Windows currently uses PmsDatabase schema v12 with rusqlite 0.32/bundled SQLite. The executable crate is Windows-only; its database/domain/P2P modules are platform-neutral candidates for extraction into a shared Rust storage core consumed by Windows and an Android JNI adapter. This is the preferred design direction, not an implemented change.
+
+The audit records missing archive tables, local-only storage and P2P metadata, narrower booking indexes, invoice document-number uniqueness, and membership conflict/equivocation representation differences. Generic entity_records mappings remain candidates until all keys, indexes, transactions and unknown payload fields are verified. No PMS data is yet accessed by the RN bootstrap.
+
 ### Initial browser / Capacitor API inventory
 
 This is a source-search inventory, not yet a file-by-file exhaustive audit:
