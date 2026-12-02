@@ -187,6 +187,8 @@ Current source includes additional implementation components that should be exer
 - Windows native PAKE TCP listener pairing and a separate Noise TCP endpoint bound to the selected LAN interface.
 - Windows PAKE→Noise loopback integration coverage: [Quality Checks 46676834321](https://github.com/Connacri/Appointment/actions/runs/46676834321) and [Windows Native 46676833687](https://github.com/Connacri/Appointment/actions/runs/46676833687).
 - Android Capacitor native JNI operations for Noise TCP listener, connect, accept, encrypted send and receive, plus bounded PAKE listener/socket handles.
+- Cross-platform APPNSV02 replication RPC adapters expose page fetch/apply/ACK, frontier exchange, exact repair-range fetch/apply and repair ACK. Android binds the native Noise handle to `runP2pNoiseReplicationSession`; Windows exposes the matching SQLite-fenced native connection adapter.
+- An in-memory two-peer test runs the real replication engine over paired RPC transports and proves bidirectional anti-entropy repair while normal inbound cursors remain unchanged. This is simulation/CI evidence, not physical LAN acceptance.
 - Windows per-source-IP admission throttling and bounded rejection of unselected Noise connection sources.
 - IndexedDB atomic trusted-Genesis provisioning and the shared Rust historical membership evaluator.
 - PR #51 dependency hardening merged `snow 0.10.2`; this is a security dependency update, not transport interoperability evidence.
