@@ -43,7 +43,7 @@ These facts describe the current build, not the target architecture.
 Commit [9d04a25](https://github.com/Connacri/Appointment/commit/9d04a25f35cee809832fbb6580fb04192a9ae887) adds the isolated apps/android-native/ target. It is intentionally independent of the existing root package and android/ Capacitor project.
 
 Pinned baseline:
-- React Native 0.88.1 / React 19.3.0, Hermes enabled and New Architecture enabled.
+- React Native 0.88.1 / React 19.3.0 / react-native-safe-area-context 5.11.1, Hermes enabled and New Architecture enabled.
 - Node 22.13.0+; GitHub Actions uses JDK 21.
 - Gradle wrapper 9.4.1; compile SDK 36; Build Tools 36.0.0; target SDK 36; min SDK 24; NDK 27.1.12297006; Kotlin 2.2.0.
 - Metro watches the shared root src/ folder and resolves dependencies from the native app before root node_modules, so shared modules can be adopted without resolving a second React runtime.
