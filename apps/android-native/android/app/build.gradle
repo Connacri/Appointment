@@ -1,0 +1,48 @@
+apply plugin: "com.android.application"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+def repositoryRoot = rootProject.projectDir.toPath().resolve("../../..").normalize().toFile()
+def rootPackageJson = new groovy.json.JsonSlurper().parse(new File(repositoryRoot, "package.json"))
+
+react {
+    // Bundle JS in the debug APK so CI can launch it without a Metro server.
+    debuggableVariants = []
+    autolinkLibrariesWithApp()
+}
+
+android {
+    namespace "com.planning.oran"
+    ndkVersion rootProject.ext.ndkVersion
+    buildToolsVersion rootProject.ext.buildToolsVersion
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId "com.planning.oran"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode Integer.parseInt(String.valueOf(project.findProperty("versionCode") ?: "1"))
+        versionName String.valueOf(project.findProperty("versionName") ?: rootPackageJson.version)
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".rnbootstrap"
+            manifestPlaceholders = [usesCleartextTraffic: "true"]
+        }
+        release {
+            manifestPlaceholders = [usesCleartextTraffic: "false"]
+            minifyEnabled false
+            // Production signing is intentionally not configured in this bootstrap.
+        }
+    }
+}
+
+dependencies {
+    implementation("com.facebook.react:react-android")
+    implementation("androidx.core:core:1.17.0")
+
+    if (hermesEnabled.toBoolean()) {
+        implementation("com.facebook.react:hermes-android")
+    }
+}

@@ -1,0 +1,104 @@
+name: Android React Native (Hermes)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/android-native/**"
+      - "src/**"
+      - "package.json"
+      - ".github/workflows/android-react-native.yml"
+      - ".github/actions/npm-install/**"
+  pull_request:
+    paths:
+      - "apps/android-native/**"
+      - "src/**"
+      - "package.json"
+      - ".github/workflows/android-react-native.yml"
+      - ".github/actions/npm-install/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-react-native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-rn-debug:
+    name: Build and launch React Native Hermes APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install pinned Android SDK and NDK
+        run: |
+          sdkmanager "platforms;android-36" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.11.0"
+
+      - name: Install shared repository dependencies
+        uses: ./.github/actions/npm-install
+
+      - name: Install isolated React Native dependencies
+        working-directory: apps/android-native
+        run: npm install --legacy-peer-deps --prefer-offline --no-audit --no-fund
+
+      - name: TypeScript check
+        working-directory: apps/android-native
+        run: npm run typecheck
+
+      - name: Build bundled Hermes debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_NAME="$(node -p "require('./package.json').version")"
+          chmod +x apps/android-native/android/gradlew
+          cd apps/android-native/android
+          ./gradlew assembleDebug --no-daemon --max-workers=2 \
+            -PversionName="$VERSION_NAME" \
+            -PversionCode="${{ github.run_number }}"
+
+      - name: Launch APK on Android emulator and verify Hermes
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            adb install -r apps/android-native/android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -n com.planning.oran.rnbootstrap/com.planning.oran.MainActivity
+            sleep 8
+            adb shell pidof com.planning.oran.rnbootstrap
+            adb shell uiautomator dump /sdcard/window.xml
+            adb shell cat /sdcard/window.xml | grep -q "appointment-native-bootstrap-ready"
+            adb shell cat /sdcard/window.xml | grep -q "Hermes runtime active"
+
+      - name: Upload React Native debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: appointment-rn-hermes-debug
+          path: apps/android-native/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
