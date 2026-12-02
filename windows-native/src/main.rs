@@ -378,16 +378,14 @@ mod tests {
     }
 
     #[test]
-    fn database_open_reports_path_when_file_cannot_be_opened() {
+    fn local_database_initialization_reports_path_when_file_cannot_be_opened() {
         let directory = tempfile::tempdir().unwrap();
         let database_path = directory.path().join("appointment.sqlite3");
         std::fs::create_dir(&database_path).unwrap();
 
-        let error = match database::PmsDatabase::open(&database_path) {
-            Ok(_) => panic!("opening a directory as a database must fail"),
-            Err(error) => error.to_string(),
-        };
+        let error = initialize_local_database(directory.path()).unwrap_err();
         assert!(error.contains("appointment.sqlite3"));
+        assert!(error.contains("filesystem preflight"));
     }
 
     #[test]
