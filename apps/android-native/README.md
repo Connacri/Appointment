@@ -7,6 +7,7 @@ root React DOM/Vite application and the current Capacitor project in `/android`.
 
 - React Native: `0.88.1` (stable 0.88 line)
 - React: `19.3.0`
+- Safe-area module: `react-native-safe-area-context 5.11.1`
 - Hermes: enabled; New Architecture enabled
 - Node.js: `22.13.0+`
 - JDK: `21` in GitHub Actions
