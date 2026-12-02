@@ -513,6 +513,36 @@ export const PlanningTimeline: React.FC = () => {
     );
   }, [colWidth, isMobileScreen, timelineDays.length]);
 
+  // Recalculate the virtualized day window whenever the Gantt viewport changes.
+  // ResizeObserver catches parent/sidebar changes as well as browser and WebView
+  // resizes; the window listener is a fallback for older embedded runtimes.
+  useEffect(() => {
+    const element = scrollContainerRef.current;
+    if (!element) return;
+
+    let frame = 0;
+    const measureViewport = () => {
+      if (frame) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (scrollContainerRef.current === element) updateVisibleDayRange(element);
+      });
+    };
+
+    measureViewport();
+    const observer = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(measureViewport)
+      : null;
+    observer?.observe(element);
+    window.addEventListener('resize', measureViewport, { passive: true });
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measureViewport);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [updateVisibleDayRange]);
+
   const renderedTimelineDays = useMemo(
     () => timelineDays.slice(visibleDayRange.start, visibleDayRange.end),
     [timelineDays, visibleDayRange.start, visibleDayRange.end],
