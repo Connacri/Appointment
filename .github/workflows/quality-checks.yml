@@ -294,9 +294,15 @@ jobs:
           if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
             throw "Inno Setup uninstaller was not installed."
           }
-          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -PassThru -Wait
+          $uninstallLog = Join-Path $env:RUNNER_TEMP "Appointment-PMS-Uninstall.log"
+          $uninstallArguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="' + $uninstallLog + '"'
+          $uninstall = Start-Process -FilePath $uninstaller -WorkingDirectory $installDir -ArgumentList $uninstallArguments -PassThru -Wait
           if ($uninstall.ExitCode -ne 0) {
-            throw "Silent uninstall failed with exit code $($uninstall.ExitCode)."
+            if (Test-Path -LiteralPath $uninstallLog -PathType Leaf) {
+              Write-Host "Uninstaller log (last 100 lines):"
+              Get-Content -LiteralPath $uninstallLog -Tail 100 | ForEach-Object { Write-Host $_ }
+            }
+            throw "Silent uninstall failed with exit code $($uninstall.ExitCode). Full log: $uninstallLog"
           }
           if (Test-Path -LiteralPath $installedExe) {
             throw "Uninstall left the application executable behind."
