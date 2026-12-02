@@ -438,7 +438,7 @@ export const IndexedDbInspectorModal: React.FC<{
     setMdbTables([]);
     try {
       assertBusinessMutationAllowed();
-      const snapshot = await lockManager.importMdb(file);
+      const snapshot = await lockManager.previewMdb(file);
       setMdbTables(snapshot.tables ?? []);
       const sourceIsOld = snapshot.fileLastModified ? (Date.now() - new Date(snapshot.fileLastModified).getTime()) / 86400000 > 90 : false;
       if (snapshot.buildings.length === 0 && snapshot.counts.rooms === 0) {
@@ -447,6 +447,7 @@ export const IndexedDbInspectorModal: React.FC<{
       const planning = mdbSnapshotToPlanning(snapshot);
       const importNow = window.confirm(mt.confirm(snapshot.counts.rooms, snapshot.counts.guests, snapshot.counts.cards));
       if (importNow) {
+        await lockManager.importMdbSnapshot(snapshot);
         setResourceGroups((current) => [
           ...current.filter((group) => !group.id.startsWith('mdb-') && !DEMO_RESOURCE_GROUP_IDS.has(group.id)),
           ...planning.resourceGroups,
