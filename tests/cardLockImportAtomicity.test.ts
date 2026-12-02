@@ -54,3 +54,24 @@ test('the data inspector commits a previewed MDB only after explicit confirmatio
   assert.ok(commitIndex > confirmationIndex, 'snapshot commit must follow confirmation');
   assert.ok(confirmationBlockStart > confirmationIndex, 'snapshot commit must be inside the confirmation branch');
 });
+
+test('CardLock import persists the replacement before publishing the new in-memory state', () => {
+  const apply = section(
+    lockManager,
+    '  public async importMdbSnapshot(snapshot: MdbSnapshot): Promise<MdbSnapshot> {',
+    '  public getMdbSnapshot(): MdbSnapshot | null {',
+  );
+  const hydration = apply.indexOf('await this.issuedCardsReady;');
+  const stageSnapshot = apply.indexOf("localStorage.setItem('omnibook_prousb_mdb_snapshot'");
+  const persistCards = apply.indexOf("await indexedDb.replaceStore('issuedCards', nextIssuedCards)");
+  const publishSnapshot = apply.indexOf('this.mdbSnapshot = snapshot;');
+  const publishCards = apply.indexOf('this.issuedCards = nextIssuedCards;');
+  const rollback = apply.indexOf('CardLock import metadata rollback failed');
+
+  assert.ok(hydration >= 0, 'import must wait for IndexedDB hydration');
+  assert.ok(stageSnapshot > hydration, 'snapshot metadata is staged after hydration');
+  assert.ok(persistCards > stageSnapshot, 'issued cards are persisted after staging metadata');
+  assert.ok(publishSnapshot > persistCards, 'active snapshot is published only after durable card persistence');
+  assert.ok(publishCards > persistCards, 'active cards are published only after durable card persistence');
+  assert.ok(rollback > persistCards, 'metadata rollback exists for persistence failure');
+});
