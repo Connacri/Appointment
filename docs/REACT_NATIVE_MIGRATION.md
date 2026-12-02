@@ -45,7 +45,7 @@ Commit [9d04a25](https://github.com/Connacri/Appointment/commit/9d04a25f35cee809
 Pinned baseline:
 - React Native 0.88.1 / React 19.3.0, Hermes enabled and New Architecture enabled.
 - Node 22.11.0+; GitHub Actions uses JDK 21.
-- Gradle wrapper 9.4.1; compile SDK 37; Build Tools 37.0.0; target SDK 36; min SDK 24; NDK 27.1.12297006; Kotlin 2.2.0.
+- Gradle wrapper 9.4.1; compile SDK 36; Build Tools 36.0.0; target SDK 36; min SDK 24; NDK 27.1.12297006; Kotlin 2.2.0.
 - Metro watches the shared root src/ folder and resolves dependencies from the native app before root node_modules, so shared modules can be adopted without resolving a second React runtime.
 - The debug variant uses com.planning.oran.rnbootstrap for side-by-side emulator smoke tests. The release variant is configured with com.planning.oran, but no production signing configuration or secrets are present.
 - Existing Android permissions, singleTask launch mode and FileProvider authority/path contract are carried into the isolated manifest. The existing Capacitor manifest and Gradle files are untouched.
