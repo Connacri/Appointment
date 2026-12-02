@@ -5,7 +5,7 @@ Status: active engineering plan. This document tracks implementation and release
 
 ## Verified implementation delta — 2026-12-02 — current-main transport and Genesis parity
 
-Audited against `main` at `d4e7e437fb1f4909a49d4a51a707776c44d59c60` (2026-12-02). The current source has advanced beyond the earlier "discovery only" and "no Noise transport implementation" notes below. Those earlier entries are historical snapshots, not the current state.
+Audited against `main` at `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f` (2026-12-02 11:06 UTC). PR #54 also restores a writable temporary directory before the Windows uninstall smoke test; it does not change P2P protocol behaviour. The current source has advanced beyond the earlier "discovery only" and "no Noise transport implementation" notes below. Those earlier entries are historical snapshots, not the current state.
 
 ### Verified on current main
 
