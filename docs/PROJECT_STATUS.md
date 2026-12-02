@@ -619,3 +619,14 @@ Status changes require a source diff, named test result and CI/device evidence. 
 - Scope remains partial: this adds the browser/Capacitor IndexedDB bootstrap command only. Windows SQLite atomic Genesis provisioning, Windows CNG command wiring, two-sided PAKE-bound admission, UI approval, and physical cross-platform acceptance remain open. Production stays `SINGLE_DEVICE`.
 
 **Next exact action:** implement the equivalent atomic Genesis transaction in Windows SQLite using the same Rust evaluator and canonical event fixtures; then connect both platform admission commands to the explicit inviter-approval state machine. Do not start business replication before both sides durably accept the same transcript-bound admission event.
+
+### 2026-12-02 — Android migration inventory correction and regression guard
+- Revalidated issue [#35](https://github.com/Connacri/Appointment/issues/35) against `src/db/indexedDb.ts` and the current migration architecture.
+- Corrected the stale migration baseline: current IndexedDB is `OmniBook_ObjectBox_Store` schema v18, not v17. The 20 previously listed stores remain, and v18 adds seven establishment-scoped membership stores; the migration inventory is **27 stores**.
+- Added `tests/indexedDbMigrationInventory.test.ts` to assert the database identity, schema version and presence of all 27 required stores. Added it to the standard `npm test` command.
+- Updated `docs/REACT_NATIVE_MIGRATION.md` and issue #35 so the migration acceptance scope explicitly includes membership anchors, immutable membership events, registry/conflict projections, peer cursors, evaluation state and equivocation evidence.
+- GitHub commits: `f89ca63272646499464722f578ea58568bf7ae5f` (inventory test), `c40b23ef3add2fd212e4e33c72b789a95c0a2160` (test command), `ff99f5ff714eb6b093de1874d7893ea6d2478cc2` (migration documentation).
+- **Verification pending:** GitHub Actions must run against the latest commit. The source-level inventory guard does not prove archive export/import correctness.
+- **Still blocked on physical-device evidence:** capture the real production Capacitor WebView origin and IndexedDB storage location on an installed production-signed APK. No GitHub source inspection or emulator-only test can substitute for this.
+- No production data, IndexedDB schema, Android entry point, application ID or signing identity was changed. No export/import implementation or native storage cutover is claimed complete.
+- Next exact action: build a read-only device diagnostic/export proof for the actual Capacitor WebView origin, then implement bounded archive serialization and app-private durable transfer only after its snapshot-consistency and structured-clone fidelity design is tested.
