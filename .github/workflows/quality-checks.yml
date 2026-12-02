@@ -161,6 +161,10 @@ jobs:
         run: |
           cargo metadata --manifest-path windows-native/Cargo.toml --format-version 1 >/dev/null
           git diff -- windows-native/Cargo.lock
+          echo "::group::WINDOWS_CARGO_LOCK_BASE64"
+          base64 -w0 windows-native/Cargo.lock
+          echo
+          echo "::endgroup::"
 
       - name: Check native Rust formatting
         run: cargo fmt --manifest-path windows-native/Cargo.toml --all -- --check
@@ -329,6 +333,10 @@ jobs:
         run: |
           cargo metadata --manifest-path pake-core/Cargo.toml --format-version 1 >/dev/null
           git diff -- pake-core/Cargo.lock
+          echo "::group::PAKE_CORE_CARGO_LOCK_BASE64"
+          base64 -w0 pake-core/Cargo.lock
+          echo
+          echo "::endgroup::"
 
       - name: Check formatting
         run: cargo fmt --manifest-path pake-core/Cargo.toml --all -- --check
@@ -373,6 +381,10 @@ jobs:
         run: |
           cargo metadata --manifest-path pake-android-jni/Cargo.toml --format-version 1 >/dev/null
           git diff -- pake-android-jni/Cargo.lock
+          echo "::group::ANDROID_JNI_CARGO_LOCK_BASE64"
+          base64 -w0 pake-android-jni/Cargo.lock
+          echo
+          echo "::endgroup::"
 
       - name: Check formatting
         run: cargo fmt --manifest-path pake-android-jni/Cargo.toml --all -- --check
