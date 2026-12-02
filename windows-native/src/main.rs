@@ -205,7 +205,11 @@ fn verify_sqlite_filesystem_access(database_path: &std::path::Path) -> Result<()
             )
         })?;
     let metadata = database_file.metadata().map_err(|error| {
-        describe_io_error("Cannot inspect SQLite database file.", database_path, &error)
+        describe_io_error(
+            "Cannot inspect SQLite database file.",
+            database_path,
+            &error,
+        )
     })?;
     if !metadata.is_file() {
         return Err(format!(
@@ -428,5 +432,4 @@ mod tests {
             .unwrap();
         assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
     }
-
 }
