@@ -2,22 +2,33 @@
 
 > **Canonical continuity record for every human, LLM, IDE agent and coding session.**
 > Read this file at the start of every Appointment session, then verify it against the current `main` branch before acting.
-> Last reviewed: 2026-12-01. Repository: `Connacri/Appointment`. Default branch: `main`.
+> Last reviewed: 2026-12-02. Repository: `Connacri/Appointment`. Default branch: `main`.
 
 ## 1. Current verified repository snapshot
 
-**Audited main baseline: `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f` (2026-12-02 11:06 UTC); published release: `v1.3.3`.** PR #51 is merged. It upgrades the Rust Noise dependency `snow` to `0.10.2` and refreshes the Android JNI lockfile. PR #50's installer resilience work and PR #54's writable-temp recovery for the Windows uninstall smoke test are also merged.
+**Current main head: `9d04a25f35cee809832fbb6580fb04192a9ae887` (2026-12-02 11:22 UTC); last audited pre-bootstrap baseline: `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f`; published release: `v1.3.3`.** PR #51 is merged. It upgrades the Rust Noise dependency `snow` to `0.10.2` and refreshes the Android JNI lockfile. PR #50's installer resilience work and PR #54's writable-temp recovery for the Windows uninstall smoke test are also merged.
 
 This snapshot is intentionally separated from the historical engineering notes below. Historical entries retain their original dates and must not override this current-main register.
 
 ### Current platform and persistence baseline
 
 - Web/PWA: React 19 + Vite; IndexedDB remains the local persistence engine.
-- Shipping Android: Capacitor 8 / WebView; IndexedDB remains the current PMS and P2P membership store. React Native + Hermes is the selected migration direction, not an implemented production runtime.
+- Shipping Android: Capacitor 8 / WebView; IndexedDB remains the current PMS and P2P membership store. React Native + Hermes now has an isolated bootstrap in apps/android-native/; its first GitHub Actions build/emulator smoke test is pending. Capacitor remains the production runtime.
 - Windows native: Rust + SQLite; Windows CNG provides non-exportable P-256 membership signing identities.
-- Android: native Capacitor plugins expose PAKE/JNI, Keystore signing and native socket operations. They are not yet equivalent to a completed React Native application.
+- Android: native Capacitor plugins expose PAKE/JNI, Keystore signing and native socket operations. The React Native bootstrap is not yet wired to these adapters or PMS data.
 - Supabase remains an independent cloud replica/recovery path, never a LAN coordinator.
 - No ObjectBox or FyroDB replacement is authorized. Existing user data, package identity `com.planning.oran` and production signing identity must be preserved during any Android migration.
+
+
+### React Native bootstrap — 2026-12-02
+
+- Commit: [9d04a25](https://github.com/Connacri/Appointment/commit/9d04a25f35cee809832fbb6580fb04192a9ae887). Added isolated apps/android-native/ using React Native 0.88.1, React 19.3.0, Hermes and the New Architecture. The root Web/PWA dependencies and existing android/ Capacitor project were not changed.
+- Pinned native toolchain follows the 0.88.1 community template: Node 22.11+, JDK 21 in CI, Gradle 9.4.1, compile SDK 37 / Build Tools 37.0.0, target SDK 36, min SDK 24, NDK 27.1.12297006 and Kotlin 2.2.0. The existing Capacitor build remains on its own AGP 8.13 / Gradle 8.14.3 toolchain.
+- Metro watches the shared root src/ tree and searches the RN app's node_modules before the root dependencies, avoiding a second React runtime. No PMS feature modules are imported yet.
+- The bootstrap screen exposes a deterministic accessibility marker and Hermes runtime status. The debug variant uses com.planning.oran.rnbootstrap so it can be smoke-tested without replacing an installed production Capacitor package; the release application ID is configured as com.planning.oran. No production signing configuration or keystore was added.
+- Workflow [Android React Native (Hermes), run 46870582615](https://github.com/Connacri/Appointment/actions/runs/46870582615) was triggered on this commit and was in progress at the last check. Do not mark the build or emulator launch green until the run completes. Physical-device validation is not run.
+- Restored the canonical UI/UX skill path from the complete existing .claude/skills/ source in commit [b8462d9](https://github.com/Connacri/Appointment/commit/b8462d943c04fb3ed284576cb9bddf88e25dd3d6); the missing-path blocker is resolved.
+- This is a startup/CI slice only. No IndexedDB export/import, native SQLite PMS repository, PAKE/membership bridge, LAN adapter, USB Host, camera, PMS screen parity or production cutover is implemented. Keep the legacy Capacitor path intact.
 
 ### Current P2P implementation — verified source state
 
@@ -53,7 +64,7 @@ Relevant source evidence:
 4. **P1 — production session lifecycle:** wire the existing Noise/RPC adapters into Windows GUI accept and Android pairing UX; add secure pairwise credential persistence or a deliberately documented fresh-PAKE reconnect policy, lifecycle cancellation, reconnect and physical fault tests. Keep independent peer cursors and cloud cursors.
 5. **P1 — business convergence:** complete atomic mutation/event boundaries and domain validation for bookings, stock, invoices/payments and the remaining PMS entities.
 6. **P1 — interoperability and recovery:** shared vectors, browser/WebView harness, native crash/restart/fault tests, physical Windows↔Windows, Windows↔Android and Android↔Android.
-7. **P1 — Android migration:** issues #35–#39 remain separate migration gates; no production cutover until IndexedDB export/import and native SQLite parity are proven.
+7. **P1 — Android migration:** #37 now has an isolated RN/Hermes bootstrap; first CI build and emulator smoke test are pending. Continue #35 legacy IndexedDB migration proof and #36 native SQLite contract before data access or production cutover; then #38 native adapters and #39 screen parity.
 8. **P2 — independent security review and release evidence:** no unresolved critical/high finding; no production multi-device activation before all physical acceptance gates pass.
 
 ### Product and architecture decisions
