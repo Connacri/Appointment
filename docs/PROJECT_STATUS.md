@@ -22,7 +22,7 @@ This snapshot is intentionally separated from the historical engineering notes b
 
 ### React Native bootstrap — 2026-12-02
 
-- Commit: [9d04a25](https://github.com/Connacri/Appointment/commit/9d04a25f35cee809832fbb6580fb04192a9ae887). Added isolated apps/android-native/ using React Native 0.88.1, React 19.3.0, Hermes and the New Architecture. The root Web/PWA dependencies and existing android/ Capacitor project were not changed.
+- Commit: [9d04a25](https://github.com/Connacri/Appointment/commit/9d04a25f35cee809832fbb6580fb04192a9ae887). Added isolated apps/android-native/ using React Native 0.88.1, React 19.3.0, react-native-safe-area-context 5.11.1, Hermes and the New Architecture. The root Web/PWA dependencies and existing android/ Capacitor project were not changed.
 - Pinned native toolchain follows the 0.88.1 community template: Node 22.13+, JDK 21 in CI, Gradle 9.4.1, compile SDK 36 / Build Tools 36.0.0, target SDK 36, min SDK 24, NDK 27.1.12297006 and Kotlin 2.2.0. The existing Capacitor build remains on its own AGP 8.13 / Gradle 8.14.3 toolchain.
 - Metro watches the shared root src/ tree and searches the RN app's node_modules before the root dependencies, avoiding a second React runtime. No PMS feature modules are imported yet.
 - The bootstrap screen exposes a deterministic accessibility marker and Hermes runtime status. The debug variant uses com.planning.oran.rnbootstrap so it can be smoke-tested without replacing an installed production Capacitor package; the release application ID is configured as com.planning.oran. No production signing configuration or keystore was added.
