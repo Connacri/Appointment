@@ -41,3 +41,14 @@ The default public Supabase project configuration matches the TypeScript client.
 ## Credential handling
 
 Only refresh tokens are persisted, in the current Windows user's Credential Manager. The active account UUID is also stored there as a non-secret pointer so the client can locate the corresponding refresh token after restart. Access tokens remain memory-only. Passwords are never persisted. The client must clear the active pointer and refresh token during sign-out, including when the remote logout endpoint is unavailable.
+
+
+## Troubleshooting startup errors
+
+If startup fails with `Access denied (os error 5)` (data directory or `appointment.sqlite3`):
+
+1. Copy `appointment-pms-native.exe` to a folder you control (for example `C:\Apps\Appointment` or `%LOCALAPPDATA%\Programs\Appointment PMS`), run `Unblock-File` on it, and start it from there instead of the Downloads folder. Prefer the installer (`Install-Appointment.cmd`), which installs under `%LOCALAPPDATA%\Programs\`.
+2. Check Windows Security > Protection history, Controlled Folder Access and any endpoint-protection policy.
+3. Read `%TEMP%\appointment-pms-startup.log`: it records the executable path, working directory, `LOCALAPPDATA`, `TEMP`, user, version and the exact Windows error.
+
+The application never relocates, truncates or deletes an existing database to work around a startup error.
