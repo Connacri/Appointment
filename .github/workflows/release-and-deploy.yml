@@ -590,7 +590,7 @@ jobs:
             echo "## Windows installation"
             echo "Download and extract \`Appointment-PMS-Windows-Native-v$VERSION.zip\`, then run \`Install-Appointment.cmd\`."
             echo "The Setup EXE is bundled inside the ZIP and is intentionally not published as a separate download."
-            echo "Installer diagnostics are saved under \`%LOCALAPPDATA%\\\\Connacri\\\\Appointment\\\\Logs\`."
+            echo "Installer diagnostics are saved under \`%LOCALAPPDATA%\\Connacri\\Appointment\\Logs\`."
             echo "If Windows security policy blocks Setup, use \`Install-Portable.ps1\` from the extracted ZIP."
           } >> release-notes.md
           cat release-notes.md
