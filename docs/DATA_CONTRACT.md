@@ -373,3 +373,26 @@ Current implementation alignment: the TypeScript IndexedDB repository and Window
 ### Native authenticated transport binding (APPNSV02)
 
 The Noise channel binding now includes the deterministic PAKE-transcript session ID, P2P protocol version, both node IDs, both membership device IDs, workspace and establishment scope, membership epoch/frontier, both membership-key fingerprints and the PAKE transcript hash. Android reads this binding from the live native TCP connection handle; it must be compared with the authenticated session and current membership before any replication request is accepted. This transport binding does not itself grant membership or authorize business mutations.
+
+
+## CardLock import transaction and hotel identity
+
+CardLock imports must preserve the currently active hotel and issued-card history until the
+candidate MDB has been parsed, structurally validated and accepted by the hotel-identity
+guard. A failed parse, empty hotel structure or refused site transition must leave the active
+snapshot, issued-card projection and recommissioning markers unchanged.
+
+The current system site code must be captured from the active snapshot before any replacement.
+Clearing the active snapshot before evaluating the new site code is prohibited because it
+removes the evidence required to detect a hotel switch. When a site change is accepted, record
+the previous site and set the recommissioning-required marker before offering any new access
+cards; retain only the documented reset/system cards from the previous hotel.
+
+MDB preview is read-only. The data inspector may parse and display table metadata without
+changing the active lock database. The operational snapshot is committed only after explicit
+user confirmation. The commit prepares the replacement card list in memory, then replaces the
+snapshot and card projection only after all validation and refusal checks pass.
+
+Regression coverage: `tests/cardLockImportAtomicity.test.ts` verifies validation-before-commit,
+preservation of the previous site identity, side-effect-free preview and explicit confirmation
+before the inspector applies an MDB snapshot.
