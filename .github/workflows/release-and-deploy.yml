@@ -465,11 +465,11 @@ jobs:
           @(
             "Appointment PMS — Native Windows x64",
             "Independent Rust/Win32 executable. No WebView2, Edge, Chrome, Electron or Node runtime.",
-            "Recommended install: extract this ZIP and double-click Install-Appointment.cmd. It validates a writable per-user TEMP directory and launches Setup with TMP/TEMP redirected.",
-            "Direct launch of Appointment-PMS-Setup-v$version.exe is supported when the Windows TEMP directory is writable. If it fails with Error 5 while creating IS-*.tmp, use Install-Appointment.cmd instead."
-            "If Setup reports Error 5 while creating an IS-*.tmp directory, extract this ZIP and double-click Install-Appointment.cmd. It probes multiple user-writable directories, validates write access and launches Setup with TMP/TEMP redirected.",
+            "RECOMMENDED: extract this ZIP and double-click Install-Appointment.cmd. It tests writable per-user temporary storage before starting Inno Setup.",
+            "Do not launch the bundled Setup EXE directly when the standard Windows TEMP directory is blocked; the CMD launcher is the supported installation entry point.",
+            "PowerShell and Inno Setup diagnostics are saved under %LOCALAPPDATA%\Connacri\Appointment\Logs.",
             "If Windows security policy still blocks Setup, run Install-Portable.ps1. This fallback copies the native executable without using Inno Setup.",
-            "The portable installer copies only the executable. It preserves user data under %LOCALAPPDATA%\Connacri\Appointment.",
+            "The portable installer preserves user data under %LOCALAPPDATA%\Connacri\Appointment.",
             "Release version: $version",
             "Source commit: ${{ github.sha }}"
           ) | Set-Content -Encoding utf8 (Join-Path $stage "README.txt")
@@ -547,15 +547,14 @@ jobs:
           fi
 
           NATIVE_EXE=$(find release-assets/windows -type f -name "appointment-pms-native.exe" 2>/dev/null | head -n 1)
-          NATIVE_INSTALLER=$(find release-assets/windows -type f -name "Appointment-PMS-Setup-v*.exe" 2>/dev/null | head -n 1)
           NATIVE_ZIP=$(find release-assets/windows -type f -name "Appointment-PMS-Windows-Native-v*.zip" 2>/dev/null | head -n 1)
 
           test -n "$NATIVE_EXE" || { echo "::error::Rust/Win32 native Windows executable is missing"; exit 1; }
-          test -n "$NATIVE_INSTALLER" || { echo "::error::Native Inno Setup installer is missing"; exit 1; }
           test -n "$NATIVE_ZIP" || { echo "::error::Native Windows distribution ZIP is missing"; exit 1; }
 
           cp "$NATIVE_EXE" "release-final/Appointment-PMS-Native-v$VERSION.exe"
-          cp "$NATIVE_INSTALLER" "release-final/Appointment-PMS-Setup-Native-v$VERSION.exe"
+          # Keep Setup bundled inside the ZIP and launched by the resilient CMD wrapper.
+          # Do not publish it separately: that would encourage bypassing the TEMP fallback.
           cp "$NATIVE_ZIP" "release-final/Appointment-PMS-Windows-Native-v$VERSION.zip"
 
           cd release-final
@@ -584,9 +583,16 @@ jobs:
             echo "- Signed Android APK: \`Appointment-PMS-v$VERSION.apk\`" >> release-notes.md
             echo "- Signed Android AAB: \`Appointment-PMS-v$VERSION.aab\`" >> release-notes.md
             echo "- Native Windows Rust EXE: \`Appointment-PMS-Native-v$VERSION.exe\`" >> release-notes.md
-            echo "- Native Windows Installer: \`Appointment-PMS-Setup-Native-v$VERSION.exe\`" >> release-notes.md
             echo "- Native Windows Distribution: \`Appointment-PMS-Windows-Native-v$VERSION.zip\`" >> release-notes.md
           fi
+          {
+            echo ""
+            echo "## Windows installation"
+            echo "Download and extract \`Appointment-PMS-Windows-Native-v$VERSION.zip\`, then run \`Install-Appointment.cmd\`."
+            echo "The Setup EXE is bundled inside the ZIP and is intentionally not published as a separate download."
+            echo "Installer diagnostics are saved under \`%LOCALAPPDATA%\\\\Connacri\\\\Appointment\\\\Logs\`."
+            echo "If Windows security policy blocks Setup, use \`Install-Portable.ps1\` from the extracted ZIP."
+          } >> release-notes.md
           cat release-notes.md
 
       - name: Publish Versioned GitHub Release (APK, AAB & Native Windows EXE)
