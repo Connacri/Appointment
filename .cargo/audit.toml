@@ -1,7 +1,3 @@
-# Narrowly scoped exception for RUSTSEC-2026-0620.
-# The advisory affects the AVX-512 Edwards/Ristretto scalar-multiplication backend.
-# Snow 0.10.0 uses MontgomeryPoint x-only multiplication for X25519, which RustSec
-# explicitly marks unaffected. All CI builds use stable Rust and do not set AVX-512
-# cfgs or target-cpu=native. Remove this exception when Snow's dependency is patched.
+# No ignored RustSec advisories. Keep the dependency audit fail-closed.
 [advisories]
-ignore = ["RUSTSEC-2026-0620"]
+ignore = []
