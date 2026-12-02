@@ -53,21 +53,147 @@ fn main() {
     }
 }
 
+fn describe_io_error(operation: &str, path: &std::path::Path, error: &std::io::Error) -> String {
+    format!(
+        "{operation}\nPath: {}\nError kind: {:?}\nOS error code: {:?}\nDetails: {error}",
+        path.display(),
+        error.kind(),
+        error.raw_os_error()
+    )
+}
+
 fn application_data_dir() -> Result<std::path::PathBuf, String> {
     let local_app_data = std::env::var_os("LOCALAPPDATA")
         .ok_or_else(|| "Windows LOCALAPPDATA environment variable is unavailable".to_string())?;
     let data_dir = std::path::PathBuf::from(local_app_data)
         .join("Connacri")
         .join("Appointment");
-    std::fs::create_dir_all(&data_dir)
-        .map_err(|error| format!("Cannot create local data directory: {error}"))?;
+    std::fs::create_dir_all(&data_dir).map_err(|error| {
+        describe_io_error("Cannot create local data directory.", &data_dir, &error)
+    })?;
+    let metadata = std::fs::metadata(&data_dir).map_err(|error| {
+        describe_io_error("Cannot inspect local data directory.", &data_dir, &error)
+    })?;
+    if !metadata.is_dir() {
+        return Err(format!(
+            "Local data path exists but is not a directory: {}",
+            data_dir.display()
+        ));
+    }
     Ok(data_dir)
+}
+
+/// Verify the actual filesystem operations SQLite needs without modifying an existing
+/// database. In particular, never truncate, replace, delete, or silently relocate it.
+fn verify_sqlite_filesystem_access(database_path: &std::path::Path) -> Result<(), String> {
+    use std::fs::OpenOptions;
+
+    let parent = database_path.parent().ok_or_else(|| {
+        format!(
+            "SQLite database path has no parent directory: {}",
+            database_path.display()
+        )
+    })?;
+
+    let parent_metadata = std::fs::metadata(parent).map_err(|error| {
+        describe_io_error("Cannot inspect SQLite parent directory.", parent, &error)
+    })?;
+    if !parent_metadata.is_dir() {
+        return Err(format!(
+            "SQLite parent path is not a directory: {}",
+            parent.display()
+        ));
+    }
+
+    // Probe create/write/flush/delete in the exact directory. A successful PowerShell
+    // probe in another directory is not evidence that SQLite's directory is writable.
+    let probe_path = parent.join(format!(
+        ".appointment-sqlite-probe-{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
+    let probe_result = (|| -> std::io::Result<()> {
+        let mut probe = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&probe_path)?;
+        use std::io::Write as _;
+        probe.write_all(b"appointment-sqlite-access-check")?;
+        probe.sync_all()?;
+        drop(probe);
+        std::fs::remove_file(&probe_path)?;
+        Ok(())
+    })();
+    if let Err(error) = probe_result {
+        let _ = std::fs::remove_file(&probe_path);
+        return Err(describe_io_error(
+            "SQLite parent directory does not allow create/write/flush/delete.",
+            &probe_path,
+            &error,
+        ));
+    }
+
+    // Open/create without truncation. This detects ACL/read-only/invalid-file problems
+    // before SQLite reports the less actionable SQLITE_CANTOPEN error.
+    let database_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .open(database_path)
+        .map_err(|error| {
+            describe_io_error(
+                "Cannot open SQLite database file for read/write.",
+                database_path,
+                &error,
+            )
+        })?;
+    let metadata = database_file.metadata().map_err(|error| {
+        describe_io_error("Cannot inspect SQLite database file.", database_path, &error)
+    })?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "SQLite database path is not a regular file: {}",
+            database_path.display()
+        ));
+    }
+    if metadata.permissions().readonly() {
+        return Err(format!(
+            "SQLite database file is marked read-only. No permissions were changed and no data was modified.\nPath: {}",
+            database_path.display()
+        ));
+    }
+    drop(database_file);
+
+    // Existing WAL/SHM files must also be accessible. Missing sidecars are normal;
+    // SQLite creates them itself when WAL mode is enabled.
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = std::path::PathBuf::from(format!("{}{suffix}", database_path.display()));
+        if sidecar.exists() {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&sidecar)
+                .map_err(|error| {
+                    describe_io_error(
+                        "Cannot open existing SQLite sidecar for read/write.",
+                        &sidecar,
+                        &error,
+                    )
+                })?;
+        }
+    }
+
+    Ok(())
 }
 
 fn initialize_local_database(data_dir: &std::path::Path) -> Result<database::PmsDatabase, String> {
     let database_path = data_dir.join("appointment.sqlite3");
-    database::PmsDatabase::open(&database_path)
-        .map_err(|error| format!("Cannot initialize SQLite database: {error}"))
+    verify_sqlite_filesystem_access(&database_path)?;
+    database::PmsDatabase::open(&database_path).map_err(|error| {
+        format!(
+            "SQLite opened the filesystem preflight successfully but database initialization failed.\nDatabase: {}\nSQLite error: {error}\nCheck Windows ACLs and access to the database -wal/-shm files. The existing database was not deleted or relocated.",
+            database_path.display()
+        )
+    })
 }
 
 /// Persist an installation identity; it is public discovery metadata, not a credential.
@@ -82,7 +208,13 @@ fn initialize_node_identity(data_dir: &std::path::Path) -> Result<String, String
             return Ok(normalized.hyphenated().to_string());
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("Cannot read P2P node identity: {error}")),
+        Err(error) => {
+            return Err(describe_io_error(
+                "Cannot read P2P node identity.",
+                &identity_path,
+                &error,
+            ))
+        }
     }
 
     let identity = uuid::Uuid::new_v4().hyphenated().to_string();
@@ -92,27 +224,64 @@ fn initialize_node_identity(data_dir: &std::path::Path) -> Result<String, String
         .open(&identity_path)
     {
         Ok(mut file) => {
-            file.write_all(identity.as_bytes())
-                .map_err(|error| format!("Cannot persist P2P node identity: {error}"))?;
-            file.sync_all()
-                .map_err(|error| format!("Cannot flush P2P node identity: {error}"))?;
+            file.write_all(identity.as_bytes()).map_err(|error| {
+                describe_io_error("Cannot persist P2P node identity.", &identity_path, &error)
+            })?;
+            file.sync_all().map_err(|error| {
+                describe_io_error("Cannot flush P2P node identity.", &identity_path, &error)
+            })?;
             Ok(identity)
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             let value = std::fs::read_to_string(&identity_path).map_err(|read_error| {
-                format!("Cannot read concurrently created P2P identity: {read_error}")
+                describe_io_error(
+                    "Cannot read concurrently created P2P identity.",
+                    &identity_path,
+                    &read_error,
+                )
             })?;
             let normalized = uuid::Uuid::parse_str(value.trim())
                 .map_err(|_| "Concurrently created P2P node identity is invalid.".to_string())?;
             Ok(normalized.hyphenated().to_string())
         }
-        Err(error) => Err(format!("Cannot create P2P node identity: {error}")),
+        Err(error) => Err(describe_io_error(
+            "Cannot create P2P node identity.",
+            &identity_path,
+            &error,
+        )),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sqlite_filesystem_preflight_creates_missing_database_without_truncating_existing_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("appointment.sqlite3");
+
+        verify_sqlite_filesystem_access(&database_path).unwrap();
+        assert!(database_path.is_file());
+
+        std::fs::write(&database_path, b"existing database bytes").unwrap();
+        verify_sqlite_filesystem_access(&database_path).unwrap();
+        assert_eq!(
+            std::fs::read(&database_path).unwrap(),
+            b"existing database bytes"
+        );
+    }
+
+    #[test]
+    fn sqlite_filesystem_preflight_rejects_directory_as_database_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("appointment.sqlite3");
+        std::fs::create_dir(&database_path).unwrap();
+
+        let error = verify_sqlite_filesystem_access(&database_path).unwrap_err();
+        assert!(error.contains("Cannot open SQLite database file"));
+        assert!(error.contains("appointment.sqlite3"));
+    }
 
     #[test]
     fn p2p_installation_identity_is_stable_across_initializations() {
