@@ -24,7 +24,7 @@ pakery-crypto = { version = "=0.6.2", default-features = false, features = ["std
 pakery-spake2plus = "=0.6.2"
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 rand_core = "=0.10.1"
-snow = { version = "=0.10.0", features = ["ring-accelerated"] }
+snow = { version = "=0.10.2", features = ["ring-accelerated"] }
 zeroize = { version = "=1.9.1", features = ["derive"] }
 
 [dev-dependencies]
