@@ -33,13 +33,14 @@ This snapshot is intentionally separated from the historical engineering notes b
 | Platform signing | Windows CNG and Android Keystore P-256 signing providers implemented | WebCrypto policy and physical-device instrumentation remain |
 | IndexedDB membership | v18 stores, evaluator-backed repository, atomic inbound pages and local accepted-only append implemented | Browser/WebView crash/fault and cross-adapter parity evidence remain |
 | Trusted Genesis | Atomic anchor + signed Genesis provisioning command implemented for IndexedDB | Windows SQLite atomic anchor + Genesis command is being added on branch `feat/p2p-atomic-windows-genesis-bootstrap`; CI/review pending |
-| Replication session | Bounded session orchestration, live channel/membership revalidation and transactional page fences implemented | Production app flow, transport integration and cross-platform acceptance remain incomplete |
-| Anti-entropy | Contiguous-prefix planner, bounded range reads and transactional repair primitives exist; TypeScript orchestration has repair paths | Native Windows session wiring, repair-specific network ACK/retry and physical repair verification remain |
+| Replication session | Android `runP2pNoiseReplicationSession`, Windows `P2pNoiseReplicationConnection`, shared APPNSV02 sequential RPC, membership-fenced page transactions, durable page/repair ACK operations and in-memory two-peer convergence test implemented | Windows GUI accept worker and Android pairing UX are not wired; secure pairwise credentials, reconnect/teardown and physical acceptance remain |
+| Anti-entropy | Contiguous-prefix planner, bounded range reads, `get_range` / `apply_repair` / exact `ack_repair` RPC and in-memory bidirectional repair test implemented | Physical repair across real devices, crash/restart, reconnect and fault injection remain |
 | Business replication | Event schema, event log, conflict and inbound projection foundations exist | End-to-end Windows↔Android business convergence is not verified |
 | Production topology | `SINGLE_DEVICE` | `MULTI_DEVICE` must remain fail-closed |
 
 Relevant source evidence:
 - Windows PAKE → Noise TCP candidate and automated checks: [Quality Checks 46676834321](https://github.com/Connacri/Appointment/actions/runs/46676834321), [Windows Native 46676833687](https://github.com/Connacri/Appointment/actions/runs/46676833687).
+- Cross-platform RPC/session simulation: [Quality Checks 46643360200](https://github.com/Connacri/Appointment/actions/runs/46643360200), [Windows Native 46643360219](https://github.com/Connacri/Appointment/actions/runs/46643360219).
 - Windows/Android PAKE TCP and endpoint candidate: [Quality Checks 46669045310](https://github.com/Connacri/Appointment/actions/runs/46669045310), [Windows Native 46669045319](https://github.com/Connacri/Appointment/actions/runs/46669045319).
 - These are automated/loopback build and test results, not physical device acceptance.
 - [P2P physical acceptance matrix](P2P_PHYSICAL_ACCEPTANCE.md) remains NOT RUN for HW-01..HW-04 and the associated pairing, transport, fault, business and recovery scenarios.
@@ -49,7 +50,7 @@ Relevant source evidence:
 1. **P0 — atomic Genesis parity:** complete and test Windows SQLite anchor + first signed Genesis in one transaction. Current implementation candidate is on `feat/p2p-atomic-windows-genesis-bootstrap`; do not call it merged or CI-green until the PR checks pass.
 2. **P0 — signed admission workflow:** connect discovery selection → invitation → PAKE mutual confirmation → public-key possession → explicit inviter approval → signed `admit_device` event → durable commit on inviter and joiner. Bind exact PAKE transcript, device key, workspace, establishment and membership frontier.
 3. **P0 — application integration:** wire the Windows Win32 and Android Capacitor flows to the native transport and membership repositories. A PAKE success must never activate membership by itself.
-4. **P1 — replication transport:** wire authenticated Noise sessions to bounded event-page exchange, durable ACK/replay, reconnect, anti-entropy and repair ACKs. Keep independent peer cursors and cloud cursors.
+4. **P1 — production session lifecycle:** wire the existing Noise/RPC adapters into Windows GUI accept and Android pairing UX; add secure pairwise credential persistence or a deliberately documented fresh-PAKE reconnect policy, lifecycle cancellation, reconnect and physical fault tests. Keep independent peer cursors and cloud cursors.
 5. **P1 — business convergence:** complete atomic mutation/event boundaries and domain validation for bookings, stock, invoices/payments and the remaining PMS entities.
 6. **P1 — interoperability and recovery:** shared vectors, browser/WebView harness, native crash/restart/fault tests, physical Windows↔Windows, Windows↔Android and Android↔Android.
 7. **P1 — Android migration:** issues #35–#39 remain separate migration gates; no production cutover until IndexedDB export/import and native SQLite parity are proven.
