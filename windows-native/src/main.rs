@@ -354,6 +354,19 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_filesystem_preflight_rejects_unopenable_existing_sidecar() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("appointment.sqlite3");
+        std::fs::write(&database_path, b"existing database").unwrap();
+        let wal_path = directory.path().join("appointment.sqlite3-wal");
+        std::fs::create_dir(&wal_path).unwrap();
+
+        let error = verify_sqlite_filesystem_access(&database_path).unwrap_err();
+        assert!(error.contains("Cannot open existing SQLite sidecar"));
+        assert!(error.contains("appointment.sqlite3-wal"));
+    }
+
+    #[test]
     fn p2p_installation_identity_is_stable_across_initializations() {
         let directory = tempfile::tempdir().unwrap();
         let first = initialize_node_identity(directory.path()).unwrap();
