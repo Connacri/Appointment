@@ -236,9 +236,24 @@ export const EstablishmentSetupModal: React.FC<EstablishmentSetupModalProps> = (
     try {
       if (isFirstLaunch) assertInitialSetupMutationAllowed();
       else assertBusinessMutationAllowed();
-      const snapshot = await lockManager.importMdb(file);
-      if (snapshot.buildings.length === 0 && snapshot.counts.rooms === 0) throw new Error('Aucun bâtiment déclaré dans BuildingInfo ni aucune chambre dans RoomInfo. L’inventaire existant a été conservé.');
+      const snapshot = await lockManager.previewMdb(file);
+      if (snapshot.buildings.length === 0 && snapshot.rooms.length === 0) {
+        throw new Error('Aucun bâtiment déclaré dans BuildingInfo ni aucune chambre valide dans RoomInfo. L’inventaire existant a été conservé.');
+      }
       const planning = mdbSnapshotToPlanning(snapshot);
+      const confirmed = window.confirm(
+        `Confirmer l’import de « ${file.name} » ?\\n\\n` +
+        `Bâtiments : ${snapshot.buildings.length}\\n` +
+        `Chambres : ${snapshot.counts.rooms}\\n` +
+        `Séjours liés : ${planning.bookings.length}\\n` +
+        `Cartes : ${snapshot.counts.cards}\\n\\n` +
+        'Les données de l’hôtel actif ne seront remplacées qu’après cette confirmation.'
+      );
+      if (!confirmed) {
+        setStructureMessage('Import annulé : aucune donnée active n’a été modifiée.');
+        return;
+      }
+      await lockManager.importMdbSnapshot(snapshot);
       const importedEstablishmentId = planning.establishmentId ?? (
         selectedEstablishmentId !== 'all' ? selectedEstablishmentId : establishmentProfile?.id
       );
