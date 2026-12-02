@@ -32,6 +32,23 @@ test('CardLock import validates and resolves the old hotel identity before commi
   assert.ok(commit > refusal, 'active state must change only after all refusal checks pass');
 });
 
+test('CardLock import refuses to overwrite the durable card store when hydration failed', () => {
+  const apply = section(
+    lockManager,
+    '  public async importMdbSnapshot(snapshot: MdbSnapshot): Promise<MdbSnapshot> {',
+    '  public getMdbSnapshot(): MdbSnapshot | null {',
+  );
+  const awaitHydration = apply.indexOf('await this.issuedCardsReady;');
+  const hydrationGuard = apply.indexOf('if (this.issuedCardsHydrationError)');
+  const durableWrite = apply.indexOf("await indexedDb.replaceStore('issuedCards', nextIssuedCards)");
+  const publish = apply.indexOf('this.issuedCards = nextIssuedCards;');
+
+  assert.ok(awaitHydration >= 0, 'import must wait for card hydration');
+  assert.ok(hydrationGuard > awaitHydration, 'failed hydration must reject the import');
+  assert.ok(durableWrite > hydrationGuard, 'no durable replacement may happen before the guard');
+  assert.ok(publish > durableWrite, 'in-memory state is published only after persistence');
+});
+
 test('CardLock MDB preview does not mutate active state or persistence', () => {
   const preview = section(
     lockManager,
