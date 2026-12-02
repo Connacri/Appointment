@@ -113,7 +113,10 @@ check(
   }),
 );
 
-// ── Staff scope: FloorCard / BuildingCard bind the building in [7] (0x80 | BldNo)
+// ── Staff scope: FloorCard uses the genuine CardInfo layout:
+// [4..5] = 7F 00, [6] = FlrNo, [7] = plain BldNo, [9] = 0xD0 | index.
+// BuildingCard remains a candidate encoding until a genuine record and a
+// two-building physical test confirm the exact firmware interpretation.
 const staffValidity = {
   startYear: 2026, startMonth: 11, startDay: 4, startHour: 8, startMinute: 20,
   endYear: 2027, endMonth: 11, endDay: 4, endHour: 23, endMinute: 59,
@@ -122,23 +125,23 @@ const floorCard = encodeMasterCard({
   cardType: 'floor', floorNo: 2, buildingNo: 3, cardIndex: 5, nonce: 0x29, siteCodeLow: 0x033b, validity: staffValidity,
 });
 ok(
-  'carte étage → [4] étage 2, [7] bâtiment 3, famille 0xD5',
-  floorCard[4] === 2 && floorCard[5] === 0x00 && floorCard[7] === 0x83 && floorCard[9] === 0xd5,
+  'FloorCard genuine layout → 7F 00 / floor 2 / building 3 / family 0xD5',
+  floorCard[4] === 0x7f && floorCard[5] === 0x00 && floorCard[6] === 2 && floorCard[7] === 3 && floorCard[9] === 0xd5,
   hex(floorCard),
+);
+const decodedFloorCard = decodeCardRecord(floorCard);
+ok(
+  'FloorCard decode → floor 2 / building 3',
+  decodedFloorCard.type === 'floor' && decodedFloorCard.floorNo === 2 && decodedFloorCard.buildingNo === 3,
+  `floor ${decodedFloorCard.floorNo}, building ${decodedFloorCard.buildingNo}`,
 );
 const buildingCard = encodeMasterCard({
   cardType: 'building', buildingNo: 3, cardIndex: 2, nonce: 0x29, siteCodeLow: 0x033b, validity: staffValidity,
 });
 ok(
-  'carte bâtiment → [4] bâtiment 3, [7] bâtiment 3, famille 0xC2',
+  'BuildingCard candidate bytes only (physical scope NOT verified)',
   buildingCard[4] === 3 && buildingCard[7] === 0x83 && buildingCard[9] === 0xc2,
   hex(buildingCard),
-);
-const decodedFloorCard = decodeCardRecord(floorCard);
-ok(
-  'décodage carte étage → étage 2 / bâtiment 3',
-  decodedFloorCard.type === 'floor' && decodedFloorCard.floorNo === 2 && decodedFloorCard.buildingNo === 3,
-  `étage ${decodedFloorCard.floorNo}, bâtiment ${decodedFloorCard.buildingNo}`,
 );
 ok(
   'carte étage sans bâtiment refusée (jamais de bâtiment inventé)',
