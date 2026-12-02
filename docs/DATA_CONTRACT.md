@@ -373,3 +373,17 @@ Current implementation alignment: the TypeScript IndexedDB repository and Window
 ### Native authenticated transport binding (APPNSV02)
 
 The Noise channel binding now includes the deterministic PAKE-transcript session ID, P2P protocol version, both node IDs, both membership device IDs, workspace and establishment scope, membership epoch/frontier, both membership-key fingerprints and the PAKE transcript hash. Android reads this binding from the live native TCP connection handle; it must be compared with the authenticated session and current membership before any replication request is accepted. This transport binding does not itself grant membership or authorize business mutations.
+
+## Gantt establishment reference gate (2026-12-02)
+
+The Gantt view is mounted only after local core-data hydration and workspace resolution satisfy the initial-load contract above, and the active establishment profile is valid:
+
+- The profile ID is non-empty and is not the draft sentinel `establishment-draft`.
+- The profile name is non-empty after trimming.
+- An explicit establishment selection must match the profile ID; the `all` selector does not override the profile identity.
+- In an authenticated online workspace, the profile ID must resolve to a named establishment row returned by the active workspace's verified Supabase establishment query. A profile label or cached ID alone is not proof of a remote establishment.
+- Offline, unconfigured and local-only operation retain the offline-first exception to remote synchronization. They still require a non-draft profile ID and non-empty profile name; this is a local profile prerequisite, not proof of a remotely registered establishment.
+
+The Gantt viewport's virtualized visible-day window is recalculated when its actual scroll container changes size. A `ResizeObserver` detects container changes caused by viewport resizing or parent/sidebar layout; `window.resize` is retained as a fallback for embedded runtimes without ResizeObserver. This change does not claim physical-device acceptance on every platform.
+
+Current implementation alignment: the React Gantt applies the establishment-reference gate and observes its scroll container; regression tests cover the valid/invalid profile cases and resize-observer wiring. TypeScript typecheck, regression tests and production build passed in the first CI attempt. Windows Rust formatting and the data-contract change-set check failed and are being corrected; platform acceptance remains unverified until a clean CI run and device testing.
