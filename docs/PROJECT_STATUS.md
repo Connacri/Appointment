@@ -631,7 +631,7 @@ Status changes require a source diff, named test result and CI/device evidence. 
 - The shared Noise TCP engine, Android opaque-handle bridge, TypeScript replication RPC adapter, Windows native RPC/database adapter and bounded replication-session engine now exist. Application-level pairing/listener orchestration, LAN endpoint advertisement, secure persistent pairwise credentials and physical device proof remain open. Snow has no independent formal audit; review of transport-state key zeroization is outstanding. Keep production SINGLE_DEVICE.
 
 
-- Security audit note: RUSTSEC-2026-0620 is narrowly ignored in .cargo/audit.toml because Snow's X25519 path uses MontgomeryPoint x-only multiplication, which the advisory explicitly marks unaffected; CI uses stable Rust without AVX-512 build flags. Revisit this exception when the upstream dependency graph is patched.
+- Historical security audit note (superseded 2026-12-02): the temporary RUSTSEC-2026-0620 ignore was removed after PR #51 upgraded Snow to 0.10.2 and both committed lockfiles resolved `curve25519-dalek 5.1.0`, the RustSec-patched version. `.cargo/audit.toml` now has no ignored advisories.
 
 
 ### 2026-12-01 — APPNSV02 binding readback and Windows TCP integration
