@@ -107,7 +107,10 @@ fn verify_sqlite_filesystem_access(database_path: &std::path::Path) -> Result<()
 
     // Probe create/write/flush/delete in the exact directory. A successful PowerShell
     // probe in another directory is not evidence that SQLite's directory is writable.
-    let probe_path = parent.join(format!(".appointment-sqlite-probe-{}.tmp", uuid::Uuid::new_v4()));
+    let probe_path = parent.join(format!(
+        ".appointment-sqlite-probe-{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
     let probe_result = (|| -> std::io::Result<()> {
         let mut probe = OpenOptions::new()
             .write(true)
@@ -137,7 +140,11 @@ fn verify_sqlite_filesystem_access(database_path: &std::path::Path) -> Result<()
         .create(true)
         .open(database_path)
         .map_err(|error| {
-            describe_io_error("Cannot open SQLite database file for read/write.", database_path, &error)
+            describe_io_error(
+                "Cannot open SQLite database file for read/write.",
+                database_path,
+                &error,
+            )
         })?;
     let metadata = database_file.metadata().map_err(|error| {
         describe_io_error("Cannot inspect SQLite database file.", database_path, &error)
@@ -166,7 +173,11 @@ fn verify_sqlite_filesystem_access(database_path: &std::path::Path) -> Result<()
                 .write(true)
                 .open(&sidecar)
                 .map_err(|error| {
-                    describe_io_error("Cannot open existing SQLite sidecar for read/write.", &sidecar, &error)
+                    describe_io_error(
+                        "Cannot open existing SQLite sidecar for read/write.",
+                        &sidecar,
+                        &error,
+                    )
                 })?;
         }
     }
