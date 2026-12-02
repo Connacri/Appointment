@@ -237,9 +237,30 @@ const MAX_P2P_BATCH_BYTES: usize = 4 * 1024 * 1024;
 impl PmsDatabase {
     pub fn open(path: impl AsRef<std::path::Path>) -> rusqlite::Result<Self> {
         let path = path.as_ref();
-        let connection = Connection::open(path)?;
+        let connection = Connection::open(path).map_err(|error| {
+            rusqlite::Error::InvalidParameterName(format!(
+                "cannot open SQLite database file {}: {error}",
+                path.display()
+            ))
+        })?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.pragma_update(None, "journal_mode", "WAL")?;
+
+        // WAL requires SQLite to create <db>-wal and <db>-shm next to the database.
+        // Verify the mode actually obtained instead of assuming the pragma succeeded.
+        let journal_mode: String = connection
+            .pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get(0))
+            .map_err(|error| {
+                rusqlite::Error::InvalidParameterName(format!(
+                    "cannot enable WAL journal mode for {}: {error}. SQLite must be able to create the -wal and -shm files in the same directory; check antivirus, Controlled Folder Access and folder ACLs",
+                    path.display()
+                ))
+            })?;
+        if !journal_mode.eq_ignore_ascii_case("wal") {
+            return Err(rusqlite::Error::InvalidParameterName(format!(
+                "SQLite journal_mode is '{journal_mode}' instead of 'wal' for {}; the -wal/-shm files could not be used",
+                path.display()
+            )));
+        }
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         backup_before_migration_if_needed(&connection, path)?;
