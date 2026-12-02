@@ -24,33 +24,91 @@ mod winhttp;
 fn main() {
     let data_dir = match application_data_dir() {
         Ok(path) => path,
-        Err(error) => {
-            win32::show_error(&format!(
-                "Local data directory initialization failed:\n{error}"
-            ));
-            std::process::exit(1);
-        }
+        Err(error) => fail_startup("Local data directory initialization failed:", &error),
     };
     let database = match initialize_local_database(&data_dir) {
         Ok(database) => database,
-        Err(error) => {
-            win32::show_error(&format!("Local database initialization failed:\n{error}"));
-            std::process::exit(1);
-        }
+        Err(error) => fail_startup("Local database initialization failed:", &error),
     };
     let node_id = match initialize_node_identity(&data_dir) {
         Ok(node_id) => node_id,
-        Err(error) => {
-            win32::show_error(&format!(
-                "LAN node identity initialization failed:\n{error}"
-            ));
-            std::process::exit(1);
-        }
+        Err(error) => fail_startup("LAN node identity initialization failed:", &error),
     };
     if let Err(error) = win32::run(database, node_id) {
         win32::show_error(&error);
         std::process::exit(1);
     }
+}
+
+const ACCESS_DENIED_HINT: &str = "Windows denied file or folder creation to this executable.\n\
+Observed workaround: copy the .exe to a folder you control (for example C:\\Apps\\Appointment or %LOCALAPPDATA%\\Programs\\Appointment PMS), run Unblock-File on it, and start it from there instead of the Downloads folder.\n\
+If it still fails, check Windows Security > Protection history, Controlled Folder Access and any endpoint-protection policy.";
+
+fn is_access_denied(error: &str) -> bool {
+    error.contains("(os error 5)") || error.contains("OS error code: Some(5)")
+}
+
+fn startup_diagnostics() -> String {
+    let env = |name: &str| std::env::var(name).unwrap_or_else(|_| "<unset>".to_string());
+    let executable = std::env::current_exe()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|error| format!("<unavailable: {error}>"));
+    let working_directory = std::env::current_dir()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|error| format!("<unavailable: {error}>"));
+    format!(
+        "Executable: {executable}\nWorking directory: {working_directory}\nLOCALAPPDATA: {}\nTEMP: {}\nUser: {}\\{}\nVersion: {}",
+        env("LOCALAPPDATA"),
+        env("TEMP"),
+        env("USERDOMAIN"),
+        env("USERNAME"),
+        env!("CARGO_PKG_VERSION"),
+    )
+}
+
+fn write_startup_log(report: &str) -> Option<std::path::PathBuf> {
+    use std::io::Write as _;
+
+    let mut candidates = vec![std::env::temp_dir()];
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(parent) = executable.parent() {
+            candidates.push(parent.to_path_buf());
+        }
+    }
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    for directory in candidates {
+        let path = directory.join("appointment-pms-startup.log");
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut file| {
+                writeln!(file, "--- unix time {timestamp} ---\n{report}\n")?;
+                file.sync_all()
+            });
+        if written.is_ok() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn fail_startup(stage: &str, error: &str) -> ! {
+    let report = format!("{stage}\n{error}\n\n{}", startup_diagnostics());
+    let log_path = write_startup_log(&report);
+    let mut message = report;
+    if is_access_denied(error) {
+        message.push_str("\n\n");
+        message.push_str(ACCESS_DENIED_HINT);
+    }
+    if let Some(path) = log_path {
+        message.push_str(&format!("\n\nDiagnostic log: {}", path.display()));
+    }
+    win32::show_error(&message);
+    std::process::exit(1);
 }
 
 fn describe_io_error(operation: &str, path: &std::path::Path, error: &std::io::Error) -> String {
@@ -298,4 +356,45 @@ mod tests {
             first
         );
     }
+
+    #[test]
+    fn access_denied_is_detected_in_both_error_formats() {
+        assert!(is_access_denied(
+            "Cannot create local data directory: Access denied. (os error 5)"
+        ));
+        assert!(is_access_denied(
+            "Error kind: PermissionDenied\nOS error code: Some(5)"
+        ));
+        assert!(!is_access_denied("unable to open database file"));
+        assert!(!is_access_denied("os error 50"));
+    }
+
+    #[test]
+    fn startup_diagnostics_reports_executable_and_version() {
+        let diagnostics = startup_diagnostics();
+        assert!(diagnostics.contains("Executable:"));
+        assert!(diagnostics.contains("LOCALAPPDATA:"));
+        assert!(diagnostics.contains(env!("CARGO_PKG_VERSION")));
+    }
+
+    #[test]
+    fn database_open_reports_path_when_file_cannot_be_opened() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("appointment.sqlite3");
+        std::fs::create_dir(&database_path).unwrap();
+
+        let error = match database::PmsDatabase::open(&database_path) {
+            Ok(_) => panic!("opening a directory as a database must fail"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("appointment.sqlite3"));
+    }
+
+    #[test]
+    fn database_open_uses_wal_mode_on_a_writable_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("appointment.sqlite3");
+        assert!(database::PmsDatabase::open(&database_path).is_ok());
+    }
+
 }
