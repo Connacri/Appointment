@@ -8,10 +8,10 @@ root React DOM/Vite application and the current Capacitor project in `/android`.
 - React Native: `0.88.1` (stable 0.88 line)
 - React: `19.3.0`
 - Hermes: enabled; New Architecture enabled
-- Node.js: `22.11.0+`
+- Node.js: `22.13.0+`
 - JDK: `21` in GitHub Actions
 - Gradle wrapper: `9.4.1`
-- Android compile SDK / Build Tools: `37` / `37.0.0`
+- Android compile SDK / Build Tools: `36` / `36.0.0`
 - Android target SDK: `36`; minimum SDK: `24`
 - Android NDK: `27.1.12297006`
 - Kotlin: `2.2.0`
