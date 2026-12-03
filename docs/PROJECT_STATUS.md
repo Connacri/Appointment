@@ -43,7 +43,7 @@ This snapshot is intentionally separated from the historical engineering notes b
 | Component | Current state | Boundary / remaining work |
 |---|---|---|
 | LAN discovery | Implemented on Windows and Android | Presence only; discovery never grants trust |
-| SPAKE2+ / P-256 PAKE | Rust core and Windows/Android native bridges implemented | App-level inviter/joiner approval and signed admission are not complete |
+| SPAKE2+ / P-256 PAKE | Rust core and Windows/Android native bridges implemented | PAKE context binds device IDs, workspace, establishment and membership frontier; it does not yet bind the target P-256 key or prove its possession |
 | Invitation controls | Ten-digit, five-minute, single-use invite; five-attempt budget | UI orchestration and restart-safe policy integration remain |
 | Windows TCP/Noise | Native PAKE TCP + separate Noise TCP endpoint orchestration exists | Loopback CI is not physical LAN interoperability; Win32 approval flow is incomplete |
 | Android Noise TCP | Native JNI socket bind/connect/accept/send/receive operations exist | Not yet wired into a complete Android inviter/joiner and membership workflow |
@@ -202,17 +202,15 @@ Status vocabulary:
 
 Work in dependency order. Do not enable business replication while any integrity or trust gate is unresolved.
 
-1. **P0 — IndexedDB membership repository parity.** Windows SQLite now provides the first durable membership repository slice. Implement the equivalent IndexedDB schema and atomic local/inbound APIs, preserving canonical envelope bytes, external Genesis anchor, event-ID equivocation evidence, pending/disputed statuses, rebuildable projections and peer cursors. Add cross-platform shared evaluator vectors, rollback, restart, replay and rebuild-from-log tests. Do not treat local registry contents as authority. See issue #33.
-2. **P0 — Cross-platform conflict lifecycle verification and UI.** Native SQLite local/inbound resolution now exists and passes the main quality gate. Verify IndexedDB/Rust parity with shared fixtures, add explicit cross-platform conflict resolution UI and prove Windows↔Android convergence, split-page delivery, restart and duplicate replay on physical devices.
-3. **P1 — PAKE native ABI integration.** Complete and audit the bounded context codec, then implement a narrow opaque C ABI with panic containment, handle lifecycle, buffer ownership and stale-handle rejection. Link Windows first, then JNI/Android with identical protocol vectors. Keep PIN and derived secrets inside Rust.
-4. **P1 — Offline mutation semantics.** Replace the global multi-device read-only shortcut only after typed command capabilities distinguish safe local provisional writes from operations requiring escrow, exclusivity or reconciliation. Recheck policy inside durable transactions.
-5. **P1 — Authenticated transport and replication.** Select a reviewed Noise suite; bind device identity, workspace/establishment scope, protocol version and membership epoch. Implement bounded frames, durable ACK after commit, range recovery, reconnect and backpressure.
-6. **P1 — Anti-entropy and convergence.** Missing-range repair, checkpoint design, crash recovery, duplicate/reordered delivery and revocation during partitions. Keep compaction and multi-hop relay disabled until membership and origin signatures are proven.
-7. **P1 — Cross-platform recovery/export-import.** Validate issue #31 acceptance criteria with identity, checksum, pending-mutation and restore checks. Never clear or overwrite source data before verification.
-8. **P1 — CRUD/repository gaps.** Continue the entity matrix for invoices, dynamic rates, Channel Manager and Spa; preserve awaited local durability and explicit cloud/P2P status.
-9. **P2 — CardLock/USB parity and remaining UX.** Verify actual import/hardware paths before changes; preserve Hotel → Establishment/building → Floor → Resource and keep hardware secrets out of replication.
-
-## 5. Mandatory session protocol for every AI / LLM
+1. **P0 — verify atomic Windows Genesis on current main.** `PmsDatabase::provision_trusted_membership_genesis` is merged via PR #53. Verify the current-main Windows Native CI, rollback on malformed/wrong-scope/wrong-owner input, duplicate bootstrap rejection and close/reopen durability. The current main SHA `79fead8d357ef983322439ffd746e3b3f834485d` has no recorded workflow result.
+2. **P0 — signed PAKE-bound admission.** Implement a platform-neutral admission state machine. The current PAKE context binds device IDs and establishment scope/frontier, but not the target P-256 public key. The membership event contains the target key and PAKE transcript hash, but the joiner's proof of possession is not currently exchanged or verified. Add a fresh challenge signature bound to both device IDs, workspace, establishment, protocol version, target key fingerprint and exact transcript hash. The inviter must durably commit the signed `admit_device` event before sending the grant; the joiner must independently verify and durably commit the same event before activation.
+3. **P0 — application integration.** Wire explicit peer selection/approval and the shared admission state machine into Windows Win32 and Android native UI. PAKE or Noise success alone must never activate membership or permit business writes.
+4. **P1 — production session lifecycle.** Connect the existing APPNSV02 RPC/session adapters to the application lifecycle. Define fresh-PAKE reconnect or secure pairwise credential persistence, then test cancellation, expiry, revocation, teardown, retries, backpressure and restart.
+5. **P1 — physical interoperability and recovery.** Execute HW-01..HW-04 and PA-01..PA-10/TR-01..TR-10 on installed Windows/Android release candidates. CI, loopback and simulation are not physical acceptance.
+6. **P1 — critical business convergence.** Enforce atomic event/projection/Outbox/cursor boundaries and domain rules for overlapping room/time reservations, payments, stock, supplier receipts and every remaining PMS entity. Partition-sensitive operations remain provisional or withheld without escrow/quorum rights.
+7. **P1 — Android migration and recovery.** Finish the isolated React Native target, native SQLite parity and lossless 27-store IndexedDB export/import before any production cutover. Keep Capacitor and existing data intact until restore is proven.
+8. **P1 — remaining CRUD and platform parity.** Complete invoices, dynamic rates, Channel Manager, Spa, browser/WebView runtime tests, shared signature vectors and native adapters.
+9. **P2 — CardLock/USB and independent security review.** Validate real MDB/card/lock behavior on hardware; complete independent cryptographic review and release evidence before enabling `MULTI_DEVICE`.
 
 At the start of every new conversation or agent session:
 
