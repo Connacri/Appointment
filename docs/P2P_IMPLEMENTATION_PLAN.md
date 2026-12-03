@@ -3,9 +3,11 @@
 Status: active engineering plan. This document tracks implementation and release gates; it is not a protocol implementation or a substitute for the data contract.
 
 
-## Verified implementation delta — 2026-12-02 — current-main transport and Genesis parity
+## Verified implementation delta — 2026-12-03 — current-main membership bootstrap and transport audit
 
-Audited against `main` at `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f` (2026-12-02 11:06 UTC). PR #54 also restores a writable temporary directory before the Windows uninstall smoke test; it does not change P2P protocol behaviour. The current source has advanced beyond the earlier "discovery only" and "no Noise transport implementation" notes below. Those earlier entries are historical snapshots, not the current state.
+Audited against `main` at `79fead8d357ef983322439ffd746e3b3f834485d` (2026-12-03). The latest published release is `v1.3.6` (2026-12-02); this main commit is newer than the release. It makes the Windows SQLite preflight's non-truncating behavior explicit. No CI result is currently recorded for this exact main SHA.
+
+The source has advanced beyond the older "discovery only", "no Noise transport" and "Windows Genesis candidate" notes below. Older entries are historical snapshots and must not be used as current status.
 
 ### Verified on current main
 
@@ -14,14 +16,14 @@ Audited against `main` at `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f` (2026-12-02
 - Android native transport: the Capacitor `PakeCore` JNI bridge exposes native Noise TCP listener, connect, accept, send and receive operations. Native PAKE listener and socket handles are capped. JavaScript receives opaque handles and application payloads, never the PAKE shared secret or Noise PSK.
 - Automated transport evidence: Windows loopback tests exercise PAKE on one TCP endpoint and Noise mutual key confirmation plus encrypted request/response on a second endpoint. Quality Checks [46676834321](https://github.com/Connacri/Appointment/actions/runs/46676834321) and Windows Native [46676833687](https://github.com/Connacri/Appointment/actions/runs/46676833687) passed on the recorded candidate. This is loopback/CI evidence only.
 - Membership: Rust remains the only historical authorization evaluator. Windows CNG and Android Keystore event-signing providers exist. IndexedDB v18 has an evaluator-backed repository and the atomic `buildAndProvisionLocalMembershipGenesis` command, which commits the trusted anchor, Genesis event and derived projections in one strict transaction.
-- Windows SQLite currently has a trusted-anchor store and a separate local Genesis append path. They are not equivalent to one atomic bootstrap operation. This branch adds `PmsDatabase::provision_trusted_membership_genesis`, which validates the exact owner Genesis and commits anchor, immutable event, accepted projection and evaluator frontier in one SQLite transaction. **This branch implementation is a candidate only; its CI and review are pending until the PR checks complete.**
+- Windows SQLite now has `PmsDatabase::provision_trusted_membership_genesis` on `main` (merged via PR #53). Source inspection confirms it validates the canonical owner Genesis against the external anchor and commits the anchor, immutable event, accepted registry projection and evaluator frontier in one SQLite transaction. The current-main CI/rollback regression status must still be verified on SHA `79fead8`; source presence alone is not a test result.
 - The replication layer is further along than storage primitives: Android has `P2pNoiseReplicationTransport` and `runP2pNoiseReplicationSession`; Windows has `P2pNoiseReplicationConnection` with the same APPNSV02 sequential RPC contract. Both expose `get_page`, `apply_page`, `ack_page`, `get_frontier`, `get_range`, `apply_repair` and `ack_repair`. Live channel/membership are revalidated per request, inbound writes use membership-fenced transactions, and ACKs verify exact page/range event IDs. An in-memory two-peer test exercises the real replication engine and bidirectional anti-entropy repair without changing normal page cursors. This is protocol/session simulation, not physical device acceptance.
 - No complete application workflow currently connects peer discovery, inviter UI approval, PAKE, signed admission, two-sided durable activation and the native transport on both platforms. The transport primitives must not be mistaken for production P2P.
 - Physical acceptance remains NOT RUN. Windows↔Windows, Windows↔Android, Android↔Windows and Android↔Android must be tested on actual installed release candidates. Production remains `SINGLE_DEVICE`.
 
 ### Current next implementation order
 
-1. Complete and CI-verify the Windows SQLite atomic Genesis command on this branch; verify rollback, duplicate bootstrap rejection, scope checks, owner-key binding and database reopen.
+1. Verify the merged Windows SQLite atomic Genesis command on current `main`: rollback, duplicate bootstrap rejection, scope checks, owner-key binding and close/reopen; rerun Windows Native CI on the exact current SHA.
 2. Create one platform-neutral admission application contract. The flow must bind inviter/joiner device IDs, workspace, establishment, membership frontier, protocol version, target P-256 public key and the exact PAKE transcript hash.
 3. Wire Windows CNG and Android Keystore builders into the real establishment-creation and admission flows. Genesis must be created only by the owner-authorized establishment creation command; do not auto-adopt an existing event log.
 4. Implement inviter approval and joiner acceptance as explicit state machines. The inviter atomically commits the signed `admit_device` event before sending the grant. The joiner independently verifies and durably commits the exact grant before either side enables shared business mutations.
@@ -117,7 +119,7 @@ Do not count CI, emulators, a successful APK build or simulated transports as ph
 ## Critical gaps — do not mark production-ready
 
 - **End-to-end enrollment is incomplete.** Native PAKE primitives and a Windows PAKE→Noise TCP path exist, but the complete application workflow from discovery selection and explicit inviter approval through signed `admit_device`, joiner verification and two-sided durable activation is not wired end to end.
-- **Windows/Android platform parity is incomplete.** Android exposes native Noise TCP operations but the full app-level state machine is not wired. Windows SQLite atomic Genesis bootstrap is being added on branch `feat/p2p-atomic-windows-genesis-bootstrap`; pending CI/review is not a merged implementation claim.
+- **Windows/Android platform parity is incomplete.** Android exposes native Noise TCP operations but the full app-level state machine is not wired. Windows SQLite atomic Genesis bootstrap is merged on `main`; exact-current-SHA CI verification and complete two-sided admission remain open.
 - **Transport is not production-accepted.** Windows loopback PAKE→Noise tests are automated evidence, not physical LAN interoperability. The Android socket bridge has no complete physical cross-platform acceptance record. Source-IP filtering is not peer authentication; Noise and signed membership remain mandatory.
 - **Production session lifecycle is incomplete.** The Windows and Android APPNSV02 RPC adapters, durable page/repair ACK checks and in-memory anti-entropy convergence test exist. The Windows GUI accept worker and Android pairing UX are not wired; persistent pairwise credentials, reconnect/teardown, live app-level pairing/admission and physical fault recovery remain open.
 - **Business-event convergence is not verified.** Every critical command must atomically commit business projection, immutable event, sequence, Outbox/tombstone and conflict metadata. Inbound apply must atomically commit event, projection/conflict and durable cursor/receipt. Booking, stock and financial rules must run on both local and inbound paths.
@@ -240,11 +242,9 @@ Release gate: all automated checks pass, physical-device evidence is recorded, s
 
 ## Current next action
 
-The current main baseline already has the Windows PAKE→Noise TCP path, Android native Noise socket operations, Windows CNG and Android Keystore signing providers, Rust historical membership evaluation, IndexedDB v18 membership storage and atomic IndexedDB Genesis provisioning.
+The current `main` baseline has the Windows PAKE→Noise TCP path, Android native Noise socket operations, Windows CNG and Android Keystore signing providers, Rust historical membership evaluation, IndexedDB v18 membership storage, atomic Genesis provisioning on both IndexedDB and Windows SQLite, and the APPNSV02 replication/anti-entropy primitives.
 
-The current implementation branch adds the missing Windows SQLite atomic Genesis operation. First run the complete Quality Checks and Windows Native workflows on the exact branch head and fix every failure before opening/refreshing the PR. Verify that the Genesis transaction refuses any pre-existing anchor, event, equivocation, registry, conflict, evaluation-state or peer-cursor row; validates the canonical owner event and recovery proof through Rust; commits anchor/event/projection/frontier together; and leaves no partial trust root on any failure.
-
-After that, implement the platform-neutral PAKE-bound signed admission command and wire it into the actual Windows/Android inviter and joiner flows. Do not start business replication before both endpoints have durably accepted the same signed membership event. Then connect the native Noise channels to membership-first event replication, durable ACK/retry and anti-entropy repair.
+The immediate implementation work is the platform-neutral PAKE-bound signed-admission command and its two-sided durable state machine. It must bind the exact PAKE transcript hash, joining device public key and proof of possession, inviter/joiner device IDs, workspace, establishment, protocol version and membership frontier. The inviter must persist the signed `admit_device` event before sending the grant; the joiner must independently verify and persist that exact grant before activation. Do not start business replication before both endpoints have durably accepted the same signed membership event. Then wire the native Noise channels into the Windows/Android application lifecycle, durable ACK/retry and anti-entropy repair.
 
 The transport and membership source changes are not physical acceptance. Keep production `SINGLE_DEVICE` until the full matrix in [P2P_PHYSICAL_ACCEPTANCE.md](P2P_PHYSICAL_ACCEPTANCE.md), independent security review and release evidence are complete.
 
