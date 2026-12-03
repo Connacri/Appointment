@@ -29,7 +29,7 @@ At least two distinct physical devices are required for each platform pair. Reco
 | PA-04 | Exhaust PIN attempts | Invite invalidated; retry requires a new invite and PIN |
 | PA-05 | Expired/cancelled invite | All dependent PAKE handles invalidated; replay rejected |
 | PA-06 | Modify workspace or establishment in invite context | Join rejected before PAKE completion |
-| PA-07 | Modify inviter/joiner device ID, public key or membership frontier | Admission rejected; no membership row created |
+| PA-07 | Modify inviter/joiner device ID, target public key, target-key proof, PAKE transcript hash or membership frontier | Admission rejected; no membership row created |
 | PA-08 | Replay old PAKE messages, admission grant or consumed handles | Rejected; no duplicate activation |
 | PA-09 | Revoke inviter or joiner during enrollment | Admission fails closed; no new active member |
 | PA-10 | Reinstall or rotate a device identity | New identity required; revoked identity is never reactivated |
@@ -195,6 +195,6 @@ Current source includes additional implementation components that should be exer
 
 These changes increase the available test surface but do not change the execution status below. Windows loopback tests do not prove Windows↔Android LAN interoperability. The Android native socket bridge does not prove that the Android application UI completes PAKE, signed admission and durable activation. No sanitized physical-device evidence has been supplied.
 
-Windows SQLite atomic trusted-anchor + signed-Genesis provisioning is now merged on `main` via PR #53. It does not change any physical test result and does not satisfy the remaining PAKE-bound signed-admission or physical interoperability gates.
+Windows SQLite atomic trusted-anchor + signed-Genesis provisioning is now merged on `main` via PR #53. Issue #57 tracks the missing user-facing PAKE-bound signed-admission flow and target-key proof of possession. Neither this Genesis work nor the existing PAKE/Noise loopback tests change any physical test result or satisfy the physical interoperability gates.
 
 **Execution status remains unchanged:** HW-01..HW-04, PA-01..PA-10, TR-01..TR-10, network/fault tests, PMS business invariants, persistence/recovery and independent security review remain NOT RUN until actual device evidence is recorded. Production remains `SINGLE_DEVICE`.
