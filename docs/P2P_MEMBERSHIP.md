@@ -169,13 +169,15 @@ These components do not yet constitute the complete protocol sequence above. The
 Platform persistence distinction: Web and the current shipping Capacitor Android app use IndexedDB; Windows native uses SQLite. React Native Android is the intended target, but its native SQLite persistence contract and lossless migration are not yet approved or implemented. Issues #35 and #36 gate that work. Keep production topology `SINGLE_DEVICE` until all independent P2P acceptance criteria pass.
 
 
-## 11. Implementation status — 2026-12-02
+## 11. Implementation status — 2026-12-03
 
 The following is an implementation register, not a relaxation of the normative protocol above.
 
 - **Implemented foundations:** Rust canonical membership event codec and historical evaluator; external trusted Genesis anchor; bounded membership DAG; P-256 signature/quorum/recovery proof checks; Windows CNG and Android Keystore signing providers; IndexedDB v18 membership repository; Windows SQLite membership repository; bounded/versioned WASM evaluator ABI.
-- **Genesis:** IndexedDB has a command that builds and atomically commits the trusted anchor, signed Genesis event and derived projection. Windows SQLite currently exposes anchor provisioning and local event append separately. A combined atomic Windows SQLite bootstrap is being implemented on branch `feat/p2p-atomic-windows-genesis-bootstrap`; it is not merged or CI-verified yet.
+- **Genesis:** IndexedDB and Windows SQLite both have atomic trusted-anchor + signed Genesis provisioning commands. Windows uses `PmsDatabase::provision_trusted_membership_genesis`, merged on `main` via PR #53. Re-run Windows Native tests on the current main SHA and verify rollback, duplicate-bootstrap rejection, scope/key binding and database reopen.
 - **PAKE:** Rust SPAKE2+ and native Windows/Android bridges exist. Windows has a PAKE→Noise TCP path and Android exposes native Noise TCP operations. These are transport components, not a complete user-facing enrollment flow.
 - **Still missing:** UI-driven peer selection and explicit approval; a single admission state machine shared by Windows and Android; binding of PAKE transcript hash and joining device public key into the signed `admit_device` event; durable commit and verification on both endpoints; restart/cancel/expiry/revocation recovery; complete native session wiring; physical Windows/Android interoperability; independent security review.
 - **Production restriction:** keep `SINGLE_DEVICE`. Do not activate multi-device business mutations based on successful PAKE, Noise handshake, CI or LAN discovery alone.
+
+The current main audit is `79fead8d357ef983322439ffd746e3b3f834485d` (2026-12-03). The Windows atomic Genesis implementation is present on main, but the full inviter/joiner admission flow remains absent: PAKE transcript and target-key possession are not yet jointly committed as a signed admission on both endpoints.
 
