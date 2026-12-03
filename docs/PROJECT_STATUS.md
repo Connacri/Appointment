@@ -2,11 +2,11 @@
 
 > **Canonical continuity record for every human, LLM, IDE agent and coding session.**
 > Read this file at the start of every Appointment session, then verify it against the current `main` branch before acting.
-> Last reviewed: 2026-12-02. Repository: `Connacri/Appointment`. Default branch: `main`.
+> Last reviewed: 2026-12-03. Repository: `Connacri/Appointment`. Default branch: `main`.
 
 ## 1. Current verified repository snapshot
 
-**Last audited pre-bootstrap baseline: `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f`; latest published release at this review: `v1.3.6` (2026-12-02).** PR #51 is merged. It upgrades the Rust Noise dependency `snow` to `0.10.2` and refreshes the Android JNI lockfile. PR #50's installer resilience work and PR #54's writable-temp recovery for the Windows uninstall smoke test are also merged.
+**Current audited `main`: `79fead8d357ef983322439ffd746e3b3f834485d` (2026-12-03); latest published release: `v1.3.6` (2026-12-02).** PR #53's atomic Windows SQLite trusted-Genesis bootstrap is merged. PR #51's `snow 0.10.2` dependency hardening, PR #50's installer resilience work and PR #54's writable-temp recovery for the Windows uninstall smoke test are also merged. The current-main commit adds an explicit non-truncating SQLite filesystem preflight. CI has not yet been triggered/verified for `79fead8`; do not infer a green result from earlier runs.
 
 This snapshot is intentionally separated from the historical engineering notes below. Historical entries retain their original dates and must not override this current-main register.
 
@@ -51,7 +51,7 @@ This snapshot is intentionally separated from the historical engineering notes b
 | Signed membership core | Rust canonical event codec, trusted Genesis evaluator, historical DAG evaluator and no_std/WASM ABI implemented | Independent cryptographic review and platform conformance evidence remain |
 | Platform signing | Windows CNG and Android Keystore P-256 signing providers implemented | WebCrypto policy and physical-device instrumentation remain |
 | IndexedDB membership | v18 stores, evaluator-backed repository, atomic inbound pages and local accepted-only append implemented | Browser/WebView crash/fault and cross-adapter parity evidence remain |
-| Trusted Genesis | Atomic anchor + signed Genesis provisioning command implemented for IndexedDB | Windows SQLite atomic anchor + Genesis command is being added on branch `feat/p2p-atomic-windows-genesis-bootstrap`; CI/review pending |
+| Trusted Genesis | Atomic anchor + signed Genesis provisioning command implemented for IndexedDB | Atomic `PmsDatabase::provision_trusted_membership_genesis` is merged on `main` via PR #53; verify rollback/duplicate/scope/owner-key tests and rerun Windows CI on current `main` |
 | Replication session | Android `runP2pNoiseReplicationSession`, Windows `P2pNoiseReplicationConnection`, shared APPNSV02 sequential RPC, membership-fenced page transactions, durable page/repair ACK operations and in-memory two-peer convergence test implemented | Windows GUI accept worker and Android pairing UX are not wired; secure pairwise credentials, reconnect/teardown and physical acceptance remain |
 | Anti-entropy | Contiguous-prefix planner, bounded range reads, `get_range` / `apply_repair` / exact `ack_repair` RPC and in-memory bidirectional repair test implemented | Physical repair across real devices, crash/restart, reconnect and fault injection remain |
 | Business replication | Event schema, event log, conflict and inbound projection foundations exist | End-to-end Windows↔Android business convergence is not verified |
@@ -66,9 +66,9 @@ Relevant source evidence:
 
 ### Immediate execution queue
 
-1. **P0 — atomic Genesis parity:** complete and test Windows SQLite anchor + first signed Genesis in one transaction. Current implementation candidate is on `feat/p2p-atomic-windows-genesis-bootstrap`; do not call it merged or CI-green until the PR checks pass.
-2. **P0 — signed admission workflow:** connect discovery selection → invitation → PAKE mutual confirmation → public-key possession → explicit inviter approval → signed `admit_device` event → durable commit on inviter and joiner. Bind exact PAKE transcript, device key, workspace, establishment and membership frontier.
-3. **P0 — application integration:** wire the Windows Win32 and Android Capacitor flows to the native transport and membership repositories. A PAKE success must never activate membership by itself.
+1. **P0 — signed admission workflow:** connect discovery selection → invitation → PAKE mutual confirmation → public-key possession → explicit inviter approval → signed `admit_device` event → durable commit on inviter and joiner. Bind exact PAKE transcript, device key, workspace, establishment and membership frontier.
+2. **P0 — platform-neutral admission contract:** bind inviter/joiner device IDs, exact target P-256 public key, workspace, establishment, protocol version, membership frontier and PAKE transcript hash; require target-key possession proof. A PAKE success must never activate membership by itself.
+3. **P0 — application integration:** wire the Windows Win32 and Android Capacitor flows to the native transport and membership repositories, with inviter approval and two-sided durable admission before Noise/business replication.
 4. **P1 — production session lifecycle:** wire the existing Noise/RPC adapters into Windows GUI accept and Android pairing UX; add secure pairwise credential persistence or a deliberately documented fresh-PAKE reconnect policy, lifecycle cancellation, reconnect and physical fault tests. Keep independent peer cursors and cloud cursors.
 5. **P1 — business convergence:** complete atomic mutation/event boundaries and domain validation for bookings, stock, invoices/payments and the remaining PMS entities.
 6. **P1 — interoperability and recovery:** shared vectors, browser/WebView harness, native crash/restart/fault tests, physical Windows↔Windows, Windows↔Android and Android↔Android.
