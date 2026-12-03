@@ -269,7 +269,7 @@ Audited against `main` at `79fead8d357ef983322439ffd746e3b3f834485d` (2026-12-03
 | Android identity | Android Keystore P-256 provider and TypeScript signer orchestration | Real establishment bootstrap and signed admission UI flow |
 | Windows persistence | SQLite atomic trusted Genesis, immutable event/equivocation log, registry/conflict/evaluation projections and peer cursors | Current-main CI/rollback verification; complete establishment-creation and admission command wiring |
 | Web/Android-WebView persistence | IndexedDB v18 repository, WASM Rust evaluator, accepted-only local append, atomic inbound pages and atomic Genesis provisioning | Browser/WebView runtime fault and concurrency evidence |
-| PAKE | Rust SPAKE2+ core, native Windows/Android bridges, bounded invitations and transcript hash | Full UI-driven inviter/joiner state machine and two-sided durable admission |
+| PAKE | Rust SPAKE2+ core, native Windows/Android bridges, bounded invitations and transcript hash | Issue #57: target-key proof of possession, actual Windows/Android UI call sites and two-sided durable admission |
 | Noise | Windows PAKE→Noise TCP orchestration and Android native Noise TCP operations | End-to-end platform wiring, physical interoperability and fault tests |
 | Authorization/session fence | Signed-membership endpoint identities, active-member/key fingerprint checks, revision revalidation and live-channel binding contract | Physical authenticated channel proof and complete app session lifecycle |
 
@@ -283,4 +283,4 @@ Audited against `main` at `79fead8d357ef983322439ffd746e3b3f834485d` (2026-12-03
 - A peer with stale or revoked membership cannot be treated as globally current. Partitioned business operations remain provisional or withheld under the domain capability policy.
 - No production multi-device writes until both endpoints have durably accepted the same signed membership history and all physical/security gates pass.
 
-The next work item is the PAKE-transcript-bound signed `admit_device` command and its two-sided durable admission workflow. The Windows SQLite atomic Genesis bootstrap is already present on `main`. See [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md) and [P2P_PHYSICAL_ACCEPTANCE.md](P2P_PHYSICAL_ACCEPTANCE.md).
+The next work item is issue #57: wire the existing admission primitives into the Windows/Android user flow, add target-key proof of possession bound to the exact PAKE transcript and scope, then commit and verify the same signed `admit_device` envelope durably on both endpoints. The Windows SQLite atomic Genesis bootstrap is already present on `main`. See [P2P_IMPLEMENTATION_PLAN.md](P2P_IMPLEMENTATION_PLAN.md) and [P2P_PHYSICAL_ACCEPTANCE.md](P2P_PHYSICAL_ACCEPTANCE.md).
