@@ -180,7 +180,7 @@ No physical acceptance runs have been supplied or completed as of this document'
 
 ### 2026-12-02 — current-main implementation reconciliation
 
-Audited main baseline: `8b5ffb9f6ad0668d745c0d9644a7bc1ec4180f8f` (2026-12-02 11:06 UTC; release `v1.3.3`). PR #54 changes the Windows uninstall smoke-test environment only.
+Audited main baseline: `79fead8d357ef983322439ffd746e3b3f834485d` (2026-12-03; latest published release `v1.3.6`, 2026-12-02). PR #54 changes the Windows uninstall smoke-test environment only. The latest main commit's CI status has not yet been verified.
 
 Current source includes additional implementation components that should be exercised by this matrix:
 
@@ -190,11 +190,11 @@ Current source includes additional implementation components that should be exer
 - Cross-platform APPNSV02 replication RPC adapters expose page fetch/apply/ACK, frontier exchange, exact repair-range fetch/apply and repair ACK. Android binds the native Noise handle to `runP2pNoiseReplicationSession`; Windows exposes the matching SQLite-fenced native connection adapter.
 - An in-memory two-peer test runs the real replication engine over paired RPC transports and proves bidirectional anti-entropy repair while normal inbound cursors remain unchanged. This is simulation/CI evidence, not physical LAN acceptance.
 - Windows per-source-IP admission throttling and bounded rejection of unselected Noise connection sources.
-- IndexedDB atomic trusted-Genesis provisioning and the shared Rust historical membership evaluator.
+- IndexedDB and Windows SQLite atomic trusted-Genesis provisioning, plus the shared Rust historical membership evaluator.
 - PR #51 dependency hardening merged `snow 0.10.2`; this is a security dependency update, not transport interoperability evidence.
 
 These changes increase the available test surface but do not change the execution status below. Windows loopback tests do not prove Windows↔Android LAN interoperability. The Android native socket bridge does not prove that the Android application UI completes PAKE, signed admission and durable activation. No sanitized physical-device evidence has been supplied.
 
-The current development branch `feat/p2p-atomic-windows-genesis-bootstrap` additionally contains a candidate combined Windows SQLite trusted-anchor + signed-Genesis transaction. It is not merged and must pass CI/review before it is considered part of the supported baseline. It does not change any physical test result.
+Windows SQLite atomic trusted-anchor + signed-Genesis provisioning is now merged on `main` via PR #53. It does not change any physical test result and does not satisfy the remaining PAKE-bound signed-admission or physical interoperability gates.
 
 **Execution status remains unchanged:** HW-01..HW-04, PA-01..PA-10, TR-01..TR-10, network/fault tests, PMS business invariants, persistence/recovery and independent security review remain NOT RUN until actual device evidence is recorded. Production remains `SINGLE_DEVICE`.
