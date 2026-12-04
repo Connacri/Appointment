@@ -218,7 +218,7 @@ export interface OutboxSummary {
 class IndexedDbStore {
   // Preserve the legacy database identifier so existing browser data remains accessible.
   private dbName = 'OmniBook_ObjectBox_Store';
-  private dbVersion = 18;
+  private dbVersion = 19;
   private idb: IDBDatabase | null = null;
   private isInitialized = false;
   private syncState: IndexedDbSyncState = typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'synced';
@@ -531,6 +531,14 @@ class IndexedDbStore {
             ['workspaceId', 'establishmentId', 'eventId'],
             { unique: false },
           );
+        }
+        // v19: durable, establishment-scoped joiner admission recovery metadata.
+        // This store must contain public recovery metadata only; never persist private
+        // keys, PAKE scalars, Noise secrets, or session keys.
+        if (!db.objectStoreNames.contains('membershipAdmissionSessions')) {
+          db.createObjectStore('membershipAdmissionSessions', {
+            keyPath: ['workspaceId', 'establishmentId'],
+          });
         }
         if (e.oldVersion > 0 && e.oldVersion < 11 && db.objectStoreNames.contains('p2pEvents')) {
           const upgradeTx = (e.target as IDBOpenDBRequest).transaction;
