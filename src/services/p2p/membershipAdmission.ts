@@ -424,13 +424,6 @@ async function createOffer(
   };
 }
 
-function assertNotExpired(offer: MembershipAdmissionOffer, now: number): void {
-  if (!Number.isSafeInteger(now) || offer.expiresAtMs <= now
-    || offer.expiresAtMs - now > MAX_OFFER_TTL_MS) {
-    throw new Error('Membership admission offer is expired or exceeds the five-minute lifetime.');
-  }
-}
-
 function assertMetadataMatchesOffer(
   metadata: MembershipEventMetadataWire,
   offer: MembershipAdmissionOffer,
