@@ -40,7 +40,9 @@ pub fn sign_local_admission_proof(
     let actual_target_key =
         get_membership_public_key(&workspace_id, &establishment_id, joining_device_key_id)?;
     if actual_target_key != expected_target_key {
-        return Err("Joining device CNG key does not match the admission target public key.".into());
+        return Err(
+            "Joining device CNG key does not match the admission target public key.".into(),
+        );
     }
 
     draft.admin_set_digest =
@@ -308,7 +310,8 @@ mod tests {
     fn cng_signs_target_admission_proof_accepted_by_shared_membership_core() {
         let establishment_id = format!("membership-admission-proof-{}", uuid::Uuid::new_v4());
         let owner_key = provision_membership_key("workspace", &establishment_id, "owner").unwrap();
-        let joiner_key = provision_membership_key("workspace", &establishment_id, "joiner").unwrap();
+        let joiner_key =
+            provision_membership_key("workspace", &establishment_id, "joiner").unwrap();
         let administrator_keys = vec![TrustedMembershipKey {
             device_id: b"owner".to_vec(),
             public_key: owner_key,
@@ -382,7 +385,9 @@ mod tests {
             issued_at_ms: 1_795_000_000_004,
             reason: b"invalid target".to_vec(),
         };
-        assert!(sign_local_admission_proof(&mut draft, &administrator_keys, "other-device").is_err());
+        assert!(
+            sign_local_admission_proof(&mut draft, &administrator_keys, "other-device").is_err()
+        );
         draft.kind = MembershipEventKind::RevokeDevice;
         assert!(sign_local_admission_proof(&mut draft, &administrator_keys, "joiner").is_err());
     }
