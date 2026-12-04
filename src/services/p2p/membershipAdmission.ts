@@ -295,7 +295,7 @@ function decodeDraft(value: unknown): MembershipEventDraftBuildWire {
     capabilities: parseDecimal(item.capabilities, 'capabilities'),
     pakeTranscriptHash: fromBase64(String(item.pakeTranscriptHash), 'PAKE transcript hash', 32),
     issuedAtMs: parseDecimal(item.issuedAtMs, 'issued-at timestamp'),
-    reason: fromBase64(String(item.reason), 'event reason', 512),
+    reason: fromBase64(String(item.reason), 'event reason', 512, true),
   };
   if (draft.previousActorEventId?.length !== 32 || draft.targetPublicKey?.length !== 65
     || draft.pakeTranscriptHash?.length !== 32) {
