@@ -12,6 +12,7 @@ import {
   type MembershipAdmissionChannel,
   type RunMembershipAdmissionInviterInput,
   type RunMembershipAdmissionJoinerInput,
+  type RunMembershipAdmissionResumeJoinerInput,
 } from '../src/services/p2p/membershipAdmission';
 import {
   encodeAdmissionProofChallenge,
