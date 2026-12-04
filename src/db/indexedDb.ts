@@ -2677,7 +2677,7 @@ class IndexedDbStore {
     const allowed = new Set([
       'membershipAnchors', 'membershipEvents', 'membershipRegistry',
       'membershipConflicts', 'membershipPeerCursors', 'membershipEvaluationState',
-      'membershipEventEquivocations',
+      'membershipEventEquivocations', 'membershipAdmissionSessions',
     ]);
     if (
       storeNames.length === 0
