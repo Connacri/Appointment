@@ -658,46 +658,54 @@ export async function runMembershipAdmissionJoiner(
   return { status: 'accepted', eventId: offer.eventId };
 }
 
-/** Retry grant delivery after a crash/network interruption; the exact event is re-checked idempotently. */
+/** Retry grant delivery from the accepted durable ledger row after a network interruption or restart. */
 export async function retryMembershipAdmissionGrant(input: {
   channel: MembershipAdmissionChannel;
-  repository: Pick<MembershipIndexedDbRepository, 'appendLocalEvent'>;
+  repository: Pick<MembershipIndexedDbRepository, 'appendLocalEvent' | 'getAcceptedEvent'>;
   workspaceId: string;
   establishmentId: string;
   localDeviceId: Uint8Array;
   eventId: Uint8Array;
-  canonicalEnvelope: Uint8Array;
   builderRuntime?: MembershipEventBuilderRuntime;
 }): Promise<void> {
-  if (input.eventId.length !== 32 || input.canonicalEnvelope.length > MAX_EVENT_BYTES) {
-    throw new Error('Retry grant requires a 32-byte event ID and bounded canonical envelope.');
+  if (input.eventId.length !== 32) {
+    throw new Error('Retry grant requires a 32-byte event ID.');
   }
+  const stored = await input.repository.getAcceptedEvent(
+    input.workspaceId,
+    input.establishmentId,
+    input.eventId,
+  );
+  if (!stored || stored.eventKind !== 2 || stored.actorDeviceId !== toHex(input.localDeviceId)) {
+    throw new Error('Retry grant requires the exact accepted local AdmitDevice event in the durable ledger.');
+  }
+  const canonicalEnvelope = stored.canonicalEnvelope;
   const inspect = input.builderRuntime?.inspect ?? inspectCanonicalMembershipEventWithWasm;
-  const metadata = await inspect(input.canonicalEnvelope);
+  const metadata = await inspect(canonicalEnvelope);
   if (metadata.kind !== 2 || !equalBytes(metadata.eventId, input.eventId)
     || !equalBytes(metadata.workspaceId, encoder.encode(input.workspaceId))
     || !equalBytes(metadata.establishmentId, encoder.encode(input.establishmentId))
     || !equalBytes(metadata.actorDeviceId, input.localDeviceId)) {
-    throw new Error('Retry grant envelope is not the exact local admission event.');
+    throw new Error('Stored retry grant is not the exact local admission event.');
   }
   await input.repository.appendLocalEvent(
     input.workspaceId,
     input.establishmentId,
     input.localDeviceId,
-    input.canonicalEnvelope,
+    canonicalEnvelope,
   );
   try {
     await input.channel.send({
       version: 1,
       type: 'grant',
       eventId: toBase64(input.eventId),
-      envelope: toBase64(input.canonicalEnvelope),
+      envelope: toBase64(canonicalEnvelope),
     });
     const ack = await input.channel.receive();
     if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), input.eventId)) {
       throw new Error('Joiner did not acknowledge the retried admission event.');
     }
   } catch (error) {
-    throw new AdmissionGrantDeliveryPendingError(input.eventId, input.canonicalEnvelope, error);
+    throw new AdmissionGrantDeliveryPendingError(input.eventId, canonicalEnvelope, error);
   }
 }
