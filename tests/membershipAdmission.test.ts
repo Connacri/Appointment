@@ -7,6 +7,8 @@ import {
   retryPendingMembershipAdmissionGrants,
   runMembershipAdmissionInviter,
   runMembershipAdmissionJoiner,
+  runMembershipAdmissionResumeInviter,
+  resumeMembershipAdmissionJoiner,
   type MembershipAdmissionChannel,
   type RunMembershipAdmissionInviterInput,
   type RunMembershipAdmissionJoinerInput,
@@ -503,4 +505,130 @@ test('admission resume proof is domain-separated, transcript-bound and cryptogra
   const altered = new Uint8Array(signature);
   altered[0] ^= 1;
   assert.equal(await verifyAdmissionResumeProof(publicKey, eventId, transcriptHash, altered), false);
+});
+
+
+test('joiner resumes an interrupted admission with a fresh proof and inviter rechecks revocation before history replay', async () => {
+  const [inviterChannel, joinerChannel] = channelPair();
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'],
+  );
+  const publicKey = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const order = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+  const halfOrder = order / 2n;
+  const resumeIdentity: MembershipSigningIdentity = {
+    getPublicKey: async () => publicKey,
+    sign: async (bytes) => {
+      const raw = new Uint8Array(await globalThis.crypto.subtle.sign(
+        { name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, bytes,
+      ));
+      let s = 0n;
+      for (let i = 32; i < 64; i += 1) s = (s << 8n) | BigInt(raw[i]);
+      if (s > halfOrder) {
+        s = order - s;
+        for (let i = 63; i >= 32; i -= 1) {
+          raw[i] = Number(s & 0xffn);
+          s >>= 8n;
+        }
+      }
+      return raw;
+    },
+  };
+  const eventHex = Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const ownerHex = Array.from(ownerId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const joiningHex = Array.from(joiningId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const digest = new Uint8Array(32).fill(9);
+  let cursor = 0;
+  let acknowledged = false;
+  const session = {
+    workspaceId, establishmentId, eventId: eventHex,
+    inviterDeviceId: ownerHex, joiningDeviceId: joiningHex,
+    ownerDeviceId: ownerId, ownerPublicKey: ownerKey, targetPublicKey: publicKey,
+    expiresAtMs: 20_000, state: 'proof_sent' as const, stateVersion: 2,
+    importedEventIds: [], manifestRevision: null, manifestEventIds: [],
+    manifestFrontierDigest: null, createdAt: new Date(1).toISOString(),
+    updatedAt: new Date(2).toISOString(),
+  };
+  let state = session.state as string;
+  const joinerRepository = {
+    getAdmissionSession: async () => ({ ...session, state, importedEventIds: [...session.importedEventIds] }),
+    transitionAdmissionSession: async (input: {
+      expectedState: string; nextState: string; importedEventIds?: readonly string[];
+      manifest?: { revision: number; eventIds: readonly string[]; frontierDigest: Uint8Array };
+    }) => {
+      assert.ok(state === input.expectedState || state === input.nextState);
+      state = input.nextState;
+      const imported = [...new Set([...session.importedEventIds, ...(input.importedEventIds ?? [])])].sort();
+      session.importedEventIds.splice(0, session.importedEventIds.length, ...imported);
+      if (input.manifest) {
+        session.manifestRevision = input.manifest.revision;
+        session.manifestEventIds = [...input.manifest.eventIds].sort();
+        session.manifestFrontierDigest = new Uint8Array(input.manifest.frontierDigest);
+      }
+      return { ...session, state, importedEventIds: [...session.importedEventIds] };
+    },
+    getPeerCursor: async () => cursor,
+    applyInboundBatch: async (batch: { nextCursor: number }) => {
+      cursor = batch.nextCursor;
+      return { appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0 };
+    },
+    getMembershipHistoryManifest: async () => ({
+      revision: 1, frontierDigest: digest, eventIds: [eventHex],
+    }),
+    listRegistry: async () => [{
+      workspaceId, establishmentId, deviceId: joiningHex, publicKey,
+      role: 1, capabilities: '1', status: 'active' as const,
+      admissionEventId: eventHex, revocationEventId: null,
+    }],
+  } as unknown as RunMembershipAdmissionResumeJoinerInput['repository'];
+  const accepted = {
+    workspaceId, establishmentId, eventId: eventHex, actorDeviceId: ownerHex,
+    actorSequence: '00000000000000000002', previousActorEventId: null, eventKind: 2,
+    canonicalEnvelope: envelope, evaluationStatus: 'accepted' as const,
+    receivedFromPeer: null, receivedAt: new Date(10_000).toISOString(),
+    admissionDeliveryStatus: 'pending' as const, admissionTargetDeviceId: joiningHex,
+    admissionDeliveryCreatedAt: new Date(10_000).toISOString(),
+  };
+  const inviterRepository = {
+    getAcceptedEvent: async () => accepted,
+    listRegistry: async () => [{
+      workspaceId, establishmentId, deviceId: joiningHex, publicKey,
+      role: 1, capabilities: '1', status: 'active' as const,
+      admissionEventId: eventHex, revocationEventId: null,
+    }],
+    getMembershipHistoryManifest: async () => ({
+      revision: 1, frontierDigest: digest, eventIds: [eventHex],
+    }),
+    getMembershipHistoryPage: async () => [accepted],
+    markAdmissionDeliveryAcknowledged: async (
+      _workspace: string, _establishment: string, requestedEvent: Uint8Array,
+      actor: Uint8Array, target: Uint8Array,
+    ) => {
+      assert.deepEqual(requestedEvent, eventId);
+      assert.deepEqual(actor, ownerId);
+      assert.deepEqual(target, joiningId);
+      acknowledged = true;
+    },
+  } as unknown as Parameters<typeof runMembershipAdmissionResumeInviter>[0]['repository'];
+
+  const [inviterResult, joinerResult] = await Promise.all([
+    runMembershipAdmissionResumeInviter({
+      channel: inviterChannel, repository: inviterRepository,
+      workspaceId, establishmentId, localDeviceId: ownerId,
+      joiningDeviceId: joiningId, eventId,
+      transcriptHash: new Uint8Array(32).fill(55), now: () => 10_000,
+    }),
+    resumeMembershipAdmissionJoiner({
+      channel: joinerChannel, repository: joinerRepository,
+      workspaceId, establishmentId, eventId,
+      localDeviceId: joiningId, inviterDeviceId: ownerId,
+      transcriptHash: new Uint8Array(32).fill(55),
+      identity: resumeIdentity, now: () => 10_000, builderRuntime: runtime(),
+    }),
+  ]);
+  assert.equal(inviterResult.status, 'accepted');
+  assert.equal(joinerResult.status, 'accepted');
+  assert.equal(state, 'completed');
+  assert.equal(acknowledged, true);
+  assert.equal(cursor, 2);
 });
