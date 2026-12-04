@@ -1237,6 +1237,7 @@ export async function runMembershipAdmissionResumeInviter(input: {
     fromBase64(proof.signature, 'resume proof signature', 64))) {
     throw new Error('Admission resume proof-of-possession is invalid for this PAKE/Noise session.');
   }
+  await assertTargetStillActive();
   await input.channel.send({
     version: 2, type: 'grant', eventId: toBase64(input.eventId),
     envelope: toBase64(accepted.canonicalEnvelope),
