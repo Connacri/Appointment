@@ -60,6 +60,7 @@ export async function buildAndAppendLocalMembershipEvent(
     establishmentId,
     localDeviceId,
     built.canonicalEnvelope,
+    plan.draft.kind === 2 ? plan.draft.targetDeviceId : undefined,
   );
 
   if (report.disputedEvents > 0) {
