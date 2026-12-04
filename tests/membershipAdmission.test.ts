@@ -316,6 +316,23 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
         receivedAt: new Date(10_000).toISOString(),
       };
     },
+    getMembershipHistoryManifest: async () => ({
+      revision: 2,
+      frontierDigest: new Uint8Array(32).fill(9),
+      eventIds: [Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join('')],
+    }),
+    getMembershipHistoryPage: async () => [{
+      workspaceId, establishmentId,
+      eventId: Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      actorDeviceId: Array.from(ownerId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      actorSequence: '00000000000000000002',
+      previousActorEventId: null,
+      eventKind: 2,
+      canonicalEnvelope: envelope,
+      evaluationStatus: 'accepted' as const,
+      receivedFromPeer: null,
+      receivedAt: new Date(10_000).toISOString(),
+    }],
     appendLocalEvent: async (_workspace: string, _establishment: string, _actor: Uint8Array, value: Uint8Array) => {
       appended = true;
       assert.deepEqual(value, envelope);
