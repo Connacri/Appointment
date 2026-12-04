@@ -23,7 +23,7 @@ const STORES = [
   'membershipEventEquivocations',
 ] as const;
 
-export type MembershipAnchorSource = 'local_creation' | 'authenticated_recovery';
+export type MembershipAnchorSource = 'local_creation' | 'authenticated_recovery' | 'authenticated_admission';
 export type MembershipEventStatus = 'accepted' | 'pending' | 'disputed' | 'rejected';
 export type MembershipConflictKind = 'disputed_event' | 'actor_chain_fork' | 'administrator_fork';
 
@@ -229,7 +229,7 @@ export class MembershipIndexedDbRepository {
     if (!ownerDeviceId.length || ownerDeviceId.length > 256 || ownerPublicKey.length !== 65) {
       throw new Error('Invalid trusted membership owner identity or P-256 public key.');
     }
-    if (source !== 'local_creation' && source !== 'authenticated_recovery') {
+    if (source !== 'local_creation' && source !== 'authenticated_recovery' && source !== 'authenticated_admission') {
       throw new Error('Unknown trusted membership anchor provenance.');
     }
     const anchorWire = {
@@ -596,6 +596,93 @@ export class MembershipIndexedDbRepository {
     );
     if (!anchor || !state) throw new Error('Trusted membership snapshot is incomplete.');
     return { anchor: anchor as MembershipAnchorRecord, evaluationState: state as MembershipEvaluationStateRecord };
+  }
+
+  /**
+   * Freeze a bounded, deterministic export view of the accepted membership ledger.
+   * The revision and frontier digest are checked again on every page read.
+   */
+  public async getMembershipHistoryManifest(
+    workspaceId: string,
+    establishmentId: string,
+  ): Promise<{
+    revision: number;
+    frontierDigest: Uint8Array;
+    eventIds: string[];
+  }> {
+    validateScope(workspaceId, establishmentId);
+    const snapshot = await this.readSnapshot(workspaceId, establishmentId);
+    if (snapshot.state.revision < 1 || snapshot.events.length < 1) {
+      throw new Error('Membership history export requires an evaluated Genesis history.');
+    }
+    if (snapshot.equivocations.length > 0
+      || snapshot.events.some((row) => row.evaluationStatus !== 'accepted')) {
+      throw new Error('Membership history export refuses pending, disputed, rejected or equivocated events.');
+    }
+    await this.validateStoredRows(snapshot);
+    const eventIds = snapshot.events.map((row) => row.eventId).sort();
+    if (eventIds.length > MAX_EVENTS || new Set(eventIds).size !== eventIds.length) {
+      throw new Error('Membership history manifest exceeds bounds or contains duplicate event IDs.');
+    }
+    return {
+      revision: snapshot.state.revision,
+      frontierDigest: new Uint8Array(snapshot.state.frontierDigest),
+      eventIds,
+    };
+  }
+
+  /**
+   * Read one page from a previously frozen manifest. Event IDs are content-derived,
+   * sorted, and revalidated against the same evaluator revision before export.
+   */
+  public async getMembershipHistoryPage(
+    workspaceId: string,
+    establishmentId: string,
+    manifest: { revision: number; eventIds: readonly string[] },
+    offset: number,
+    limit = 16,
+  ): Promise<MembershipEventRecord[]> {
+    validateScope(workspaceId, establishmentId);
+    if (!Number.isSafeInteger(manifest.revision) || manifest.revision < 1
+      || !Array.isArray(manifest.eventIds) || manifest.eventIds.length < 1
+      || manifest.eventIds.length > MAX_EVENTS
+      || !Number.isSafeInteger(offset) || offset < 0 || offset > manifest.eventIds.length
+      || !Number.isSafeInteger(limit) || limit < 1 || limit > 64) {
+      throw new Error('Invalid bounded membership history page request.');
+    }
+    for (let index = 0; index < manifest.eventIds.length; index += 1) {
+      const id = manifest.eventIds[index];
+      if (!/^[0-9a-f]{64}$/.test(id)
+        || (index > 0 && manifest.eventIds[index - 1] >= id)) {
+        throw new Error('Membership history manifest event IDs are not canonical, unique and sorted.');
+      }
+    }
+    const snapshot = await this.readSnapshot(workspaceId, establishmentId);
+    if (snapshot.state.revision !== manifest.revision) {
+      throw new Error('Membership history changed during export; restart from a fresh manifest.');
+    }
+    if (snapshot.equivocations.length > 0
+      || snapshot.events.some((row) => row.evaluationStatus !== 'accepted')
+      || snapshot.events.length !== manifest.eventIds.length) {
+      throw new Error('Membership history no longer matches the accepted export manifest.');
+    }
+    const rowsById = new Map(snapshot.events.map((row) => [row.eventId, row]));
+    const page: MembershipEventRecord[] = [];
+    for (const id of manifest.eventIds.slice(offset, offset + limit)) {
+      const row = rowsById.get(id);
+      if (!row || row.evaluationStatus !== 'accepted') {
+        throw new Error('Membership history page references a missing or non-accepted event.');
+      }
+      page.push({
+        ...row,
+        canonicalEnvelope: new Uint8Array(row.canonicalEnvelope),
+      });
+    }
+    await this.validateStoredRows({
+      ...snapshot,
+      events: page,
+    });
+    return page;
   }
 
   /** Read one accepted canonical event by its content-derived ID for idempotent delivery recovery. */
