@@ -114,14 +114,21 @@ export async function verifyAdmissionResumeProof(
   if (publicKey.length !== 65 || publicKey[0] !== 4 || transcriptHash.length !== 32
     || !isCanonicalLowSP256Signature(signature)) return false;
   try {
+    const publicKeyCopy = new Uint8Array(publicKey.length);
+    publicKeyCopy.set(publicKey);
+    const signatureCopy = new Uint8Array(signature.length);
+    signatureCopy.set(signature);
+    const challenge = encodeAdmissionResumeProofChallenge(eventId, transcriptHash);
+    const challengeCopy = new Uint8Array(challenge.length);
+    challengeCopy.set(challenge);
     const key = await globalThis.crypto.subtle.importKey(
-      'raw', new Uint8Array(publicKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'],
+      'raw', publicKeyCopy.buffer, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'],
     );
     return await globalThis.crypto.subtle.verify(
       { name: 'ECDSA', hash: 'SHA-256' },
       key,
-      new Uint8Array(signature),
-      encodeAdmissionResumeProofChallenge(eventId, transcriptHash),
+      signatureCopy.buffer,
+      challengeCopy.buffer,
     );
   } catch {
     return false;
