@@ -31,6 +31,8 @@ export interface MembershipAdministratorSigner {
 export interface MembershipEventBuildPlan {
   draft: MembershipEventDraftBuildWire;
   administratorSigners: readonly MembershipAdministratorSigner[];
+  /** Required for AdmitDevice: signature returned by the joining device's target key. */
+  targetProofSignature?: Uint8Array;
   /** Required for Genesis and recovery-key rotation. Must be a distinct key. */
   recoverySigner?: MembershipSigningIdentity;
 }
@@ -56,6 +58,53 @@ const defaultRuntime: MembershipEventBuilderRuntime = {
   finalize: finalizeMembershipEventWithWasm,
   inspect: inspectCanonicalMembershipEventWithWasm,
 };
+
+const ADMISSION_PROOF_DOMAIN = new TextEncoder().encode('APPMEMB1-ADMISSION-POP');
+
+function encodeAdmissionProofChallenge(
+  eventId: Uint8Array,
+  transcriptHash: Uint8Array,
+): Uint8Array {
+  if (eventId.length !== 32 || transcriptHash.length !== 32) {
+    throw new Error('Admission proof requires a 32-byte event ID and PAKE transcript hash.');
+  }
+  const challenge = new Uint8Array(ADMISSION_PROOF_DOMAIN.length + 2 + 32 + 32);
+  challenge.set(ADMISSION_PROOF_DOMAIN, 0);
+  const view = new DataView(challenge.buffer);
+  view.setUint16(ADMISSION_PROOF_DOMAIN.length, 1, false);
+  challenge.set(eventId, ADMISSION_PROOF_DOMAIN.length + 2);
+  challenge.set(transcriptHash, ADMISSION_PROOF_DOMAIN.length + 2 + 32);
+  return challenge;
+}
+
+/**
+ * Sign the exact Rust event-derived admission challenge with the joining
+ * device's non-exportable P-256 key. The resulting signature is sent to the
+ * inviter and supplied as targetProofSignature when the canonical event is built.
+ */
+export async function signAdmissionProof(
+  draft: MembershipEventDraftBuildWire,
+  targetIdentity: MembershipSigningIdentity,
+  runtime: MembershipEventBuilderRuntime = defaultRuntime,
+): Promise<Uint8Array> {
+  if (draft.kind !== 2 || !draft.targetPublicKey || !draft.pakeTranscriptHash) {
+    throw new Error('Admission proof signing requires an AdmitDevice draft with target key and PAKE transcript.');
+  }
+  if (draft.targetPublicKey.length !== 65 || draft.pakeTranscriptHash.length !== 32) {
+    throw new Error('Admission target key or PAKE transcript has an invalid length.');
+  }
+  const publicKey = await targetIdentity.getPublicKey();
+  if (publicKey.length !== 65 || !equalBytes(publicKey, draft.targetPublicKey)) {
+    throw new Error('Joining device signing key does not match the admission target public key.');
+  }
+  const prepared = await runtime.prepare(draft);
+  const challenge = encodeAdmissionProofChallenge(prepared.eventId, draft.pakeTranscriptHash);
+  const signature = await targetIdentity.sign(challenge);
+  if (signature.length !== 64) {
+    throw new Error('Admission target signer must return a 64-byte IEEE-P1363 signature.');
+  }
+  return signature;
+}
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) return false;
@@ -159,8 +208,16 @@ export async function buildSignedMembershipEvent(
   if (requiresRecoveryProof !== Boolean(prepared.recoveryProofBytes)) {
     throw new Error('Rust event builder returned an invalid recovery-proof requirement for this event kind.');
   }
-  if (administratorSigners.length > 16) {
-    throw new Error('Membership event cannot carry more than 16 administrator signatures.');
+  const requiresTargetProof = draft.kind === 2;
+  if (administratorSigners.length + (requiresTargetProof ? 1 : 0) > 16) {
+    throw new Error('Membership event cannot carry more than 16 total signatures.');
+  }
+  if (requiresTargetProof) {
+    if (!plan.targetProofSignature || plan.targetProofSignature.length !== 64) {
+      throw new Error('AdmitDevice requires a 64-byte proof signature from the joining device.');
+    }
+  } else if (plan.targetProofSignature !== undefined) {
+    throw new Error('A target-key proof signature is only valid for AdmitDevice.');
   }
 
   if (administratorSigners.length < prepared.requiredSignatureCount) {
@@ -193,6 +250,17 @@ export async function buildSignedMembershipEvent(
     }
     return { signerDeviceId: signer.deviceId, signature };
   }));
+
+  if (requiresTargetProof && plan.targetProofSignature) {
+    const targetId = Array.from(draft.targetDeviceId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    if (signerIds.has(targetId)) {
+      throw new Error('The joining device cannot also appear as an administrator signer in its own admission.');
+    }
+    signatures.push({
+      signerDeviceId: draft.targetDeviceId,
+      signature: plan.targetProofSignature,
+    });
+  }
 
   let recoveryProofSignature: Uint8Array | undefined;
   if (prepared.recoveryProofBytes) {
