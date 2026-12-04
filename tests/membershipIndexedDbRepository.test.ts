@@ -164,6 +164,16 @@ test('trusted Genesis, owner projection and evaluation state commit atomically',
   assert.equal(report.rejectedEvents, 0);
   assert.equal(await repository.countEvents(workspaceId, establishmentId), 1);
 
+  const storedGenesis = await repository.getAcceptedEvent(
+    workspaceId, establishmentId, eventId(41),
+  );
+  assert.ok(storedGenesis);
+  assert.equal(storedGenesis.eventKind, 1);
+  assert.deepEqual(storedGenesis.canonicalEnvelope, envelope(41));
+  assert.equal(await repository.getAcceptedEvent(
+    workspaceId, establishmentId, eventId(42),
+  ), undefined);
+
   const snapshot = await repository.getSnapshot(workspaceId, establishmentId);
   assert.equal(snapshot.anchor.anchorSource, 'local_creation');
   assert.equal(snapshot.evaluationState.revision, 1);
