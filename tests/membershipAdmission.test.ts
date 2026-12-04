@@ -215,24 +215,26 @@ test('inviter commits admission before grant; joiner persists the exact envelope
 });
 
 test('inviter never sends a grant when durable membership append fails', async () => {
-  const [inviterChannel, joinerChannel] = channelPair();
+  let grantSent = false;
   const inviterRepository = {
     getSnapshot: async () => snapshot(),
     appendLocalEvent: async () => { throw new Error('durable append failed'); },
   } as unknown as RunMembershipAdmissionInviterInput['repository'];
-  const joinerRepository = {
-    getSnapshot: async () => snapshot(),
-  } as unknown as RunMembershipAdmissionJoinerInput['repository'];
-  let grantSent = false;
-
-  const inviter = runMembershipAdmissionInviter({
-    channel: {
-      ...inviterChannel,
-      async send(message) {
-        if (message.type === 'grant') grantSent = true;
-        await inviterChannel.send(message);
-      },
+  const channel: MembershipAdmissionChannel = {
+    async send(message) {
+      if (message.type === 'grant') grantSent = true;
     },
+    async receive() {
+      return {
+        version: 1,
+        type: 'proof',
+        eventId: Buffer.from(eventId).toString('base64'),
+        signature: Buffer.from(new Uint8Array(64).fill(8)).toString('base64'),
+      };
+    },
+  };
+  await assert.rejects(runMembershipAdmissionInviter({
+    channel,
     repository: inviterRepository,
     workspaceId,
     establishmentId,
@@ -248,22 +250,6 @@ test('inviter never sends a grant when durable membership append fails', async (
     expiresAtMs: 20_000,
     now: () => 10_000,
     builderRuntime: runtime(),
-  });
-  const joiner = runMembershipAdmissionJoiner({
-    channel: joinerChannel,
-    repository: joinerRepository,
-    workspaceId,
-    establishmentId,
-    localDeviceId: joiningId,
-    inviterDeviceId: ownerId,
-    transcriptHash,
-    identity: identity(),
-    approve: async () => true,
-    now: () => 10_000,
-    builderRuntime: runtime(),
-  });
-  const joinerOutcome = joiner.then(() => undefined, () => undefined);
-  await assert.rejects(inviter, /durable append failed/);
-  await joinerOutcome;
+  }), /durable append failed/);
   assert.equal(grantSent, false);
 });
