@@ -222,7 +222,7 @@ test('membership history export is bounded, deterministic and invalidated by a l
     workspaceId, establishmentId, manifest, 1, 1,
   );
   assert.equal(secondPage.length, 1);
-  assert.deepEqual(secondPage[0].canonicalEnvelope, envelope(52));
+  assert.deepEqual(secondPage[0].canonicalEnvelope, envelope(52, 0, 2, 51));
 
   await repository.appendLocalEvent(
     workspaceId, establishmentId, ownerDeviceId, envelope(53, 0, 3, 52),
