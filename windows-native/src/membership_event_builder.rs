@@ -305,6 +305,89 @@ mod tests {
     }
 
     #[test]
+    fn cng_signs_target_admission_proof_accepted_by_shared_membership_core() {
+        let establishment_id = format!("membership-admission-proof-{}", uuid::Uuid::new_v4());
+        let owner_key = provision_membership_key("workspace", &establishment_id, "owner").unwrap();
+        let joiner_key = provision_membership_key("workspace", &establishment_id, "joiner").unwrap();
+        let administrator_keys = vec![TrustedMembershipKey {
+            device_id: b"owner".to_vec(),
+            public_key: owner_key,
+        }];
+        let mut draft = MembershipEventDraft {
+            kind: MembershipEventKind::AdmitDevice,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: establishment_id.as_bytes().to_vec(),
+            actor_device_id: b"owner".to_vec(),
+            actor_sequence: 2,
+            previous_actor_event_id: Some([41; 32]),
+            causal_frontier: vec![appointment_pake_core::MembershipFrontierEntry {
+                device_id: b"owner".to_vec(),
+                sequence: 1,
+            }],
+            admin_set_digest: [0; 32],
+            target_device_id: b"joiner".to_vec(),
+            target_public_key: Some(joiner_key),
+            recovery_public_key: None,
+            role: Some(MembershipRole::Operator),
+            capabilities: MEMBERSHIP_CAPABILITY_P2P_EVENTS,
+            pake_transcript_hash: Some([42; 32]),
+            issued_at_ms: 1_795_000_000_003,
+            reason: b"joined by PAKE".to_vec(),
+        };
+
+        let target_proof =
+            sign_local_admission_proof(&mut draft, &administrator_keys, "joiner").unwrap();
+        let envelope = build_local_membership_event(
+            draft,
+            &administrator_keys,
+            "owner",
+            None,
+            &[MembershipSignature {
+                signer_device_id: b"joiner".to_vec(),
+                signature: target_proof,
+            }],
+        )
+        .unwrap();
+        let event = MembershipEvent::decode(&envelope).unwrap();
+        assert_eq!(event.verify_signatures(&administrator_keys).unwrap(), 1);
+        assert_eq!(event.encode().unwrap(), envelope);
+    }
+
+    #[test]
+    fn cng_admission_proof_rejects_wrong_target_identity_or_event_kind() {
+        let establishment_id = format!("membership-admission-invalid-{}", uuid::Uuid::new_v4());
+        let joiner_key = provision_membership_key("workspace", &establishment_id, "joiner").unwrap();
+        let administrator_keys = vec![TrustedMembershipKey {
+            device_id: b"admin".to_vec(),
+            public_key: provision_membership_key("workspace", &establishment_id, "admin").unwrap(),
+        }];
+        let mut draft = MembershipEventDraft {
+            kind: MembershipEventKind::AdmitDevice,
+            workspace_id: b"workspace".to_vec(),
+            establishment_id: establishment_id.as_bytes().to_vec(),
+            actor_device_id: b"admin".to_vec(),
+            actor_sequence: 2,
+            previous_actor_event_id: Some([51; 32]),
+            causal_frontier: vec![appointment_pake_core::MembershipFrontierEntry {
+                device_id: b"admin".to_vec(),
+                sequence: 1,
+            }],
+            admin_set_digest: [0; 32],
+            target_device_id: b"joiner".to_vec(),
+            target_public_key: Some(joiner_key),
+            recovery_public_key: None,
+            role: Some(MembershipRole::Operator),
+            capabilities: MEMBERSHIP_CAPABILITY_P2P_EVENTS,
+            pake_transcript_hash: Some([52; 32]),
+            issued_at_ms: 1_795_000_000_004,
+            reason: b"invalid target".to_vec(),
+        };
+        assert!(sign_local_admission_proof(&mut draft, &administrator_keys, "other-device").is_err());
+        draft.kind = MembershipEventKind::RevokeDevice;
+        assert!(sign_local_admission_proof(&mut draft, &administrator_keys, "joiner").is_err());
+    }
+
+    #[test]
     fn public_key_length_remains_the_shared_p256_contract() {
         assert_eq!(MEMBERSHIP_PUBLIC_KEY_LENGTH, 65);
     }
