@@ -698,7 +698,7 @@ test('admission session state transitions are compare-and-swap, durable and idem
     workspaceId, establishmentId, eventId: event,
     expectedState: 'history_importing', nextState: 'history_verified',
     manifest: { revision: 2, eventIds: [toHexForTest(event)], frontierDigest: new Uint8Array(32).fill(9) },
-  }), /invalid or stale/i);
+  }), /repeated admission manifest does not match/i);
 
   const reopened = await reopen();
   t.after(() => reopened.db.close());
