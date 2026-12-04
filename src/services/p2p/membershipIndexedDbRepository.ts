@@ -598,6 +598,34 @@ export class MembershipIndexedDbRepository {
     return { anchor: anchor as MembershipAnchorRecord, evaluationState: state as MembershipEvaluationStateRecord };
   }
 
+  /** Read one accepted canonical event by its content-derived ID for idempotent delivery recovery. */
+  public async getAcceptedEvent(
+    workspaceId: string,
+    establishmentId: string,
+    eventId: Uint8Array,
+  ): Promise<MembershipEventRecord | undefined> {
+    validateScope(workspaceId, establishmentId);
+    if (eventId.length !== 32) throw new Error('Membership event lookup requires a 32-byte event ID.');
+    const tx = await this.createTransaction(['membershipEvents'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'getAcceptedMembershipEvent');
+    const row = await awaitTransaction(completion, requestResult(
+      tx.objectStore('membershipEvents').get([workspaceId, establishmentId, toHex(eventId)]),
+    )) as MembershipEventRecord | undefined;
+    if (!row) return undefined;
+    if (row.workspaceId !== workspaceId || row.establishmentId !== establishmentId
+      || row.eventId !== toHex(eventId) || row.evaluationStatus !== 'accepted') {
+      throw new Error('Membership event lookup found a mismatched or non-accepted ledger row.');
+    }
+    const metadata = await this.inspectEnvelope(workspaceId, establishmentId, row.canonicalEnvelope);
+    if (toHex(metadata.eventId) !== row.eventId || metadata.kind !== row.eventKind
+      || toHex(metadata.actorDeviceId) !== row.actorDeviceId
+      || sequenceIndexKey(metadata.actorSequence) !== row.actorSequence
+      || (metadata.previousActorEventId ? toHex(metadata.previousActorEventId) : null) !== row.previousActorEventId) {
+      throw new Error('Stored membership event metadata does not match its canonical envelope.');
+    }
+    return { ...row, canonicalEnvelope: new Uint8Array(row.canonicalEnvelope) };
+  }
+
   public async listRegistry(workspaceId: string, establishmentId: string, limit = 256): Promise<MembershipRegistryRecord[]> {
     validateScope(workspaceId, establishmentId);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_EVENTS) throw new Error('Invalid registry page limit.');
