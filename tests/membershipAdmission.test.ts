@@ -313,6 +313,9 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
         eventKind: 2,
         canonicalEnvelope: envelope,
         evaluationStatus: 'accepted' as const,
+        admissionDeliveryStatus: 'pending' as const,
+        admissionTargetDeviceId: Array.from(joiningId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+        admissionDeliveryCreatedAt: new Date(10_000).toISOString(),
         receivedFromPeer: null,
         receivedAt: new Date(10_000).toISOString(),
       };
