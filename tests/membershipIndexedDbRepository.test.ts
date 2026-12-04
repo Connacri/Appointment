@@ -17,10 +17,14 @@ const establishmentId = 'building-1';
 const ownerDeviceId = encoder.encode('owner-device');
 const ownerPublicKey = new Uint8Array(65).fill(7);
 
-function envelope(id: number, variant = 0, sequence = 1, previousId?: number): Uint8Array {
-  return encoder.encode(JSON.stringify({ id, variant, sequence, ...(previousId === undefined ? {} : { previousId }) }));
+function envelope(id: number, variant = 0, sequence = 1, previousId?: number, kind = 1): Uint8Array {
+  return encoder.encode(JSON.stringify({
+    id, variant, sequence,
+    ...(previousId === undefined ? {} : { previousId }),
+    ...(kind === 1 ? {} : { kind }),
+  }));
 }
-function parseEnvelope(bytes: Uint8Array): { id: number; variant: number; sequence?: number; previousId?: number } {
+function parseEnvelope(bytes: Uint8Array): { id: number; variant: number; sequence?: number; previousId?: number; kind?: number } {
   return JSON.parse(new TextDecoder().decode(bytes)) as { id: number; variant: number };
 }
 function eventId(id: number): Uint8Array { return new Uint8Array(32).fill(id); }
@@ -74,7 +78,7 @@ function fixture(evaluationGate?: () => Promise<void>) {
     const value = parseEnvelope(bytes);
     return {
       eventId: eventId(value.id),
-      kind: 1,
+      kind: value.kind ?? 1,
       workspaceId: encoder.encode(workspaceId),
       establishmentId: encoder.encode(establishmentId),
       actorDeviceId: ownerDeviceId,
@@ -230,6 +234,46 @@ test('membership history export is bounded, deterministic and invalidated by a l
   await assert.rejects(
     repository.getMembershipHistoryPage(workspaceId, establishmentId, manifest, 0, 1),
     /changed during export/i,
+  );
+});
+
+test('local AdmitDevice commit creates a durable pending delivery and ACK is persisted idempotently', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  const joiningDeviceId = encoder.encode('joining-device');
+
+  await repository.provisionTrustedGenesis(
+    workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, envelope(61),
+  );
+  await repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(62, 0, 2, 61, 2), joiningDeviceId,
+  );
+
+  const pending = await repository.listPendingAdmissionDeliveries(workspaceId, establishmentId);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].eventId, Array.from(eventId(62), (byte) => byte.toString(16).padStart(2, '0')).join(''));
+  assert.equal(pending[0].admissionDeliveryStatus, 'pending');
+  assert.equal(
+    pending[0].admissionTargetDeviceId,
+    Array.from(joiningDeviceId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+  );
+
+  await repository.markAdmissionDeliveryAcknowledged(
+    workspaceId, establishmentId, eventId(62), ownerDeviceId,
+  );
+  await repository.markAdmissionDeliveryAcknowledged(
+    workspaceId, establishmentId, eventId(62), ownerDeviceId,
+  );
+  assert.equal((await repository.listPendingAdmissionDeliveries(workspaceId, establishmentId)).length, 0);
+  const stored = await repository.getAcceptedEvent(workspaceId, establishmentId, eventId(62));
+  assert.equal(stored?.admissionDeliveryStatus, 'acknowledged');
+  assert.ok(stored?.admissionDeliveryAcknowledgedAt);
+
+  await assert.rejects(
+    repository.markAdmissionDeliveryAcknowledged(
+      workspaceId, establishmentId, eventId(62), encoder.encode('another-device'),
+    ),
+    /does not match an accepted local AdmitDevice delivery record/i,
   );
 });
 
