@@ -842,9 +842,11 @@ export async function runMembershipAdmissionJoiner(
   const localManifest = await input.repository.getMembershipHistoryManifest(
     input.workspaceId, input.establishmentId,
   );
+  const receivedEventIds = [...receivedIds].sort();
   if (localManifest.eventIds.length !== manifestMessage.eventCount
+    || localManifest.eventIds.some((id, index) => id !== receivedEventIds[index])
     || !equalBytes(localManifest.frontierDigest, expectedDigest)) {
-    throw new Error('Imported membership history does not match the inviter final frontier digest.');
+    throw new Error('Imported membership history does not match the inviter event set and final frontier digest.');
   }
   const registry = await input.repository.listRegistry(input.workspaceId, input.establishmentId);
   const admitted = registry.find((row: MembershipRegistryRecord) => row.deviceId === toHex(input.localDeviceId));
