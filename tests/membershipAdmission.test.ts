@@ -602,7 +602,7 @@ test('joiner resumes an interrupted admission with a fresh proof and inviter rec
     getPublicKey: async () => publicKey,
     sign: async (bytes) => {
       const raw = new Uint8Array(await globalThis.crypto.subtle.sign(
-        { name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, bytes,
+        { name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, new Uint8Array(bytes).buffer,
       ));
       let s = 0n;
       for (let i = 32; i < 64; i += 1) s = (s << 8n) | BigInt(raw[i]);
@@ -627,8 +627,8 @@ test('joiner resumes an interrupted admission with a fresh proof and inviter rec
     inviterDeviceId: ownerHex, joiningDeviceId: joiningHex,
     ownerDeviceId: ownerId, ownerPublicKey: ownerKey, targetPublicKey: publicKey,
     expiresAtMs: 20_000, state: 'proof_sent' as const, stateVersion: 2,
-    importedEventIds: [], manifestRevision: null, manifestEventIds: [],
-    manifestFrontierDigest: null, createdAt: new Date(1).toISOString(),
+    importedEventIds: [] as string[], manifestRevision: null as number | null, manifestEventIds: [] as string[],
+    manifestFrontierDigest: null as Uint8Array | null, createdAt: new Date(1).toISOString(),
     updatedAt: new Date(2).toISOString(),
   };
   let state = session.state as string;
