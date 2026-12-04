@@ -319,6 +319,16 @@ test('pending admission delivery discovery retries only through a target-bound a
   };
   const repository = {
     listPendingAdmissionDeliveries: async () => [stored],
+    listRegistry: async () => [{
+      workspaceId, establishmentId,
+      deviceId: joiningIdHex,
+      publicKey: joiningKey,
+      role: 1,
+      capabilities: '1',
+      status: 'active' as const,
+      admissionEventId: eventIdHex,
+      revocationEventId: null,
+    }],
     getAcceptedEvent: async () => stored,
     appendLocalEvent: async () => ({
       appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0,
@@ -372,11 +382,71 @@ test('pending admission delivery discovery retries only through a target-bound a
   assert.equal(acknowledged, true);
 });
 
+
+test('retry refuses to disclose membership history to a revoked admission target', async () => {
+  const eventIdHex = Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const joiningIdHex = Array.from(joiningId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  let sent = false;
+  const repository = {
+    getAcceptedEvent: async () => ({
+      workspaceId,
+      establishmentId,
+      eventId: eventIdHex,
+      actorDeviceId: Array.from(ownerId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      actorSequence: '00000000000000000002',
+      previousActorEventId: null,
+      eventKind: 2,
+      canonicalEnvelope: envelope,
+      evaluationStatus: 'accepted' as const,
+      admissionDeliveryStatus: 'pending' as const,
+      admissionTargetDeviceId: joiningIdHex,
+      admissionDeliveryCreatedAt: new Date(10_000).toISOString(),
+      receivedFromPeer: null,
+      receivedAt: new Date(10_000).toISOString(),
+    }),
+    listRegistry: async () => [{
+      workspaceId, establishmentId,
+      deviceId: joiningIdHex,
+      publicKey: joiningKey,
+      role: 1,
+      capabilities: '1',
+      status: 'revoked' as const,
+      admissionEventId: eventIdHex,
+      revocationEventId: 'revocation-event',
+    }],
+  } as unknown as Parameters<typeof retryMembershipAdmissionGrant>[0]['repository'];
+
+  await assert.rejects(retryMembershipAdmissionGrant({
+    channel: {
+      async send() { sent = true; },
+      async receive() { throw new Error('receive must not be called'); },
+    },
+    repository,
+    workspaceId,
+    establishmentId,
+    localDeviceId: ownerId,
+    joiningDeviceId: joiningId,
+    eventId,
+    builderRuntime: runtime(),
+  }), /target device is not active/);
+  assert.equal(sent, false);
+});
+
 test('retry re-reads the exact accepted admission envelope from the durable ledger', async () => {
   let appended = false;
   let sentEnvelope: Uint8Array | undefined;
   let sentEventId: string | undefined;
   const repository = {
+    listRegistry: async () => [{
+      workspaceId, establishmentId,
+      deviceId: Array.from(joiningId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      publicKey: joiningKey,
+      role: 1,
+      capabilities: '1',
+      status: 'active' as const,
+      admissionEventId: Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      revocationEventId: null,
+    }],
     getAcceptedEvent: async (_workspace: string, _establishment: string, requestedId: Uint8Array) => {
       assert.deepEqual(requestedId, eventId);
       return {
