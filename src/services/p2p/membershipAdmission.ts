@@ -761,16 +761,26 @@ export async function runMembershipAdmissionJoiner(
     throw new Error('Persisted trusted Genesis anchor does not match the explicitly approved inviter anchor.');
   }
 
+  if (now() >= offer.expiresAtMs) {
+    await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: offer.eventId, expectedState: 'approved', nextState: 'expired', nowMs: now(),
+    });
+    await input.channel.send({ version: 2, type: 'decline', reason: 'offer_expired' });
+    return { status: 'cancelled' };
+  }
   const signature = await signAdmissionProof(offer.draft, input.identity, input.builderRuntime);
+  // Persist the recovery boundary before sending proof. A crash after this write
+  // resumes with a fresh PAKE-bound proof rather than replaying the old signature.
+  await input.repository.transitionAdmissionSession({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    eventId: offer.eventId, expectedState: 'approved', nextState: 'proof_sent', nowMs: now(),
+  });
   await input.channel.send({
     version: 2,
     type: 'proof',
     eventId: toBase64(offer.eventId),
     signature: toBase64(signature),
-  });
-  await input.repository.transitionAdmissionSession({
-    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
-    eventId: offer.eventId, expectedState: 'approved', nextState: 'proof_sent', nowMs: now(),
   });
 
   const grant = await input.channel.receive();
