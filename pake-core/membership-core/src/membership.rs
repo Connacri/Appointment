@@ -1342,6 +1342,78 @@ mod tests {
     }
 
     #[test]
+    fn admission_proof_rejects_mutated_scope_identity_role_capabilities_and_frontier() {
+        let administrator = signing_key(81);
+        let target = signing_key(82);
+        let recovery = signing_key(83);
+        let admin_public = public_key(&administrator);
+        let target_public = public_key(&target);
+        let trusted = [TrustedMembershipKey {
+            device_id: b"device-root".to_vec(),
+            public_key: admin_public,
+        }];
+
+        let mut base = genesis_draft(admin_public, public_key(&recovery));
+        base.kind = MembershipEventKind::AdmitDevice;
+        base.actor_sequence = 2;
+        base.previous_actor_event_id = Some([31; 32]);
+        base.causal_frontier = vec![MembershipFrontierEntry {
+            device_id: b"device-root".to_vec(),
+            sequence: 1,
+        }];
+        base.target_device_id = b"device-new".to_vec();
+        base.target_public_key = Some(target_public);
+        base.recovery_public_key = None;
+        base.role = Some(MembershipRole::Operator);
+        base.pake_transcript_hash = Some([32; 32]);
+
+        let original = MembershipEvent::from_draft(base.clone()).unwrap();
+        let proof: Signature = target.sign(&original.admission_proof_bytes().unwrap());
+        let proof: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = proof.to_bytes().into();
+
+        fn assert_rejects_mutation(
+            mut draft: MembershipEventDraft,
+            proof: [u8; MEMBERSHIP_SIGNATURE_LENGTH],
+            administrator: &SigningKey,
+            trusted: &[TrustedMembershipKey],
+            mutate: impl FnOnce(&mut MembershipEventDraft),
+        ) {
+            mutate(&mut draft);
+            let event = MembershipEvent::from_draft(draft.clone()).unwrap();
+            let event = event.with_signature(draft.target_device_id.clone(), proof).unwrap();
+            let admin_signature: Signature = administrator.sign(&event.signing_bytes().unwrap());
+            let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+                admin_signature.to_bytes().into();
+            let event = event
+                .with_signature(draft.actor_device_id.clone(), admin_signature)
+                .unwrap();
+            assert_eq!(
+                event.verify_signatures(trusted),
+                Err(MembershipError::InvalidSignature)
+            );
+        }
+
+        assert_rejects_mutation(base.clone(), proof, &administrator, &trusted, |draft| {
+            draft.workspace_id = b"workspace-other".to_vec();
+        });
+        assert_rejects_mutation(base.clone(), proof, &administrator, &trusted, |draft| {
+            draft.establishment_id = b"establishment-other".to_vec();
+        });
+        assert_rejects_mutation(base.clone(), proof, &administrator, &trusted, |draft| {
+            draft.target_device_id = b"device-replaced".to_vec();
+        });
+        assert_rejects_mutation(base.clone(), proof, &administrator, &trusted, |draft| {
+            draft.role = Some(MembershipRole::Viewer);
+        });
+        assert_rejects_mutation(base.clone(), proof, &administrator, &trusted, |draft| {
+            draft.capabilities ^= MEMBERSHIP_CAPABILITY_BOOKING_CONFLICTS;
+        });
+        assert_rejects_mutation(base, proof, &administrator, &trusted, |draft| {
+            draft.causal_frontier[0].sequence = 2;
+        });
+    }
+
+    #[test]
     fn genesis_event_round_trips_and_verifies_p256_signature() {
         let key = signing_key(7);
         let recovery_key = signing_key(8);
