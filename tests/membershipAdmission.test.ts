@@ -267,7 +267,7 @@ test('inviter never sends a grant when durable membership append fails', async (
     },
     async receive() {
       return {
-        version: 1,
+        version: 2,
         type: 'proof',
         eventId: Buffer.from(eventId).toString('base64'),
         signature: Buffer.from(new Uint8Array(64).fill(8)).toString('base64'),
@@ -333,7 +333,7 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
       },
       async receive() {
         return {
-          version: 1,
+          version: 2,
           type: 'ack',
           eventId: Buffer.from(eventId).toString('base64'),
         };
