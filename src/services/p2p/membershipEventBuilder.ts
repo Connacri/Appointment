@@ -60,6 +60,73 @@ const defaultRuntime: MembershipEventBuilderRuntime = {
 };
 
 const ADMISSION_PROOF_DOMAIN = new TextEncoder().encode('APPMEMB1-ADMISSION-POP');
+const ADMISSION_RESUME_PROOF_DOMAIN = new TextEncoder().encode('APPMEMB1-ADMISSION-RESUME-POP');
+const P256_ORDER = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+const P256_HALF_ORDER = P256_ORDER / 2n;
+
+export function encodeAdmissionResumeProofChallenge(
+  eventId: Uint8Array,
+  transcriptHash: Uint8Array,
+): Uint8Array {
+  if (eventId.length !== 32 || transcriptHash.length !== 32) {
+    throw new Error('Admission resume proof requires a 32-byte event ID and PAKE transcript hash.');
+  }
+  const challenge = new Uint8Array(ADMISSION_RESUME_PROOF_DOMAIN.length + 2 + 32 + 32);
+  challenge.set(ADMISSION_RESUME_PROOF_DOMAIN, 0);
+  const view = new DataView(challenge.buffer);
+  view.setUint16(ADMISSION_RESUME_PROOF_DOMAIN.length, 1, false);
+  challenge.set(eventId, ADMISSION_RESUME_PROOF_DOMAIN.length + 2);
+  challenge.set(transcriptHash, ADMISSION_RESUME_PROOF_DOMAIN.length + 2 + 32);
+  return challenge;
+}
+
+function isCanonicalLowSP256Signature(signature: Uint8Array): boolean {
+  if (signature.length !== 64) return false;
+  let s = 0n;
+  for (let index = 32; index < 64; index += 1) s = (s << 8n) | BigInt(signature[index]);
+  return s > 0n && s <= P256_HALF_ORDER;
+}
+
+/** Sign a new-session, domain-separated proof; never reuse the original AdmitDevice proof. */
+export async function signAdmissionResumeProof(
+  eventId: Uint8Array,
+  transcriptHash: Uint8Array,
+  targetIdentity: MembershipSigningIdentity,
+): Promise<Uint8Array> {
+  const publicKey = await targetIdentity.getPublicKey();
+  if (publicKey.length !== 65 || publicKey[0] !== 4) {
+    throw new Error('Admission resume signer must expose an uncompressed P-256 public key.');
+  }
+  const signature = await targetIdentity.sign(encodeAdmissionResumeProofChallenge(eventId, transcriptHash));
+  if (!isCanonicalLowSP256Signature(signature)) {
+    throw new Error('Admission resume signer must return a 64-byte low-S IEEE-P1363 signature.');
+  }
+  return signature;
+}
+
+/** Verify the fresh resume proof against the public key in the accepted membership registry. */
+export async function verifyAdmissionResumeProof(
+  publicKey: Uint8Array,
+  eventId: Uint8Array,
+  transcriptHash: Uint8Array,
+  signature: Uint8Array,
+): Promise<boolean> {
+  if (publicKey.length !== 65 || publicKey[0] !== 4 || transcriptHash.length !== 32
+    || !isCanonicalLowSP256Signature(signature)) return false;
+  try {
+    const key = await globalThis.crypto.subtle.importKey(
+      'raw', new Uint8Array(publicKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'],
+    );
+    return await globalThis.crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      key,
+      new Uint8Array(signature),
+      encodeAdmissionResumeProofChallenge(eventId, transcriptHash),
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function encodeAdmissionProofChallenge(
   eventId: Uint8Array,
