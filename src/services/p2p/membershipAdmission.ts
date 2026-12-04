@@ -659,7 +659,7 @@ export async function runMembershipAdmissionInviter(
       throw new Error('Joiner did not acknowledge the exact committed admission event.');
     }
     await input.repository.markAdmissionDeliveryAcknowledged(
-      input.workspaceId, input.establishmentId, result.eventId, input.localDeviceId,
+      input.workspaceId, input.establishmentId, result.eventId, input.localDeviceId, input.joiningDeviceId,
     );
   } catch (error) {
     throw new AdmissionGrantDeliveryPendingError(result.eventId, result.canonicalEnvelope, error);
@@ -876,6 +876,7 @@ export async function retryMembershipAdmissionGrant(input: {
   workspaceId: string;
   establishmentId: string;
   localDeviceId: Uint8Array;
+  joiningDeviceId: Uint8Array;
   eventId: Uint8Array;
   builderRuntime?: MembershipEventBuilderRuntime;
 }): Promise<void> {
@@ -887,7 +888,8 @@ export async function retryMembershipAdmissionGrant(input: {
     input.establishmentId,
     input.eventId,
   );
-  if (!stored || stored.eventKind !== 2 || stored.actorDeviceId !== toHex(input.localDeviceId)) {
+  if (!stored || stored.eventKind !== 2 || stored.actorDeviceId !== toHex(input.localDeviceId)
+    || stored.admissionTargetDeviceId !== toHex(input.joiningDeviceId)) {
     throw new Error('Retry grant requires the exact accepted local AdmitDevice event in the durable ledger.');
   }
   const canonicalEnvelope = stored.canonicalEnvelope;
@@ -958,7 +960,7 @@ export async function retryMembershipAdmissionGrant(input: {
       throw new Error('Joiner did not acknowledge the retried admission event.');
     }
     await input.repository.markAdmissionDeliveryAcknowledged(
-      input.workspaceId, input.establishmentId, input.eventId, input.localDeviceId,
+      input.workspaceId, input.establishmentId, input.eventId, input.localDeviceId, input.joiningDeviceId,
     );
   } catch (error) {
     throw new AdmissionGrantDeliveryPendingError(input.eventId, canonicalEnvelope, error);
