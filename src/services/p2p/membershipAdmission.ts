@@ -24,7 +24,7 @@ import type {
   MembershipRegistryRecord,
 } from './membershipIndexedDbRepository';
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 const MAX_WIRE_BYTES = 64 * 1024;
 const MAX_OFFER_TTL_MS = 5 * 60 * 1000;
 const MAX_EVENT_BYTES = 32 * 1024;
@@ -38,13 +38,13 @@ export interface MembershipAdmissionChannel {
 }
 
 export type MembershipAdmissionMessage =
-  | { version: 1; type: 'offer'; offer: string }
-  | { version: 1; type: 'proof'; eventId: string; signature: string }
-  | { version: 1; type: 'decline'; reason: 'user_cancelled' | 'offer_expired' }
-  | { version: 1; type: 'grant'; eventId: string; envelope: string }
-  | { version: 1; type: 'history_manifest'; revision: number; eventCount: number; frontierDigest: string }
-  | { version: 1; type: 'history_page'; pageIndex: number; events: Array<{ eventId: string; envelope: string }> }
-  | { version: 1; type: 'ack'; eventId: string };
+  | { version: 2; type: 'offer'; offer: string }
+  | { version: 2; type: 'proof'; eventId: string; signature: string }
+  | { version: 2; type: 'decline'; reason: 'user_cancelled' | 'offer_expired' }
+  | { version: 2; type: 'grant'; eventId: string; envelope: string }
+  | { version: 2; type: 'history_manifest'; revision: number; eventCount: number; frontierDigest: string }
+  | { version: 2; type: 'history_page'; pageIndex: number; events: Array<{ eventId: string; envelope: string }> }
+  | { version: 2; type: 'ack'; eventId: string };
 
 export interface MembershipAdmissionOffer {
   eventId: Uint8Array;
@@ -563,7 +563,7 @@ export async function runMembershipAdmissionInviter(
     input.builderRuntime,
   );
   const offerBytes = encodeMembershipAdmissionOffer(offer);
-  await input.channel.send({ version: 1, type: 'offer', offer: toBase64(offerBytes) });
+  await input.channel.send({ version: 2, type: 'offer', offer: toBase64(offerBytes) });
 
   const proof = await input.channel.receive();
   if (proof.type === 'decline') return { status: 'cancelled' };
@@ -571,7 +571,7 @@ export async function runMembershipAdmissionInviter(
     throw new Error('Inviter expected a proof for the exact current admission event.');
   }
   if (now() >= offer.expiresAtMs) {
-    await input.channel.send({ version: 1, type: 'decline', reason: 'offer_expired' });
+    await input.channel.send({ version: 2, type: 'decline', reason: 'offer_expired' });
     return { status: 'cancelled' };
   }
 
@@ -588,7 +588,7 @@ export async function runMembershipAdmissionInviter(
     expiresAtMs: offer.expiresAtMs,
   });
   if (!approved) {
-    await input.channel.send({ version: 1, type: 'decline', reason: 'user_cancelled' });
+    await input.channel.send({ version: 2, type: 'decline', reason: 'user_cancelled' });
     return { status: 'cancelled' };
   }
 
@@ -607,7 +607,7 @@ export async function runMembershipAdmissionInviter(
 
   try {
     await input.channel.send({
-      version: 1,
+      version: 2,
       type: 'grant',
       eventId: toBase64(result.eventId),
       envelope: toBase64(result.canonicalEnvelope),
@@ -616,7 +616,7 @@ export async function runMembershipAdmissionInviter(
       input.workspaceId, input.establishmentId,
     );
     await input.channel.send({
-      version: 1,
+      version: 2,
       type: 'history_manifest',
       revision: manifest.revision,
       eventCount: manifest.eventIds.length,
@@ -632,7 +632,7 @@ export async function runMembershipAdmissionInviter(
           input.workspaceId, input.establishmentId, manifest, offset, limit,
         );
         const candidate: MembershipAdmissionMessage = {
-          version: 1,
+          version: 2,
           type: 'history_page',
           pageIndex,
           events: rows.map((row) => ({
@@ -691,7 +691,7 @@ export async function runMembershipAdmissionJoiner(
   if (message.type !== 'offer') throw new Error('Joiner expected an admission offer.');
   const offer = decodeMembershipAdmissionOffer(fromBase64(message.offer, 'admission offer'));
   if (offer.expiresAtMs <= now() || offer.expiresAtMs - now() > MAX_OFFER_TTL_MS) {
-    await input.channel.send({ version: 1, type: 'decline', reason: 'offer_expired' });
+    await input.channel.send({ version: 2, type: 'decline', reason: 'offer_expired' });
     return { status: 'cancelled' };
   }
   validateDraft(offer.draft, {
@@ -726,11 +726,11 @@ export async function runMembershipAdmissionJoiner(
     expiresAtMs: offer.expiresAtMs,
   });
   if (!approved) {
-    await input.channel.send({ version: 1, type: 'decline', reason: 'user_cancelled' });
+    await input.channel.send({ version: 2, type: 'decline', reason: 'user_cancelled' });
     return { status: 'cancelled' };
   }
   if (now() >= offer.expiresAtMs) {
-    await input.channel.send({ version: 1, type: 'decline', reason: 'offer_expired' });
+    await input.channel.send({ version: 2, type: 'decline', reason: 'offer_expired' });
     return { status: 'cancelled' };
   }
   await input.repository.storeTrustedAnchor(
@@ -748,7 +748,7 @@ export async function runMembershipAdmissionJoiner(
 
   const signature = await signAdmissionProof(offer.draft, input.identity, input.builderRuntime);
   await input.channel.send({
-    version: 1,
+    version: 2,
     type: 'proof',
     eventId: toBase64(offer.eventId),
     signature: toBase64(signature),
@@ -855,14 +855,19 @@ export async function runMembershipAdmissionJoiner(
     || !equalBytes(admitted.publicKey, localPublicKey)) {
     throw new Error('Durable membership projection does not contain this device as the admitted active identity.');
   }
-  await input.channel.send({ version: 1, type: 'ack', eventId: toBase64(offer.eventId) });
+  await input.channel.send({ version: 2, type: 'ack', eventId: toBase64(offer.eventId) });
   return { status: 'accepted', eventId: offer.eventId };
 }
 
 /** Retry from the accepted ledger row when the caller retained its event ID; outbox discovery is separate. */
 export async function retryMembershipAdmissionGrant(input: {
   channel: MembershipAdmissionChannel;
-  repository: Pick<MembershipIndexedDbRepository, 'appendLocalEvent' | 'getAcceptedEvent'>;
+  repository: Pick<MembershipIndexedDbRepository,
+    | 'appendLocalEvent'
+    | 'getAcceptedEvent'
+    | 'getMembershipHistoryManifest'
+    | 'getMembershipHistoryPage'
+  >;
   workspaceId: string;
   establishmentId: string;
   localDeviceId: Uint8Array;
@@ -897,11 +902,52 @@ export async function retryMembershipAdmissionGrant(input: {
   );
   try {
     await input.channel.send({
-      version: 1,
+      version: 2,
       type: 'grant',
       eventId: toBase64(input.eventId),
       envelope: toBase64(canonicalEnvelope),
     });
+    const manifest = await input.repository.getMembershipHistoryManifest(
+      input.workspaceId, input.establishmentId,
+    );
+    await input.channel.send({
+      version: 2,
+      type: 'history_manifest',
+      revision: manifest.revision,
+      eventCount: manifest.eventIds.length,
+      frontierDigest: toBase64(manifest.frontierDigest),
+    });
+    let offset = 0;
+    let pageIndex = 0;
+    while (offset < manifest.eventIds.length) {
+      let limit = Math.min(32, manifest.eventIds.length - offset);
+      let pageMessage: MembershipAdmissionMessage | undefined;
+      while (!pageMessage) {
+        const rows = await input.repository.getMembershipHistoryPage(
+          input.workspaceId, input.establishmentId, manifest, offset, limit,
+        );
+        const candidate: MembershipAdmissionMessage = {
+          version: 2,
+          type: 'history_page',
+          pageIndex,
+          events: rows.map((row) => ({
+            eventId: toBase64(Uint8Array.from(row.eventId.match(/.{2}/g) ?? [], (part) => Number.parseInt(part, 16))),
+            envelope: toBase64(row.canonicalEnvelope),
+          })),
+        };
+        try {
+          encodeMessage(candidate);
+          pageMessage = candidate;
+        } catch (error) {
+          if (limit === 1) throw error;
+          limit = Math.max(1, Math.floor(limit / 2));
+        }
+      }
+      const sentCount = pageMessage.type === 'history_page' ? pageMessage.events.length : 0;
+      await input.channel.send(pageMessage);
+      offset += sentCount;
+      pageIndex += 1;
+    }
     const ack = await input.channel.receive();
     if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), input.eventId)) {
       throw new Error('Joiner did not acknowledge the retried admission event.');
