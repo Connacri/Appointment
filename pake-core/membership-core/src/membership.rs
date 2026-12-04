@@ -398,6 +398,35 @@ impl MembershipEvent {
         bytes
     }
 
+    /// Return the PAKE-bound target-key proof challenge for an admission event.
+    ///
+    /// The event ID commits to both device IDs, workspace, establishment,
+    /// administrator frontier/digest, target public key, role and capabilities.
+    /// The exact mutually confirmed PAKE transcript hash is appended explicitly,
+    /// preventing a proof from one enrollment session from being replayed into
+    /// another admission event.
+    pub fn admission_proof_bytes(&self) -> Result<Vec<u8>, MembershipError> {
+        if self.draft.kind != MembershipEventKind::AdmitDevice {
+            return Err(MembershipError::InvalidEventShape);
+        }
+        let transcript_hash = self
+            .draft
+            .pake_transcript_hash
+            .ok_or(MembershipError::InvalidEventShape)?;
+        let mut bytes = b"APPMEMB1-ADMISSION-POP".to_vec();
+        append_u16(&mut bytes, MEMBERSHIP_PROTOCOL_VERSION);
+        append_bytes(&mut bytes, &self.event_id)?;
+        append_bytes(&mut bytes, &transcript_hash)?;
+        Ok(bytes)
+    }
+
+    fn has_admission_target_proof(&self) -> bool {
+        self.draft.kind != MembershipEventKind::AdmitDevice
+            || self.signatures.iter().any(|signature| {
+                signature.signer_device_id == self.draft.target_device_id
+            })
+    }
+
     /// Attach proof of possession of the recovery private key.
     pub fn with_recovery_proof(
         mut self,
@@ -554,21 +583,46 @@ impl MembershipEvent {
             return Err(MembershipError::InvalidSignatureSet);
         }
         let mut verified = 0usize;
+        let mut target_proof_verified = false;
         for signature in &self.signatures {
+            let parsed = Signature::from_slice(&signature.signature)
+                .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+            if parsed.clone().normalize_s() != parsed {
+                return Err(MembershipError::InvalidSignature);
+            }
+
+            if self.draft.kind == MembershipEventKind::AdmitDevice
+                && signature.signer_device_id == self.draft.target_device_id
+            {
+                if target_proof_verified {
+                    return Err(MembershipError::InvalidSignatureSet);
+                }
+                let target_public_key = self
+                    .draft
+                    .target_public_key
+                    .as_ref()
+                    .ok_or(MembershipError::InvalidEventShape)?;
+                let target_key = VerifyingKey::from_sec1_bytes(target_public_key)
+                    .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
+                target_key
+                    .verify(&self.admission_proof_bytes()?, &parsed)
+                    .map_err(|_| MembershipError::InvalidSignature)?;
+                target_proof_verified = true;
+                continue;
+            }
+
             let trusted = eligible_keys
                 .iter()
                 .find(|key| key.device_id == signature.signer_device_id)
                 .ok_or(MembershipError::UnknownSigner)?;
             let key = VerifyingKey::from_sec1_bytes(&trusted.public_key)
                 .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
-            let parsed = Signature::from_slice(&signature.signature)
-                .map_err(|_| MembershipError::InvalidKeyOrSignature)?;
-            if parsed.clone().normalize_s() != parsed {
-                return Err(MembershipError::InvalidSignature);
-            }
             key.verify(&bytes, &parsed)
                 .map_err(|_| MembershipError::InvalidSignature)?;
             verified += 1;
+        }
+        if self.draft.kind == MembershipEventKind::AdmitDevice && !target_proof_verified {
+            return Err(MembershipError::InvalidSignatureSet);
         }
         if verified < required_signatures {
             return Err(MembershipError::InsufficientSignatures);
@@ -585,6 +639,7 @@ impl MembershipEvent {
                 .signatures
                 .iter()
                 .any(|signature| signature.signer_device_id == self.draft.actor_device_id)
+            || !self.has_admission_target_proof()
         {
             return Err(MembershipError::InvalidSignatureSet);
         }
@@ -752,6 +807,10 @@ impl MembershipEvent {
             || !signatures
                 .iter()
                 .any(|signature| signature.signer_device_id == event.draft.actor_device_id)
+            || (event.draft.kind == MembershipEventKind::AdmitDevice
+                && !signatures.iter().any(|signature| {
+                    signature.signer_device_id == event.draft.target_device_id
+                }))
         {
             return Err(MembershipError::InvalidSignatureSet);
         }
@@ -1171,6 +1230,123 @@ mod tests {
             issued_at_ms: 1_795_000_000_000,
             reason: Vec::new(),
         }
+    }
+
+    #[test]
+    fn admission_requires_target_key_proof_bound_to_the_exact_event_and_pake_transcript() {
+        let administrator = signing_key(51);
+        let target = signing_key(52);
+        let recovery = signing_key(53);
+        let admin_public = public_key(&administrator);
+        let target_public = public_key(&target);
+        let trusted = [TrustedMembershipKey {
+            device_id: b"device-root".to_vec(),
+            public_key: admin_public,
+        }];
+
+        let mut draft = genesis_draft(admin_public, public_key(&recovery));
+        draft.kind = MembershipEventKind::AdmitDevice;
+        draft.actor_sequence = 2;
+        draft.previous_actor_event_id = Some([9; 32]);
+        draft.causal_frontier = vec![MembershipFrontierEntry {
+            device_id: b"device-root".to_vec(),
+            sequence: 1,
+        }];
+        draft.target_device_id = b"device-new".to_vec();
+        draft.target_public_key = Some(target_public);
+        draft.recovery_public_key = None;
+        draft.role = Some(MembershipRole::Operator);
+        draft.pake_transcript_hash = Some([17; 32]);
+
+        let unsigned = MembershipEvent::from_draft(draft.clone()).unwrap();
+        let target_signature: Signature = target.sign(&unsigned.admission_proof_bytes().unwrap());
+        let target_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            target_signature.to_bytes().into();
+        let event = unsigned
+            .with_signature(b"device-new".to_vec(), target_signature)
+            .unwrap();
+        let admin_signature: Signature = administrator.sign(&event.signing_bytes().unwrap());
+        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            admin_signature.to_bytes().into();
+        let event = event
+            .with_signature(b"device-root".to_vec(), admin_signature)
+            .unwrap();
+
+        assert_eq!(event.verify_signatures(&trusted).unwrap(), 1);
+        let encoded = event.encode().unwrap();
+        let decoded = MembershipEvent::decode(&encoded).unwrap();
+        assert_eq!(decoded, event);
+        assert_eq!(decoded.verify_signatures(&trusted).unwrap(), 1);
+    }
+
+    #[test]
+    fn admission_rejects_wrong_target_key_and_replayed_pake_transcript_proofs() {
+        let administrator = signing_key(61);
+        let target = signing_key(62);
+        let wrong_target = signing_key(63);
+        let recovery = signing_key(64);
+        let admin_public = public_key(&administrator);
+        let target_public = public_key(&target);
+        let trusted = [TrustedMembershipKey {
+            device_id: b"device-root".to_vec(),
+            public_key: admin_public,
+        }];
+
+        let mut draft = genesis_draft(admin_public, public_key(&recovery));
+        draft.kind = MembershipEventKind::AdmitDevice;
+        draft.actor_sequence = 2;
+        draft.previous_actor_event_id = Some([10; 32]);
+        draft.causal_frontier = vec![MembershipFrontierEntry {
+            device_id: b"device-root".to_vec(),
+            sequence: 1,
+        }];
+        draft.target_device_id = b"device-new".to_vec();
+        draft.target_public_key = Some(target_public);
+        draft.recovery_public_key = None;
+        draft.role = Some(MembershipRole::Operator);
+        draft.pake_transcript_hash = Some([21; 32]);
+
+        let event = MembershipEvent::from_draft(draft.clone()).unwrap();
+        let wrong_key_signature: Signature =
+            wrong_target.sign(&event.admission_proof_bytes().unwrap());
+        let wrong_key_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            wrong_key_signature.to_bytes().into();
+        let event = event
+            .with_signature(b"device-new".to_vec(), wrong_key_signature)
+            .unwrap();
+        let admin_signature: Signature = administrator.sign(&event.signing_bytes().unwrap());
+        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            admin_signature.to_bytes().into();
+        let event = event
+            .with_signature(b"device-root".to_vec(), admin_signature)
+            .unwrap();
+        assert_eq!(
+            event.verify_signatures(&trusted),
+            Err(MembershipError::InvalidSignature)
+        );
+
+        let original = MembershipEvent::from_draft(draft).unwrap();
+        let replayed_proof: Signature =
+            target.sign(&original.admission_proof_bytes().unwrap());
+        let replayed_proof: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            replayed_proof.to_bytes().into();
+
+        let mut changed_draft = original.draft().clone();
+        changed_draft.pake_transcript_hash = Some([22; 32]);
+        let changed = MembershipEvent::from_draft(changed_draft).unwrap();
+        let changed = changed
+            .with_signature(b"device-new".to_vec(), replayed_proof)
+            .unwrap();
+        let admin_signature: Signature = administrator.sign(&changed.signing_bytes().unwrap());
+        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
+            admin_signature.to_bytes().into();
+        let changed = changed
+            .with_signature(b"device-root".to_vec(), admin_signature)
+            .unwrap();
+        assert_eq!(
+            changed.verify_signatures(&trusted),
+            Err(MembershipError::InvalidSignature)
+        );
     }
 
     #[test]
