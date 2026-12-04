@@ -986,11 +986,10 @@ export async function resumeMembershipAdmissionJoiner(
     || session.joiningDeviceId !== toHex(input.localDeviceId)) {
     throw new Error('Admission resume identities do not match the persisted session.');
   }
-  if (session.state === 'completed') return { status: 'accepted', eventId: input.eventId };
   if (session.state === 'cancelled' || session.state === 'expired' || session.state === 'revoked') {
     throw new Error('Admission session is terminal and cannot be resumed.');
   }
-  if (now() >= session.expiresAtMs) {
+  if (session.state !== 'completed' && now() >= session.expiresAtMs) {
     await input.repository.transitionAdmissionSession({
       workspaceId: input.workspaceId, establishmentId: input.establishmentId,
       eventId: input.eventId, expectedState: session.state, nextState: 'expired', nowMs: now(),
@@ -1139,19 +1138,28 @@ export async function resumeMembershipAdmissionJoiner(
     || !equalBytes(admitted.publicKey, localPublicKey)) {
     throw new Error('Resumed local registry does not authorize this exact active device admission.');
   }
-  if (session.state === 'history_importing') {
+  const resumedManifest = {
+    revision: manifestMessage.revision, eventIds: receivedEventIds, frontierDigest: expectedDigest,
+  };
+  if (session.state === 'completed') {
+    if (session.manifestRevision !== resumedManifest.revision
+      || session.manifestEventIds.length !== receivedEventIds.length
+      || session.manifestEventIds.some((id, index) => id !== receivedEventIds[index])
+      || !session.manifestFrontierDigest
+      || !equalBytes(session.manifestFrontierDigest, expectedDigest)) {
+      throw new Error('Completed admission ACK replay does not match its previously verified manifest.');
+    }
+  } else if (session.state === 'history_importing') {
     session = await input.repository.transitionAdmissionSession({
       workspaceId: input.workspaceId, establishmentId: input.establishmentId,
       eventId: input.eventId, expectedState: 'history_importing', nextState: 'history_verified',
-      manifest: { revision: manifestMessage.revision, eventIds: receivedEventIds, frontierDigest: expectedDigest },
-      nowMs: now(),
+      manifest: resumedManifest, nowMs: now(),
     });
   } else if (session.state === 'history_verified' || session.state === 'ack_pending') {
     session = await input.repository.transitionAdmissionSession({
       workspaceId: input.workspaceId, establishmentId: input.establishmentId,
       eventId: input.eventId, expectedState: session.state, nextState: session.state,
-      manifest: { revision: manifestMessage.revision, eventIds: receivedEventIds, frontierDigest: expectedDigest },
-      nowMs: now(),
+      manifest: resumedManifest, nowMs: now(),
     });
   }
   if (session.state === 'history_verified') {
@@ -1160,14 +1168,18 @@ export async function resumeMembershipAdmissionJoiner(
       eventId: input.eventId, expectedState: 'history_verified', nextState: 'ack_pending', nowMs: now(),
     });
   }
-  if (session.state !== 'ack_pending') {
+  if (session.state !== 'ack_pending' && session.state !== 'completed') {
     throw new Error('Admission resume reached an invalid durable checkpoint before ACK.');
   }
+  // ACK replay is intentional: the joiner may have committed completion just
+  // before the transport failed to deliver the prior ACK to the inviter.
   await input.channel.send({ version: 2, type: 'ack', eventId: toBase64(input.eventId) });
-  await input.repository.transitionAdmissionSession({
-    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
-    eventId: input.eventId, expectedState: 'ack_pending', nextState: 'completed', nowMs: now(),
-  });
+  if (session.state === 'ack_pending') {
+    await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: 'ack_pending', nextState: 'completed', nowMs: now(),
+    });
+  }
   return { status: 'accepted', eventId: input.eventId };
 }
 
