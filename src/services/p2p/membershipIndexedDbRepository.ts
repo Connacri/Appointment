@@ -49,6 +49,11 @@ export interface MembershipEventRecord {
   evaluationStatus: MembershipEventStatus;
   receivedFromPeer: string | null;
   receivedAt: string;
+  /** Delivery metadata is mutable; the canonical membership envelope remains append-only. */
+  admissionDeliveryStatus?: 'pending' | 'acknowledged';
+  admissionTargetDeviceId?: string;
+  admissionDeliveryCreatedAt?: string;
+  admissionDeliveryAcknowledgedAt?: string;
 }
 export interface MembershipRegistryRecord {
   workspaceId: string;
@@ -456,6 +461,7 @@ export class MembershipIndexedDbRepository {
     establishmentId: string,
     localDeviceId: Uint8Array,
     canonicalEnvelope: Uint8Array,
+    admissionTargetDeviceId?: Uint8Array,
   ): Promise<MembershipApplyReport> {
     validateScope(workspaceId, establishmentId);
     if (!localDeviceId.length || localDeviceId.length > 256) throw new Error('Invalid local device identity.');
@@ -489,7 +495,20 @@ export class MembershipIndexedDbRepository {
         );
         if (evidence) newEquivocations.push(evidence);
       } else {
-        newEvents.push(this.eventRecord(workspaceId, establishmentId, metadata, canonicalEnvelope, null));
+        if (metadata.kind === 2) {
+          if (!admissionTargetDeviceId || !admissionTargetDeviceId.length || admissionTargetDeviceId.length > 256) {
+            throw new Error('Local AdmitDevice append requires its exact target device identity for durable delivery tracking.');
+          }
+        } else if (admissionTargetDeviceId) {
+          throw new Error('Only AdmitDevice events may create admission delivery records.');
+        }
+        const row = this.eventRecord(workspaceId, establishmentId, metadata, canonicalEnvelope, null);
+        if (metadata.kind === 2) {
+          row.admissionDeliveryStatus = 'pending';
+          row.admissionTargetDeviceId = toHex(admissionTargetDeviceId!);
+          row.admissionDeliveryCreatedAt = new Date().toISOString();
+        }
+        newEvents.push(row);
       }
       const allEvents = [...snapshot.events, ...newEvents];
       if (allEvents.length > MAX_EVENTS) throw new Error('Membership history exceeds the 4096-event evaluator bound.');
@@ -715,6 +734,85 @@ export class MembershipIndexedDbRepository {
       throw new Error('Stored membership event metadata does not match its canonical envelope.');
     }
     return { ...row, canonicalEnvelope: new Uint8Array(row.canonicalEnvelope) };
+  }
+
+  /** Enumerate accepted local admissions that have not received a durable peer ACK. */
+  public async listPendingAdmissionDeliveries(
+    workspaceId: string,
+    establishmentId: string,
+  ): Promise<MembershipEventRecord[]> {
+    validateScope(workspaceId, establishmentId);
+    const tx = await this.createTransaction(['membershipEvents'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'listPendingMembershipAdmissionDeliveries');
+    const rows = await awaitTransaction(completion, requestResult(
+      tx.objectStore('membershipEvents').getAll(range(workspaceId, establishmentId)),
+    )) as MembershipEventRecord[];
+    const pending = rows.filter((row) => row.eventKind === 2
+      && row.evaluationStatus === 'accepted'
+      && row.admissionDeliveryStatus !== 'acknowledged');
+    const verified: MembershipEventRecord[] = [];
+    for (const row of pending) {
+      if (row.workspaceId !== workspaceId || row.establishmentId !== establishmentId
+        || !/^[0-9a-f]{2,512}$/.test(row.admissionTargetDeviceId ?? '')
+        || (row.admissionTargetDeviceId!.length % 2) !== 0) {
+        throw new Error('Pending admission delivery row is missing a valid target device identity.');
+      }
+      const metadata = await this.inspectEnvelope(workspaceId, establishmentId, row.canonicalEnvelope);
+      if (metadata.kind !== 2 || toHex(metadata.eventId) !== row.eventId
+        || toHex(metadata.actorDeviceId) !== row.actorDeviceId) {
+        throw new Error('Pending admission delivery metadata does not match its canonical event.');
+      }
+      verified.push({ ...row, canonicalEnvelope: new Uint8Array(row.canonicalEnvelope) });
+    }
+    return verified;
+  }
+
+  /** Persist the exact peer ACK only after the complete admission history was accepted. */
+  public async markAdmissionDeliveryAcknowledged(
+    workspaceId: string,
+    establishmentId: string,
+    eventId: Uint8Array,
+    localDeviceId: Uint8Array,
+  ): Promise<void> {
+    validateScope(workspaceId, establishmentId);
+    if (eventId.length !== 32 || !localDeviceId.length || localDeviceId.length > 256) {
+      throw new Error('Invalid admission delivery acknowledgement identity.');
+    }
+    const tx = await this.createTransaction(['membershipEvents'], 'readwrite');
+    const completion = waitForTransactionCompletion(tx, 'acknowledgeMembershipAdmissionDelivery');
+    const store = tx.objectStore('membershipEvents');
+    const request = store.get([workspaceId, establishmentId, toHex(eventId)]);
+    let validationError: Error | undefined;
+    const abortWith = (error: Error) => {
+      if (validationError) return;
+      validationError = error;
+      try { tx.abort(); } catch {}
+    };
+    request.onsuccess = () => {
+      const row = request.result as MembershipEventRecord | undefined;
+      if (!row || row.workspaceId !== workspaceId || row.establishmentId !== establishmentId
+        || row.eventId !== toHex(eventId) || row.eventKind !== 2
+        || row.actorDeviceId !== toHex(localDeviceId)
+        || row.evaluationStatus !== 'accepted'
+        || !/^[0-9a-f]{2,512}$/.test(row.admissionTargetDeviceId ?? '')
+        || (row.admissionTargetDeviceId!.length % 2) !== 0) {
+        abortWith(new Error('Admission ACK does not match an accepted local AdmitDevice delivery record.'));
+        return;
+      }
+      if (row.admissionDeliveryStatus === 'acknowledged') return;
+      store.put({
+        ...row,
+        admissionDeliveryStatus: 'acknowledged',
+        admissionDeliveryAcknowledgedAt: new Date().toISOString(),
+      } satisfies MembershipEventRecord);
+    };
+    request.onerror = () => abortWith(request.error ?? new Error('Admission ACK record lookup failed.'));
+    try {
+      await completion;
+    } catch (error) {
+      if (validationError) throw validationError;
+      throw error;
+    }
   }
 
   public async listRegistry(workspaceId: string, establishmentId: string, limit = 256): Promise<MembershipRegistryRecord[]> {
