@@ -666,6 +666,10 @@ export class MembershipIndexedDbRepository {
       || snapshot.events.length !== manifest.eventIds.length) {
       throw new Error('Membership history no longer matches the accepted export manifest.');
     }
+    const actualIds = snapshot.events.map((row) => row.eventId).sort();
+    if (actualIds.some((id, index) => id !== manifest.eventIds[index])) {
+      throw new Error('Membership history manifest omits or substitutes canonical event IDs.');
+    }
     const rowsById = new Map(snapshot.events.map((row) => [row.eventId, row]));
     const page: MembershipEventRecord[] = [];
     for (const id of manifest.eventIds.slice(offset, offset + limit)) {
