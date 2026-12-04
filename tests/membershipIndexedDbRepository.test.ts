@@ -586,3 +586,164 @@ test('membership log and projection survive database close/reopen', async (t) =>
   assert.equal(rebuilt.acceptedEvents, 1);
   assert.equal((await reopened.repository.listRegistry(workspaceId, establishmentId)).length, 1);
 });
+
+test('joiner admission session and trusted Genesis anchor are created atomically and survive reopen', async (t) => {
+  const { db, repository, reopen } = await fixture();
+  t.after(() => db.close());
+  const event = eventId(201);
+  const inviter = encoder.encode('inviter-device');
+  const joining = encoder.encode('joining-device');
+  const targetKey = new Uint8Array(65).fill(11);
+  const expiresAtMs = Date.now() + 60_000;
+
+  const created = await repository.beginAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    inviterDeviceId: inviter, joiningDeviceId: joining,
+    ownerDeviceId, ownerPublicKey, targetPublicKey: targetKey,
+    expiresAtMs,
+  });
+  assert.equal(created.state, 'approved');
+  assert.equal(created.stateVersion, 1);
+  assert.equal(created.eventId, Array.from(event, (byte) => byte.toString(16).padStart(2, '0')).join(''));
+  assert.deepEqual(created.ownerPublicKey, ownerPublicKey);
+  assert.deepEqual(created.targetPublicKey, targetKey);
+  assert.deepEqual(created.importedEventIds, []);
+
+  const snapshot = await repository.getSnapshot(workspaceId, establishmentId);
+  assert.equal(snapshot.anchor.anchorSource, 'authenticated_admission');
+  assert.deepEqual(snapshot.anchor.ownerDeviceId, ownerDeviceId);
+  assert.equal(snapshot.evaluationState.revision, 0);
+
+  const reopened = await reopen();
+  t.after(() => reopened.db.close());
+  const restored = await reopened.repository.getAdmissionSession(workspaceId, establishmentId, event);
+  assert.equal(restored?.state, 'approved');
+  assert.equal(restored?.inviterDeviceId, Array.from(inviter, (byte) => byte.toString(16).padStart(2, '0')).join(''));
+});
+
+test('admission session retries are immutable and refuse to adopt an unrelated existing anchor', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  const input = {
+    workspaceId, establishmentId, eventId: eventId(202),
+    inviterDeviceId: encoder.encode('inviter-device'),
+    joiningDeviceId: encoder.encode('joining-device'),
+    ownerDeviceId, ownerPublicKey, targetPublicKey: new Uint8Array(65).fill(12),
+    expiresAtMs: Date.now() + 60_000,
+  };
+  const first = await repository.beginAdmissionSession(input);
+  const replay = await repository.beginAdmissionSession(input);
+  assert.equal(replay.stateVersion, first.stateVersion);
+  await assert.rejects(repository.beginAdmissionSession({
+    ...input, targetPublicKey: new Uint8Array(65).fill(13),
+  }), /does not match its immutable event/i);
+});
+
+test('admission session state transitions are compare-and-swap, durable and idempotent', async (t) => {
+  const { db, repository, reopen } = await fixture();
+  t.after(() => db.close());
+  const event = eventId(203);
+  await repository.beginAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    inviterDeviceId: encoder.encode('inviter-device'),
+    joiningDeviceId: encoder.encode('joining-device'),
+    ownerDeviceId, ownerPublicKey, targetPublicKey: new Uint8Array(65).fill(14),
+    expiresAtMs: Date.now() + 60_000,
+  });
+
+  const proofSent = await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'approved', nextState: 'proof_sent',
+  });
+  assert.equal(proofSent.stateVersion, 2);
+  const proofReplay = await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'approved', nextState: 'proof_sent',
+  });
+  assert.equal(proofReplay.stateVersion, 2);
+
+  await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'proof_sent', nextState: 'grant_received',
+  });
+  await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'grant_received', nextState: 'history_importing',
+  });
+  const importedId = Array.from(eventId(204), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const page = await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'history_importing', nextState: 'history_importing',
+    importedEventIds: [importedId],
+  });
+  assert.deepEqual(page.importedEventIds, [importedId]);
+  const duplicatePage = await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'history_importing', nextState: 'history_importing',
+    importedEventIds: [importedId],
+  });
+  assert.equal(duplicatePage.stateVersion, page.stateVersion);
+
+  const manifestIds = [toHexForTest(event), importedId].sort();
+  const verified = await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'history_importing', nextState: 'history_verified',
+    importedEventIds: [toHexForTest(event)],
+    manifest: { revision: 2, eventIds: manifestIds, frontierDigest: new Uint8Array(32).fill(9) },
+  });
+  assert.equal(verified.state, 'history_verified');
+  assert.deepEqual(verified.manifestEventIds, manifestIds);
+
+  await assert.rejects(repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'history_importing', nextState: 'history_verified',
+    manifest: { revision: 2, eventIds: [toHexForTest(event)], frontierDigest: new Uint8Array(32).fill(9) },
+  }), /invalid or stale/i);
+
+  const reopened = await reopen();
+  t.after(() => reopened.db.close());
+  const durable = await reopened.repository.getAdmissionSession(workspaceId, establishmentId, event);
+  assert.equal(durable?.state, 'history_verified');
+  assert.deepEqual(durable?.importedEventIds, manifestIds);
+
+  await reopened.repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'history_verified', nextState: 'ack_pending',
+  });
+  await reopened.repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'ack_pending', nextState: 'completed',
+  });
+  await assert.rejects(reopened.repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'ack_pending', nextState: 'history_importing',
+  }), /invalid or stale/i);
+});
+
+test('admission bootstrap refuses unanchored membership ledger data', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  const tx = db.transaction('membershipEvents', 'readwrite');
+  const completed = waitForTransactionCompletion(tx, 'seedUnanchoredAdmissionEvent');
+  tx.objectStore('membershipEvents').put({
+    workspaceId, establishmentId,
+    eventId: Array.from(eventId(205), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    actorDeviceId: Array.from(ownerDeviceId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    actorSequence: '00000000000000000001', previousActorEventId: null,
+    eventKind: 1, canonicalEnvelope: envelope(205), evaluationStatus: 'pending',
+    receivedFromPeer: 'untrusted-peer', receivedAt: new Date().toISOString(),
+  });
+  await completed;
+  await assert.rejects(repository.beginAdmissionSession({
+    workspaceId, establishmentId, eventId: eventId(206),
+    inviterDeviceId: encoder.encode('inviter-device'),
+    joiningDeviceId: encoder.encode('joining-device'),
+    ownerDeviceId, ownerPublicKey, targetPublicKey: new Uint8Array(65).fill(15),
+    expiresAtMs: Date.now() + 60_000,
+  }), /unanchored membership events exist/i);
+  await assert.rejects(repository.getSnapshot(workspaceId, establishmentId), /snapshot is incomplete/i);
+});
+
+function toHexForTest(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
