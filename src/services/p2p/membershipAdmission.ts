@@ -64,6 +64,7 @@ type AdmissionRepository = Pick<
   | 'listRegistry'
   | 'getMembershipHistoryManifest'
   | 'getMembershipHistoryPage'
+  | 'markAdmissionDeliveryAcknowledged'
 >;
 
 export interface MembershipAdmissionApproval {
@@ -657,6 +658,9 @@ export async function runMembershipAdmissionInviter(
     if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), result.eventId)) {
       throw new Error('Joiner did not acknowledge the exact committed admission event.');
     }
+    await input.repository.markAdmissionDeliveryAcknowledged(
+      input.workspaceId, input.establishmentId, result.eventId, input.localDeviceId,
+    );
   } catch (error) {
     throw new AdmissionGrantDeliveryPendingError(result.eventId, result.canonicalEnvelope, error);
   }
@@ -867,6 +871,7 @@ export async function retryMembershipAdmissionGrant(input: {
     | 'getAcceptedEvent'
     | 'getMembershipHistoryManifest'
     | 'getMembershipHistoryPage'
+    | 'markAdmissionDeliveryAcknowledged'
   >;
   workspaceId: string;
   establishmentId: string;
@@ -952,6 +957,9 @@ export async function retryMembershipAdmissionGrant(input: {
     if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), input.eventId)) {
       throw new Error('Joiner did not acknowledge the retried admission event.');
     }
+    await input.repository.markAdmissionDeliveryAcknowledged(
+      input.workspaceId, input.establishmentId, input.eventId, input.localDeviceId,
+    );
   } catch (error) {
     throw new AdmissionGrantDeliveryPendingError(input.eventId, canonicalEnvelope, error);
   }
