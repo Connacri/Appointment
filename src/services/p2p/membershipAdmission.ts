@@ -20,7 +20,6 @@ import type {
   MembershipEventMetadataWire,
 } from './membershipWasmCodec';
 import type {
-  MembershipApplyReport,
   MembershipIndexedDbRepository,
   MembershipRegistryRecord,
 } from './membershipIndexedDbRepository';
@@ -99,8 +98,13 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function fromBase64(value: string, label: string, maxBytes = MAX_WIRE_BYTES): Uint8Array {
-  if (!value || value.length > Math.ceil(maxBytes / 3) * 4 + 4) {
+function fromBase64(
+  value: string,
+  label: string,
+  maxBytes = MAX_WIRE_BYTES,
+  allowEmpty = false,
+): Uint8Array {
+  if ((!value && !allowEmpty) || value.length > Math.ceil(maxBytes / 3) * 4 + 4) {
     throw new Error(`Admission ${label} exceeds its size limit.`);
   }
   let binary: string;
