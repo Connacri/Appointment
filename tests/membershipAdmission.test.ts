@@ -482,7 +482,7 @@ test('admission resume proof is domain-separated, transcript-bound and cryptogra
     getPublicKey: async () => publicKey,
     sign: async (bytes) => {
       const raw = new Uint8Array(await globalThis.crypto.subtle.sign(
-        { name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, bytes,
+        { name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, new Uint8Array(bytes).buffer,
       ));
       let s = 0n;
       for (let i = 32; i < 64; i += 1) s = (s << 8n) | BigInt(raw[i]);
