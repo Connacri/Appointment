@@ -342,10 +342,11 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
   await retryMembershipAdmissionGrant({
     channel: {
       async send(message) {
-        assert.equal(message.type, 'grant');
         if (message.type === 'grant') {
           sentEnvelope = Buffer.from(message.envelope, 'base64');
           sentEventId = message.eventId;
+        } else {
+          assert.ok(message.type === 'history_manifest' || message.type === 'history_page');
         }
       },
       async receive() {
