@@ -2,7 +2,9 @@
 
 > **Canonical continuity record for every human, LLM, IDE agent and coding session.**
 > Read this file at the start of every Appointment session, then verify it against the current `main` branch before acting.
-> Last reviewed: 2026-12-03. Repository: `Connacri/Appointment`. Default branch: `main`.
+> Last reviewed: 2026-12-04. Repository: `Connacri/Appointment`. Default branch: `main`.
+>
+> **Current status register:** [docs/STATUS_2026-12-04.md](STATUS_2026-12-04.md). This is the authoritative current snapshot for HEAD `b8029a8660ada5f061f3b137f91f19cd3489c83d`. Sections below preserve earlier audit notes and must be read as historical unless reconfirmed against current source.
 
 ## 1. Current verified repository snapshot
 
