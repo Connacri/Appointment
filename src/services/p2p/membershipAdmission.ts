@@ -281,7 +281,7 @@ function decodeDraft(value: unknown): MembershipEventDraftBuildWire {
     issuedAtMs: parseDecimal(item.issuedAtMs, 'issued-at timestamp'),
     reason: fromBase64(String(item.reason), 'event reason', 512),
   };
-  if (draft.previousActorEventId.length !== 32 || draft.targetPublicKey.length !== 65
+  if (draft.previousActorEventId?.length !== 32 || draft.targetPublicKey?.length !== 65
     || draft.pakeTranscriptHash?.length !== 32) {
     throw new Error('Admission draft contains an invalid fixed-width field.');
   }
