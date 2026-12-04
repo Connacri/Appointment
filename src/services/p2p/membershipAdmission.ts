@@ -22,8 +22,6 @@ import type {
   MembershipEventMetadataWire,
 } from './membershipWasmCodec';
 import type {
-  MembershipAdmissionSessionRecord,
-  MembershipAdmissionSessionState,
   MembershipIndexedDbRepository,
   MembershipRegistryRecord,
 } from './membershipIndexedDbRepository';
