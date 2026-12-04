@@ -100,7 +100,11 @@ function channelPair(): [MembershipAdmissionChannel, MembershipAdmissionChannel]
 
 function snapshot() {
   return {
-    anchor: { workspaceId, establishmentId },
+    anchor: {
+      workspaceId, establishmentId,
+      ownerDeviceId: ownerId,
+      ownerPublicKey: ownerKey,
+    },
     evaluationState: {
       workspaceId, establishmentId, revision: 1, frontierDigest: new Uint8Array(32),
       recoveryPublicKey: null, causalFrontier: [], evaluatedAt: new Date(10_000).toISOString(),
@@ -114,11 +118,14 @@ test('admission offer codec round-trips the exact draft and rejects non-canonica
     eventId,
     proofChallenge: new Uint8Array(88).fill(9),
     expiresAtMs: 20_000,
+    anchor: { ownerDeviceId: ownerId, ownerPublicKey: ownerKey },
     draft: value,
   };
   const encoded = encodeMembershipAdmissionOffer(offer);
   const decoded = decodeMembershipAdmissionOffer(encoded);
   assert.deepEqual(decoded.eventId, eventId);
+  assert.deepEqual(decoded.anchor.ownerDeviceId, ownerId);
+  assert.deepEqual(decoded.anchor.ownerPublicKey, ownerKey);
   assert.deepEqual(decoded.draft.targetPublicKey, joiningKey);
   assert.equal(decoded.draft.actorSequence, 2n);
   const emptyReason = draft();
@@ -139,18 +146,43 @@ test('inviter commits admission before grant; joiner persists the exact envelope
   let persistedEnvelope: Uint8Array | undefined;
   const inviterRepository = {
     getSnapshot: async () => snapshot(),
+    getMembershipHistoryManifest: async () => ({
+      revision: 2,
+      frontierDigest: new Uint8Array(32).fill(9),
+      eventIds: [Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join('')],
+    }),
+    getMembershipHistoryPage: async () => [{
+      workspaceId, establishmentId,
+      eventId: Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      actorDeviceId: Array.from(ownerId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+      actorSequence: '00000000000000000002',
+      previousActorEventId: null,
+      eventKind: 2,
+      canonicalEnvelope: envelope,
+      evaluationStatus: 'accepted' as const,
+      receivedFromPeer: null,
+      receivedAt: new Date(10_000).toISOString(),
+    }],
     appendLocalEvent: async (_workspace: string, _establishment: string, _actor: Uint8Array, value: Uint8Array) => {
       timeline.push('commit');
       persistedEnvelope = value;
       return { appendedEvents: 1, acceptedEvents: 1, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0 };
     },
   } as unknown as RunMembershipAdmissionInviterInput['repository'];
+  let joinerCursor = 0;
   const joinerRepository = {
     getSnapshot: async () => snapshot(),
-    getPeerCursor: async () => 0,
-    applyInboundBatch: async (batch: { canonicalEnvelopes: readonly Uint8Array[] }) => {
+    storeTrustedAnchor: async () => { timeline.push('anchor-pin'); },
+    getMembershipHistoryManifest: async () => ({
+      revision: 3,
+      frontierDigest: new Uint8Array(32).fill(9),
+      eventIds: [Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join('')],
+    }),
+    getPeerCursor: async () => joinerCursor,
+    applyInboundBatch: async (batch: { canonicalEnvelopes: readonly Uint8Array[]; nextCursor: number }) => {
       timeline.push('joiner-persist');
       assert.deepEqual(batch.canonicalEnvelopes[0], envelope);
+      joinerCursor = batch.nextCursor;
       return { appendedEvents: 1, acceptedEvents: 1, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0 };
     },
     listRegistry: async () => [{
@@ -219,6 +251,7 @@ test('inviter commits admission before grant; joiner persists the exact envelope
   assert.equal(joinerResult.status, 'accepted');
   assert.deepEqual(persistedEnvelope, envelope);
   assert.ok(timeline.indexOf('commit') < timeline.indexOf('grant-send'));
+  assert.ok(timeline.indexOf('anchor-pin') < timeline.indexOf('joiner-persist'));
   assert.ok(timeline.indexOf('joiner-persist') < timeline.indexOf('ack-send'));
 });
 
