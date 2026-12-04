@@ -1465,7 +1465,8 @@ mod repository_tests {
     fn pending_admission(owner: &SigningKey, genesis_wire: &[u8]) -> Vec<u8> {
         let genesis_event = MembershipEvent::decode(genesis_wire).unwrap();
         let owner_public = public_key(owner);
-        let target_public = public_key(&key(33));
+        let target_signer = key(33);
+        let target_public = public_key(&target_signer);
         let administrators = [TrustedMembershipKey {
             device_id: b"owner-device".to_vec(),
             public_key: owner_public,
@@ -1498,6 +1499,11 @@ mod repository_tests {
             reason: b"pending dependency fixture".to_vec(),
         };
         let event = MembershipEvent::from_draft(draft).unwrap();
+        let target_proof: p256::ecdsa::Signature =
+            target_signer.sign(&event.admission_proof_bytes().unwrap());
+        let event = event
+            .with_signature(b"joining-device".to_vec(), target_proof.to_bytes().into())
+            .unwrap();
         let signature: p256::ecdsa::Signature = owner.sign(&event.signing_bytes().unwrap());
         event
             .with_signature(b"owner-device".to_vec(), signature.to_bytes().into())
