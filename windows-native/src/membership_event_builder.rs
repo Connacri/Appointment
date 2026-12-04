@@ -11,6 +11,52 @@ use appointment_pake_core::{
 
 use crate::membership_keys::{get_membership_public_key, sign_membership_bytes};
 
+/// Sign the PAKE-bound target-key proof for an admission draft with the joining
+/// device's non-exportable Windows CNG key. The administrator set is hashed here
+/// exactly as it is in build_local_membership_event, so both peers derive the
+/// same event ID and challenge before the inviter signs the admission event.
+pub fn sign_local_admission_proof(
+    draft: &mut MembershipEventDraft,
+    administrator_keys: &[TrustedMembershipKey],
+    joining_device_key_id: &str,
+) -> Result<[u8; 64], String> {
+    if draft.kind != MembershipEventKind::AdmitDevice
+        || joining_device_key_id.is_empty()
+        || draft.target_device_id.as_slice() != joining_device_key_id.as_bytes()
+        || draft.pake_transcript_hash.is_none()
+    {
+        return Err("Admission proof requires the exact target device, AdmitDevice kind and PAKE transcript.".into());
+    }
+
+    let workspace_id = std::str::from_utf8(&draft.workspace_id)
+        .map_err(|_| "Membership workspace ID must be UTF-8 for the Windows CNG key scope.")?
+        .to_owned();
+    let establishment_id = std::str::from_utf8(&draft.establishment_id)
+        .map_err(|_| "Membership establishment ID must be UTF-8 for the Windows CNG key scope.")?
+        .to_owned();
+    let expected_target_key = draft.target_public_key.ok_or_else(|| {
+        "Admission draft is missing the joining device's P-256 public key.".to_string()
+    })?;
+    let actual_target_key =
+        get_membership_public_key(&workspace_id, &establishment_id, joining_device_key_id)?;
+    if actual_target_key != expected_target_key {
+        return Err("Joining device CNG key does not match the admission target public key.".into());
+    }
+
+    draft.admin_set_digest =
+        membership_admin_set_digest(administrator_keys).map_err(|error| format!("{error:?}"))?;
+    let event = MembershipEvent::from_draft(draft.clone()).map_err(|error| format!("{error:?}"))?;
+    let challenge = event
+        .admission_proof_bytes()
+        .map_err(|error| format!("{error:?}"))?;
+    sign_membership_bytes(
+        &workspace_id,
+        &establishment_id,
+        joining_device_key_id,
+        &challenge,
+    )
+}
+
 /// Build and sign one canonical membership event with the local Windows CNG identity.
 ///
 /// `local_device_key_id` must map to `draft.actor_device_id` and to a key already
