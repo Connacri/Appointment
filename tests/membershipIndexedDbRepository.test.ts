@@ -66,6 +66,9 @@ async function openDatabase(existingName?: string): Promise<IDBDatabase> {
       });
       equivocations.createIndex('workspaceEvent',
         ['workspaceId', 'establishmentId', 'eventId'], { unique: false });
+      db.createObjectStore('membershipAdmissionSessions', {
+        keyPath: ['workspaceId', 'establishmentId', 'eventId'],
+      });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
