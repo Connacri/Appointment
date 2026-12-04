@@ -1195,6 +1195,7 @@ export async function runMembershipAdmissionResumeInviter(input: {
     | 'getMembershipHistoryManifest'
     | 'getMembershipHistoryPage'
     | 'markAdmissionDeliveryAcknowledged'
+    | 'listRegistry'
   >;
   workspaceId: string;
   establishmentId: string;
@@ -1296,6 +1297,22 @@ function fromHex(value: string, label: string): Uint8Array {
   return Uint8Array.from(value.match(/.{2}/g) ?? [], (part) => Number.parseInt(part, 16));
 }
 
+async function assertAdmissionTargetStillActive(input: {
+  repository: Pick<MembershipIndexedDbRepository, 'listRegistry'>;
+  workspaceId: string;
+  establishmentId: string;
+  joiningDeviceId: Uint8Array;
+  eventId: Uint8Array;
+}): Promise<void> {
+  const targetId = toHex(input.joiningDeviceId);
+  const admissionEventId = toHex(input.eventId);
+  const registry = await input.repository.listRegistry(input.workspaceId, input.establishmentId, 4096);
+  const target = registry.find((row) => row.deviceId === targetId);
+  if (!target || target.status !== 'active' || target.admissionEventId !== admissionEventId) {
+    throw new Error('Refusing admission grant delivery: target device is not active under this exact admission event.');
+  }
+}
+
 /**
  * Discover durable unacknowledged AdmitDevice rows and retry them when the target
  * peer is reachable. connectAuthenticatedPeer MUST finish PAKE/Noise and bind
@@ -1309,6 +1326,7 @@ export async function retryPendingMembershipAdmissionGrants(input: {
     | 'getMembershipHistoryManifest'
     | 'getMembershipHistoryPage'
     | 'markAdmissionDeliveryAcknowledged'
+    | 'listRegistry'
   >;
   workspaceId: string;
   establishmentId: string;
@@ -1341,6 +1359,10 @@ export async function retryPendingMembershipAdmissionGrants(input: {
     const eventId = fromHex(delivery.eventId, 'pending event ID');
     const joiningDeviceId = fromHex(delivery.admissionTargetDeviceId ?? '', 'pending target device ID');
     try {
+      await assertAdmissionTargetStillActive({
+        repository: input.repository, workspaceId: input.workspaceId,
+        establishmentId: input.establishmentId, joiningDeviceId, eventId,
+      });
       const channel = await input.connectAuthenticatedPeer({ joiningDeviceId, eventId });
       await retryMembershipAdmissionGrant({
         channel,
@@ -1397,6 +1419,11 @@ export async function retryMembershipAdmissionGrant(input: {
     || stored.admissionTargetDeviceId !== toHex(input.joiningDeviceId)) {
     throw new Error('Retry grant requires the exact accepted local AdmitDevice event in the durable ledger.');
   }
+  await assertAdmissionTargetStillActive({
+    repository: input.repository, workspaceId: input.workspaceId,
+    establishmentId: input.establishmentId, joiningDeviceId: input.joiningDeviceId,
+    eventId: input.eventId,
+  });
   const canonicalEnvelope = stored.canonicalEnvelope;
   const inspect = input.builderRuntime?.inspect ?? inspectCanonicalMembershipEventWithWasm;
   const metadata = await inspect(canonicalEnvelope);
