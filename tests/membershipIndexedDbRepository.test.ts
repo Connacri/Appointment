@@ -195,6 +195,56 @@ test('trusted Genesis, owner projection and evaluation state commit atomically',
   assert.equal(await repository.countEvents(workspaceId, establishmentId), 1);
 });
 
+test('membership history export is bounded, deterministic and invalidated by a ledger revision change', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+
+  await repository.provisionTrustedGenesis(
+    workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, envelope(51),
+  );
+  await repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(52, 0, 2, 51),
+  );
+
+  const manifest = await repository.getMembershipHistoryManifest(workspaceId, establishmentId);
+  assert.equal(manifest.revision, 2);
+  assert.deepEqual(manifest.eventIds, [
+    Array.from(eventId(51), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    Array.from(eventId(52), (byte) => byte.toString(16).padStart(2, '0')).join(''),
+  ].sort());
+
+  const firstPage = await repository.getMembershipHistoryPage(
+    workspaceId, establishmentId, manifest, 0, 1,
+  );
+  assert.equal(firstPage.length, 1);
+  assert.deepEqual(firstPage[0].canonicalEnvelope, envelope(51));
+  const secondPage = await repository.getMembershipHistoryPage(
+    workspaceId, establishmentId, manifest, 1, 1,
+  );
+  assert.equal(secondPage.length, 1);
+  assert.deepEqual(secondPage[0].canonicalEnvelope, envelope(52));
+
+  await repository.appendLocalEvent(
+    workspaceId, establishmentId, ownerDeviceId, envelope(53, 0, 3, 52),
+  );
+  await assert.rejects(
+    repository.getMembershipHistoryPage(workspaceId, establishmentId, manifest, 0, 1),
+    /changed during export/i,
+  );
+});
+
+test('authenticated admission is an explicit trusted-anchor provenance', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+
+  await repository.storeTrustedAnchor(
+    workspaceId, establishmentId, ownerDeviceId, ownerPublicKey, 'authenticated_admission',
+  );
+  const snapshot = await repository.getSnapshot(workspaceId, establishmentId);
+  assert.equal(snapshot.anchor.anchorSource, 'authenticated_admission');
+  assert.equal(snapshot.evaluationState.revision, 0);
+});
+
 test('rejected Genesis leaves no trusted anchor or partial membership state', async (t) => {
   const { db, repository } = await fixture();
   t.after(() => db.close());
