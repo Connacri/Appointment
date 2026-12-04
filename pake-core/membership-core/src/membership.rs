@@ -808,10 +808,6 @@ impl MembershipEvent {
             || !signatures
                 .iter()
                 .any(|signature| signature.signer_device_id == event.draft.actor_device_id)
-            || (event.draft.kind == MembershipEventKind::AdmitDevice
-                && !signatures
-                    .iter()
-                    .any(|signature| signature.signer_device_id == event.draft.target_device_id))
         {
             return Err(MembershipError::InvalidSignatureSet);
         }
