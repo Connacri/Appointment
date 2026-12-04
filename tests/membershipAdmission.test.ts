@@ -172,9 +172,19 @@ test('inviter commits admission before grant; joiner persists the exact envelope
     markAdmissionDeliveryAcknowledged: async () => { timeline.push('delivery-ack'); },
   } as unknown as RunMembershipAdmissionInviterInput['repository'];
   let joinerCursor = 0;
+  let admissionState = 'approved';
   const joinerRepository = {
     getSnapshot: async () => snapshot(),
-    storeTrustedAnchor: async () => { timeline.push('anchor-pin'); },
+    beginAdmissionSession: async () => {
+      timeline.push('anchor-pin');
+      return { state: 'approved', stateVersion: 1 };
+    },
+    getAdmissionSession: async () => ({ state: admissionState }),
+    transitionAdmissionSession: async (transition: { nextState: string }) => {
+      admissionState = transition.nextState;
+      timeline.push('session-' + transition.nextState);
+      return { state: admissionState };
+    },
     getMembershipHistoryManifest: async () => ({
       revision: 3,
       frontierDigest: new Uint8Array(32).fill(9),
