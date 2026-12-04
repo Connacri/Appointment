@@ -121,6 +121,13 @@ test('admission offer codec round-trips the exact draft and rejects non-canonica
   assert.deepEqual(decoded.eventId, eventId);
   assert.deepEqual(decoded.draft.targetPublicKey, joiningKey);
   assert.equal(decoded.draft.actorSequence, 2n);
+  const emptyReason = draft();
+  emptyReason.reason = new Uint8Array(0);
+  const emptyReasonRoundTrip = decodeMembershipAdmissionOffer(encodeMembershipAdmissionOffer({
+    ...offer,
+    draft: emptyReason,
+  }));
+  assert.equal(emptyReasonRoundTrip.draft.reason.length, 0);
   const altered = new Uint8Array(encoded);
   altered[altered.length - 1] ^= 1;
   assert.throws(() => decodeMembershipAdmissionOffer(altered));
