@@ -11,6 +11,12 @@ import {
   type RunMembershipAdmissionInviterInput,
   type RunMembershipAdmissionJoinerInput,
 } from '../src/services/p2p/membershipAdmission';
+import {
+  encodeAdmissionProofChallenge,
+  encodeAdmissionResumeProofChallenge,
+  signAdmissionResumeProof,
+  verifyAdmissionResumeProof,
+} from '../src/services/p2p/membershipEventBuilder';
 import type {
   MembershipEventBuilderRuntime,
   MembershipSigningIdentity,
@@ -459,4 +465,42 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
   assert.equal(appended, true);
   assert.deepEqual(new Uint8Array(sentEnvelope ?? []), envelope);
   assert.equal(sentEventId, Buffer.from(eventId).toString('base64'));
+});
+
+
+test('admission resume proof is domain-separated, transcript-bound and cryptographically verified', async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'],
+  );
+  const publicKey = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', keyPair.publicKey));
+  const order = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551');
+  const halfOrder = order / 2n;
+  const signingIdentity: MembershipSigningIdentity = {
+    getPublicKey: async () => publicKey,
+    sign: async (bytes) => {
+      const raw = new Uint8Array(await globalThis.crypto.subtle.sign(
+        { name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, bytes,
+      ));
+      let s = 0n;
+      for (let i = 32; i < 64; i += 1) s = (s << 8n) | BigInt(raw[i]);
+      if (s > halfOrder) {
+        s = order - s;
+        for (let i = 63; i >= 32; i -= 1) {
+          raw[i] = Number(s & 0xffn);
+          s >>= 8n;
+        }
+      }
+      return raw;
+    },
+  };
+  const resumeChallenge = encodeAdmissionResumeProofChallenge(eventId, transcriptHash);
+  const initialChallenge = encodeAdmissionProofChallenge(eventId, transcriptHash);
+  assert.notDeepEqual(resumeChallenge, initialChallenge);
+  const signature = await signAdmissionResumeProof(eventId, transcriptHash, signingIdentity);
+  assert.equal(await verifyAdmissionResumeProof(publicKey, eventId, transcriptHash, signature), true);
+  assert.equal(await verifyAdmissionResumeProof(publicKey, eventId, new Uint8Array(32).fill(99), signature), false);
+  assert.equal(await verifyAdmissionResumeProof(publicKey, new Uint8Array(32).fill(98), transcriptHash, signature), false);
+  const altered = new Uint8Array(signature);
+  altered[0] ^= 1;
+  assert.equal(await verifyAdmissionResumeProof(publicKey, eventId, transcriptHash, altered), false);
 });
