@@ -942,6 +942,341 @@ export async function runMembershipAdmissionJoiner(
   return { status: 'accepted', eventId: offer.eventId };
 }
 
+
+export interface RunMembershipAdmissionResumeJoinerInput {
+  /** Must already be authenticated and bound to inviterDeviceId by PAKE/Noise. */
+  channel: MembershipAdmissionChannel;
+  repository: Pick<MembershipIndexedDbRepository,
+    | 'getAdmissionSession'
+    | 'transitionAdmissionSession'
+    | 'getPeerCursor'
+    | 'applyInboundBatch'
+    | 'getMembershipHistoryManifest'
+    | 'listRegistry'
+  >;
+  workspaceId: string;
+  establishmentId: string;
+  eventId: Uint8Array;
+  localDeviceId: Uint8Array;
+  inviterDeviceId: Uint8Array;
+  transcriptHash: Uint8Array;
+  identity: MembershipSigningIdentity;
+  now?: () => number;
+  builderRuntime?: MembershipEventBuilderRuntime;
+}
+
+/**
+ * Resume a persisted joiner admission over a NEW authenticated PAKE/Noise
+ * session. The proof is freshly signed over this session's transcript; no old
+ * proof, PAKE scalar, Noise secret or session key is read from storage.
+ */
+export async function resumeMembershipAdmissionJoiner(
+  input: RunMembershipAdmissionResumeJoinerInput,
+): Promise<{ status: 'accepted' | 'cancelled'; eventId?: Uint8Array }> {
+  const now = input.now ?? Date.now;
+  if (input.eventId.length !== 32 || input.transcriptHash.length !== 32
+    || !input.localDeviceId.length || !input.inviterDeviceId.length) {
+    throw new Error('Admission resume requires exact device/event identities and a 32-byte PAKE transcript.');
+  }
+  let session = await input.repository.getAdmissionSession(
+    input.workspaceId, input.establishmentId, input.eventId,
+  );
+  if (!session) throw new Error('No durable admission session exists for this exact establishment and event.');
+  const eventIdHex = toHex(input.eventId);
+  if (session.eventId !== eventIdHex
+    || session.inviterDeviceId !== toHex(input.inviterDeviceId)
+    || session.joiningDeviceId !== toHex(input.localDeviceId)) {
+    throw new Error('Admission resume identities do not match the persisted session.');
+  }
+  if (session.state === 'completed') return { status: 'accepted', eventId: input.eventId };
+  if (session.state === 'cancelled' || session.state === 'expired' || session.state === 'revoked') {
+    throw new Error('Admission session is terminal and cannot be resumed.');
+  }
+  if (now() >= session.expiresAtMs) {
+    await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: session.state, nextState: 'expired', nowMs: now(),
+    });
+    throw new Error('Admission session expired; a new explicit approval is required.');
+  }
+  const localPublicKey = await input.identity.getPublicKey();
+  if (!equalBytes(localPublicKey, session.targetPublicKey)) {
+    throw new Error('Local Keystore identity does not match the persisted admission target key.');
+  }
+  const signature = await signAdmissionResumeProof(input.eventId, input.transcriptHash, input.identity);
+  if (session.state === 'approved') {
+    session = await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: 'approved', nextState: 'proof_sent', nowMs: now(),
+    });
+  }
+  await input.channel.send({
+    version: 2, type: 'resume_proof',
+    eventId: toBase64(input.eventId), signature: toBase64(signature),
+  });
+
+  const grant = await input.channel.receive();
+  if (grant.type === 'decline') {
+    await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: session.state, nextState: 'cancelled', nowMs: now(),
+    });
+    return { status: 'cancelled' };
+  }
+  if (grant.type !== 'grant'
+    || !equalBytes(fromBase64(grant.eventId, 'resume grant event ID', 32), input.eventId)) {
+    throw new Error('Admission resume expected the exact previously accepted grant.');
+  }
+  const envelope = fromBase64(grant.envelope, 'resume grant envelope', MAX_EVENT_BYTES);
+  const inspect = input.builderRuntime?.inspect ?? inspectCanonicalMembershipEventWithWasm;
+  const metadata = await inspect(envelope);
+  if (!equalBytes(metadata.eventId, input.eventId)
+    || metadata.kind !== 2
+    || !equalBytes(metadata.workspaceId, encoder.encode(input.workspaceId))
+    || !equalBytes(metadata.establishmentId, encoder.encode(input.establishmentId))
+    || !equalBytes(metadata.actorDeviceId, input.inviterDeviceId)) {
+    throw new Error('Resumed grant is not the exact AdmitDevice event for this authenticated inviter and scope.');
+  }
+  const admissionPeerId = 'admission:' + eventIdHex + ':' + toHex(input.inviterDeviceId);
+  let cursor = await input.repository.getPeerCursor(
+    input.workspaceId, input.establishmentId, admissionPeerId,
+  );
+  if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor >= Number.MAX_SAFE_INTEGER) {
+    throw new Error('Admission resume cursor is outside safe integer bounds.');
+  }
+  const grantReport = await input.repository.applyInboundBatch({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    peerId: admissionPeerId, expectedCursor: cursor, nextCursor: cursor + 1,
+    canonicalEnvelopes: [envelope],
+  });
+  if (grantReport.disputedEvents || grantReport.rejectedEvents) {
+    throw new Error('Resumed admission grant conflicts with the trusted membership history.');
+  }
+  if (session.state === 'proof_sent') {
+    session = await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: 'proof_sent', nextState: 'grant_received',
+      importedEventIds: [eventIdHex], nowMs: now(),
+    });
+  }
+  if (session.state === 'grant_received') {
+    session = await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: 'grant_received', nextState: 'history_importing', nowMs: now(),
+    });
+  }
+
+  const manifestMessage = await input.channel.receive();
+  if (manifestMessage.type !== 'history_manifest') {
+    throw new Error('Admission resume expected the inviter history manifest.');
+  }
+  const expectedDigest = fromBase64(manifestMessage.frontierDigest, 'resume frontier digest', 32);
+  if (manifestMessage.eventCount < 1 || manifestMessage.eventCount > 4096
+    || manifestMessage.revision < 1 || expectedDigest.length !== 32) {
+    throw new Error('Resumed membership history manifest is outside protocol bounds.');
+  }
+  const receivedIds = new Set<string>();
+  let receivedCount = 0;
+  let expectedPageIndex = 0;
+  while (receivedCount < manifestMessage.eventCount) {
+    const pageMessage = await input.channel.receive();
+    if (pageMessage.type !== 'history_page' || pageMessage.pageIndex !== expectedPageIndex
+      || pageMessage.events.length < 1
+      || receivedCount + pageMessage.events.length > manifestMessage.eventCount) {
+      throw new Error('Resumed history page sequence or event count is invalid.');
+    }
+    const pageEnvelopes: Uint8Array[] = [];
+    const pageIds: string[] = [];
+    for (const entry of pageMessage.events) {
+      const pageEventId = fromBase64(entry.eventId, 'resume history event ID', 32);
+      const pageEnvelope = fromBase64(entry.envelope, 'resume history envelope', MAX_EVENT_BYTES);
+      const pageMetadata = await inspect(pageEnvelope);
+      const id = toHex(pageEventId);
+      if (receivedIds.has(id) || !equalBytes(pageMetadata.eventId, pageEventId)
+        || !equalBytes(pageMetadata.workspaceId, encoder.encode(input.workspaceId))
+        || !equalBytes(pageMetadata.establishmentId, encoder.encode(input.establishmentId))) {
+        throw new Error('Resumed history contains duplicate or mismatched canonical events.');
+      }
+      receivedIds.add(id);
+      pageIds.push(id);
+      pageEnvelopes.push(pageEnvelope);
+    }
+    cursor = await input.repository.getPeerCursor(
+      input.workspaceId, input.establishmentId, admissionPeerId,
+    );
+    if (cursor >= Number.MAX_SAFE_INTEGER) throw new Error('Admission resume cursor exhausted.');
+    const report = await input.repository.applyInboundBatch({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      peerId: admissionPeerId, expectedCursor: cursor, nextCursor: cursor + 1,
+      canonicalEnvelopes: pageEnvelopes,
+    });
+    if (report.disputedEvents || report.rejectedEvents) {
+      throw new Error('Resumed membership history contains disputed or rejected events.');
+    }
+    if (session.state === 'history_importing') {
+      session = await input.repository.transitionAdmissionSession({
+        workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+        eventId: input.eventId, expectedState: 'history_importing', nextState: 'history_importing',
+        importedEventIds: pageIds, nowMs: now(),
+      });
+    }
+    receivedCount += pageEnvelopes.length;
+    expectedPageIndex += 1;
+  }
+  if (!receivedIds.has(eventIdHex)) {
+    throw new Error('Resumed membership history omits the exact admission event.');
+  }
+  const localManifest = await input.repository.getMembershipHistoryManifest(
+    input.workspaceId, input.establishmentId,
+  );
+  const receivedEventIds = [...receivedIds].sort();
+  if (localManifest.eventIds.length !== manifestMessage.eventCount
+    || localManifest.eventIds.some((id, index) => id !== receivedEventIds[index])
+    || !equalBytes(localManifest.frontierDigest, expectedDigest)) {
+    throw new Error('Resumed membership history does not match the complete event set and frontier digest.');
+  }
+  const registry = await input.repository.listRegistry(input.workspaceId, input.establishmentId, 4096);
+  const admitted = registry.find((row) => row.deviceId === toHex(input.localDeviceId));
+  if (!admitted || admitted.status !== 'active' || admitted.admissionEventId !== eventIdHex
+    || !equalBytes(admitted.publicKey, localPublicKey)) {
+    throw new Error('Resumed local registry does not authorize this exact active device admission.');
+  }
+  if (session.state === 'history_importing') {
+    session = await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: 'history_importing', nextState: 'history_verified',
+      manifest: { revision: manifestMessage.revision, eventIds: receivedEventIds, frontierDigest: expectedDigest },
+      nowMs: now(),
+    });
+  } else if (session.state === 'history_verified' || session.state === 'ack_pending') {
+    session = await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: session.state, nextState: session.state,
+      manifest: { revision: manifestMessage.revision, eventIds: receivedEventIds, frontierDigest: expectedDigest },
+      nowMs: now(),
+    });
+  }
+  if (session.state === 'history_verified') {
+    session = await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: input.eventId, expectedState: 'history_verified', nextState: 'ack_pending', nowMs: now(),
+    });
+  }
+  if (session.state !== 'ack_pending') {
+    throw new Error('Admission resume reached an invalid durable checkpoint before ACK.');
+  }
+  await input.channel.send({ version: 2, type: 'ack', eventId: toBase64(input.eventId) });
+  await input.repository.transitionAdmissionSession({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    eventId: input.eventId, expectedState: 'ack_pending', nextState: 'completed', nowMs: now(),
+  });
+  return { status: 'accepted', eventId: input.eventId };
+}
+
+/**
+ * Inviter-side resume. The caller must supply a channel already authenticated
+ * to the exact joiningDeviceId with a fresh PAKE/Noise transcript.
+ */
+export async function runMembershipAdmissionResumeInviter(input: {
+  channel: MembershipAdmissionChannel;
+  repository: Pick<MembershipIndexedDbRepository,
+    | 'getAcceptedEvent'
+    | 'listRegistry'
+    | 'getMembershipHistoryManifest'
+    | 'getMembershipHistoryPage'
+    | 'markAdmissionDeliveryAcknowledged'
+  >;
+  workspaceId: string;
+  establishmentId: string;
+  localDeviceId: Uint8Array;
+  joiningDeviceId: Uint8Array;
+  eventId: Uint8Array;
+  transcriptHash: Uint8Array;
+  now?: () => number;
+}): Promise<{ status: 'accepted'; eventId: Uint8Array }> {
+  const now = input.now ?? Date.now;
+  if (input.eventId.length !== 32 || input.transcriptHash.length !== 32
+    || !input.localDeviceId.length || !input.joiningDeviceId.length) {
+    throw new Error('Inviter resume requires exact identities, event ID and a 32-byte PAKE transcript.');
+  }
+  const eventIdHex = toHex(input.eventId);
+  const joiningDeviceHex = toHex(input.joiningDeviceId);
+  const assertTargetStillActive = async (): Promise<MembershipRegistryRecord> => {
+    const registry = await input.repository.listRegistry(input.workspaceId, input.establishmentId, 4096);
+    const target = registry.find((row) => row.deviceId === joiningDeviceHex);
+    if (!target || target.status !== 'active' || target.admissionEventId !== eventIdHex) {
+      throw new Error('Refusing admission resume: target is not active under this exact admission event.');
+    }
+    return target;
+  };
+  const accepted = await input.repository.getAcceptedEvent(
+    input.workspaceId, input.establishmentId, input.eventId,
+  );
+  if (!accepted || accepted.evaluationStatus !== 'accepted' || accepted.eventKind !== 2
+    || accepted.admissionTargetDeviceId !== joiningDeviceHex) {
+    throw new Error('Admission resume event is not the exact accepted local AdmitDevice delivery.');
+  }
+  const proof = await input.channel.receive();
+  if (proof.type !== 'resume_proof'
+    || !equalBytes(fromBase64(proof.eventId, 'resume proof event ID', 32), input.eventId)) {
+    throw new Error('Inviter expected a fresh resume proof for the exact admission event.');
+  }
+  const target = await assertTargetStillActive();
+  if (!await verifyAdmissionResumeProof(target.publicKey, input.eventId, input.transcriptHash,
+    fromBase64(proof.signature, 'resume proof signature', 64))) {
+    throw new Error('Admission resume proof-of-possession is invalid for this PAKE/Noise session.');
+  }
+  await input.channel.send({
+    version: 2, type: 'grant', eventId: toBase64(input.eventId),
+    envelope: toBase64(accepted.canonicalEnvelope),
+  });
+  await assertTargetStillActive();
+  const manifest = await input.repository.getMembershipHistoryManifest(input.workspaceId, input.establishmentId);
+  await input.channel.send({
+    version: 2, type: 'history_manifest', revision: manifest.revision,
+    eventCount: manifest.eventIds.length, frontierDigest: toBase64(manifest.frontierDigest),
+  });
+  let offset = 0;
+  let pageIndex = 0;
+  while (offset < manifest.eventIds.length) {
+    await assertTargetStillActive();
+    let limit = Math.min(32, manifest.eventIds.length - offset);
+    let candidate: MembershipAdmissionMessage | undefined;
+    while (!candidate) {
+      const rows = await input.repository.getMembershipHistoryPage(
+        input.workspaceId, input.establishmentId, manifest, offset, limit,
+      );
+      const message: MembershipAdmissionMessage = {
+        version: 2, type: 'history_page', pageIndex,
+        events: rows.map((row) => ({
+          eventId: toBase64(fromHex(row.eventId, 'history event ID')),
+          envelope: toBase64(row.canonicalEnvelope),
+        })),
+      };
+      try { encodeMessage(message); candidate = message; }
+      catch (error) {
+        if (limit === 1) throw error;
+        limit = Math.max(1, Math.floor(limit / 2));
+      }
+    }
+    const count = candidate.type === 'history_page' ? candidate.events.length : 0;
+    await assertTargetStillActive();
+    await input.channel.send(candidate);
+    offset += count;
+    pageIndex += 1;
+  }
+  const ack = await input.channel.receive();
+  if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'resume ACK event ID', 32), input.eventId)) {
+    throw new Error('Inviter expected an ACK for the exact resumed admission event.');
+  }
+  await assertTargetStillActive();
+  await input.repository.markAdmissionDeliveryAcknowledged(
+    input.workspaceId, input.establishmentId, input.eventId,
+    input.localDeviceId, input.joiningDeviceId,
+  );
+  return { status: 'accepted', eventId: input.eventId };
+}
+
 function fromHex(value: string, label: string): Uint8Array {
   if (!value || value.length % 2 !== 0 || !/^[0-9a-f]+$/.test(value)) {
     throw new Error(`Admission ${label} is not canonical lowercase hexadecimal.`);
