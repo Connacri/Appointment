@@ -773,9 +773,11 @@ export class MembershipIndexedDbRepository {
     establishmentId: string,
     eventId: Uint8Array,
     localDeviceId: Uint8Array,
+    joiningDeviceId: Uint8Array,
   ): Promise<void> {
     validateScope(workspaceId, establishmentId);
-    if (eventId.length !== 32 || !localDeviceId.length || localDeviceId.length > 256) {
+    if (eventId.length !== 32 || !localDeviceId.length || localDeviceId.length > 256
+      || !joiningDeviceId.length || joiningDeviceId.length > 256) {
       throw new Error('Invalid admission delivery acknowledgement identity.');
     }
     const tx = await this.createTransaction(['membershipEvents'], 'readwrite');
@@ -793,6 +795,7 @@ export class MembershipIndexedDbRepository {
       if (!row || row.workspaceId !== workspaceId || row.establishmentId !== establishmentId
         || row.eventId !== toHex(eventId) || row.eventKind !== 2
         || row.actorDeviceId !== toHex(localDeviceId)
+        || row.admissionTargetDeviceId !== toHex(joiningDeviceId)
         || row.evaluationStatus !== 'accepted'
         || !/^[0-9a-f]{2,512}$/.test(row.admissionTargetDeviceId ?? '')
         || (row.admissionTargetDeviceId!.length % 2) !== 0) {
