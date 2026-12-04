@@ -1211,6 +1211,7 @@ export async function runMembershipAdmissionResumeInviter(input: {
     input.workspaceId, input.establishmentId, input.eventId,
   );
   if (!accepted || accepted.evaluationStatus !== 'accepted' || accepted.eventKind !== 2
+    || accepted.actorDeviceId !== toHex(input.localDeviceId)
     || accepted.admissionTargetDeviceId !== joiningDeviceHex) {
     throw new Error('Admission resume event is not the exact accepted local AdmitDevice delivery.');
   }
