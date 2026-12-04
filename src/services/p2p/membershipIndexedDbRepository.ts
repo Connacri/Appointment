@@ -440,7 +440,7 @@ export class MembershipIndexedDbRepository {
           try { tx.abort(); } catch {}
           return;
         }
-        if (input.manifest && current.state === 'history_verified') {
+        if (input.manifest && (current.state === 'history_verified' || current.state === 'ack_pending')) {
           const expectedIds = [...input.manifest.eventIds].sort();
           if (current.manifestRevision !== input.manifest.revision
             || !current.manifestFrontierDigest
