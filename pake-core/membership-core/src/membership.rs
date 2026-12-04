@@ -422,9 +422,10 @@ impl MembershipEvent {
 
     fn has_admission_target_proof(&self) -> bool {
         self.draft.kind != MembershipEventKind::AdmitDevice
-            || self.signatures.iter().any(|signature| {
-                signature.signer_device_id == self.draft.target_device_id
-            })
+            || self
+                .signatures
+                .iter()
+                .any(|signature| signature.signer_device_id == self.draft.target_device_id)
     }
 
     /// Attach proof of possession of the recovery private key.
@@ -808,9 +809,9 @@ impl MembershipEvent {
                 .iter()
                 .any(|signature| signature.signer_device_id == event.draft.actor_device_id)
             || (event.draft.kind == MembershipEventKind::AdmitDevice
-                && !signatures.iter().any(|signature| {
-                    signature.signer_device_id == event.draft.target_device_id
-                }))
+                && !signatures
+                    .iter()
+                    .any(|signature| signature.signer_device_id == event.draft.target_device_id))
         {
             return Err(MembershipError::InvalidSignatureSet);
         }
@@ -1266,8 +1267,7 @@ mod tests {
             .with_signature(b"device-new".to_vec(), target_signature)
             .unwrap();
         let admin_signature: Signature = administrator.sign(&event.signing_bytes().unwrap());
-        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
-            admin_signature.to_bytes().into();
+        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = admin_signature.to_bytes().into();
         let event = event
             .with_signature(b"device-root".to_vec(), admin_signature)
             .unwrap();
@@ -1326,10 +1326,8 @@ mod tests {
         );
 
         let original = MembershipEvent::from_draft(draft).unwrap();
-        let replayed_proof: Signature =
-            target.sign(&original.admission_proof_bytes().unwrap());
-        let replayed_proof: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
-            replayed_proof.to_bytes().into();
+        let replayed_proof: Signature = target.sign(&original.admission_proof_bytes().unwrap());
+        let replayed_proof: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = replayed_proof.to_bytes().into();
 
         let mut changed_draft = original.draft().clone();
         changed_draft.pake_transcript_hash = Some([22; 32]);
