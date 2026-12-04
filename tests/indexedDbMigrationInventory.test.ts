@@ -32,11 +32,12 @@ const REQUIRED_MIGRATION_STORES = [
   'membershipPeerCursors',
   'membershipEvaluationState',
   'membershipEventEquivocations',
+  'membershipAdmissionSessions',
 ] as const;
 
 test('Android migration inventory includes every current IndexedDB store', () => {
   assert.match(dbSource, /private dbName = 'OmniBook_ObjectBox_Store';/);
-  assert.match(dbSource, /private dbVersion = 18;/);
+  assert.match(dbSource, /private dbVersion = 19;/);
 
   const createdStores = new Set(
     [...dbSource.matchAll(/createObjectStore\(['"]([^'"]+)['"]/g)].map((match) => match[1]),
@@ -46,7 +47,7 @@ test('Android migration inventory includes every current IndexedDB store', () =>
     assert.ok(createdStores.has(storeName), `migration inventory is missing IndexedDB store: ${storeName}`);
   }
 
-  assert.equal(REQUIRED_MIGRATION_STORES.length, 27);
+  assert.equal(REQUIRED_MIGRATION_STORES.length, 28);
 });
 
 test('membership ledger stores are included in the Android migration inventory', () => {
@@ -58,6 +59,7 @@ test('membership ledger stores are included in the Android migration inventory',
     'membershipPeerCursors',
     'membershipEvaluationState',
     'membershipEventEquivocations',
+    'membershipAdmissionSessions',
   ]) {
     assert.ok(REQUIRED_MIGRATION_STORES.includes(storeName as (typeof REQUIRED_MIGRATION_STORES)[number]));
   }
