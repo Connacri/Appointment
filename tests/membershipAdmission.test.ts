@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   decodeMembershipAdmissionOffer,
   encodeMembershipAdmissionOffer,
+  retryMembershipAdmissionGrant,
   runMembershipAdmissionInviter,
   runMembershipAdmissionJoiner,
   type MembershipAdmissionChannel,
@@ -252,4 +253,60 @@ test('inviter never sends a grant when durable membership append fails', async (
     builderRuntime: runtime(),
   }), /durable append failed/);
   assert.equal(grantSent, false);
+});
+
+test('retry re-reads the exact accepted admission envelope from the durable ledger', async () => {
+  let appended = false;
+  let sentEnvelope: Uint8Array | undefined;
+  let sentEventId: string | undefined;
+  const repository = {
+    getAcceptedEvent: async (_workspace: string, _establishment: string, requestedId: Uint8Array) => {
+      assert.deepEqual(requestedId, eventId);
+      return {
+        workspaceId,
+        establishmentId,
+        eventId: Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+        actorDeviceId: Array.from(ownerId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+        actorSequence: '00000000000000000002',
+        previousActorEventId: null,
+        eventKind: 2,
+        canonicalEnvelope: envelope,
+        evaluationStatus: 'accepted' as const,
+        receivedFromPeer: null,
+        receivedAt: new Date(10_000).toISOString(),
+      };
+    },
+    appendLocalEvent: async (_workspace: string, _establishment: string, _actor: Uint8Array, value: Uint8Array) => {
+      appended = true;
+      assert.deepEqual(value, envelope);
+      return { appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0 };
+    },
+  } as unknown as Parameters<typeof retryMembershipAdmissionGrant>[0]['repository'];
+  await retryMembershipAdmissionGrant({
+    channel: {
+      async send(message) {
+        assert.equal(message.type, 'grant');
+        if (message.type === 'grant') {
+          sentEnvelope = Buffer.from(message.envelope, 'base64');
+          sentEventId = message.eventId;
+        }
+      },
+      async receive() {
+        return {
+          version: 1,
+          type: 'ack',
+          eventId: Buffer.from(eventId).toString('base64'),
+        };
+      },
+    },
+    repository,
+    workspaceId,
+    establishmentId,
+    localDeviceId: ownerId,
+    eventId,
+    builderRuntime: runtime(),
+  });
+  assert.equal(appended, true);
+  assert.deepEqual(sentEnvelope, envelope);
+  assert.equal(sentEventId, Buffer.from(eventId).toString('base64'));
 });
