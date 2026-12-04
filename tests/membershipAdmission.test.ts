@@ -4,6 +4,7 @@ import {
   decodeMembershipAdmissionOffer,
   encodeMembershipAdmissionOffer,
   retryMembershipAdmissionGrant,
+  retryPendingMembershipAdmissionGrants,
   runMembershipAdmissionInviter,
   runMembershipAdmissionJoiner,
   type MembershipAdmissionChannel,
@@ -294,6 +295,81 @@ test('inviter never sends a grant when durable membership append fails', async (
     builderRuntime: runtime(),
   }), /durable append failed/);
   assert.equal(grantSent, false);
+});
+
+test('pending admission delivery discovery retries only through a target-bound authenticated channel', async () => {
+  const eventIdHex = Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const joiningIdHex = Array.from(joiningId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  let acknowledged = false;
+  const stored = {
+    workspaceId,
+    establishmentId,
+    eventId: eventIdHex,
+    actorDeviceId: Array.from(ownerId, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    actorSequence: '00000000000000000002',
+    previousActorEventId: null,
+    eventKind: 2,
+    canonicalEnvelope: envelope,
+    evaluationStatus: 'accepted' as const,
+    admissionDeliveryStatus: 'pending' as const,
+    admissionTargetDeviceId: joiningIdHex,
+    admissionDeliveryCreatedAt: new Date(10_000).toISOString(),
+    receivedFromPeer: null,
+    receivedAt: new Date(10_000).toISOString(),
+  };
+  const repository = {
+    listPendingAdmissionDeliveries: async () => [stored],
+    getAcceptedEvent: async () => stored,
+    appendLocalEvent: async () => ({
+      appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0,
+    }),
+    getMembershipHistoryManifest: async () => ({
+      revision: 2,
+      frontierDigest: new Uint8Array(32).fill(9),
+      eventIds: [eventIdHex],
+    }),
+    getMembershipHistoryPage: async () => [{
+      ...stored,
+      canonicalEnvelope: envelope,
+    }],
+    markAdmissionDeliveryAcknowledged: async (
+      _workspace: string,
+      _establishment: string,
+      requestedEventId: Uint8Array,
+      actor: Uint8Array,
+      target: Uint8Array,
+    ) => {
+      assert.deepEqual(requestedEventId, eventId);
+      assert.deepEqual(actor, ownerId);
+      assert.deepEqual(target, joiningId);
+      acknowledged = true;
+    },
+  } as unknown as Parameters<typeof retryPendingMembershipAdmissionGrants>[0]['repository'];
+
+  const result = await retryPendingMembershipAdmissionGrants({
+    repository,
+    workspaceId,
+    establishmentId,
+    localDeviceId: ownerId,
+    connectAuthenticatedPeer: async ({ joiningDeviceId, eventId: requestedEventId }) => {
+      assert.deepEqual(joiningDeviceId, joiningId);
+      assert.deepEqual(requestedEventId, eventId);
+      return {
+        async send(message) {
+          assert.ok(message.type === 'grant' || message.type === 'history_manifest' || message.type === 'history_page');
+        },
+        async receive() {
+          return { version: 2, type: 'ack', eventId: Buffer.from(eventId).toString('base64') };
+        },
+      };
+    },
+    builderRuntime: runtime(),
+  });
+
+  assert.equal(result.attempted, 1);
+  assert.deepEqual(result.acknowledgedEventIds, [eventIdHex]);
+  assert.deepEqual(result.pending, []);
+  assert.equal(acknowledged, true);
 });
 
 test('retry re-reads the exact accepted admission envelope from the durable ledger', async () => {
