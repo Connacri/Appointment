@@ -27,8 +27,8 @@ test('new archive and P2P queue stores are created with every index required by 
 });
 
 
-test('v18 creates the complete establishment-scoped membership ledger additively', () => {
-  assert.match(dbSource, /private dbVersion = 18;/);
+test('v19 creates the complete establishment-scoped membership ledger additively', () => {
+  assert.match(dbSource, /private dbVersion = 19;/);
   for (const store of [
     'membershipAnchors',
     'membershipEvents',
@@ -37,6 +37,7 @@ test('v18 creates the complete establishment-scoped membership ledger additively
     'membershipPeerCursors',
     'membershipEvaluationState',
     'membershipEventEquivocations',
+    'membershipAdmissionSessions',
   ]) {
     assert.ok(
       dbSource.includes(`if (!db.objectStoreNames.contains('${store}'))`),
@@ -50,6 +51,7 @@ test('v18 creates the complete establishment-scoped membership ledger additively
     "keyPath: ['workspaceId', 'establishmentId', 'conflictId']",
     "keyPath: ['workspaceId', 'establishmentId', 'peerId']",
     "keyPath: ['workspaceId', 'establishmentId', 'eventId', 'observedEnvelopeHash']",
+    "keyPath: ['workspaceId', 'establishmentId', 'eventId']",
   ]) {
     assert.ok(dbSource.includes(keyPath), `missing membership key path: ${keyPath}`);
   }
@@ -64,4 +66,5 @@ test('v18 creates the complete establishment-scoped membership ledger additively
     /createObjectStore\('membershipEventEquivocations',\s*\{[^}]*autoIncrement\s*:\s*true/,
   );
   assert.match(dbSource, /Private keys and PAKE material/);
+  assert.match(dbSource, /public recovery metadata only/);
 });
