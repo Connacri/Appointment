@@ -1380,7 +1380,9 @@ mod tests {
         ) {
             mutate(&mut draft);
             let event = MembershipEvent::from_draft(draft.clone()).unwrap();
-            let event = event.with_signature(draft.target_device_id.clone(), proof).unwrap();
+            let event = event
+                .with_signature(draft.target_device_id.clone(), proof)
+                .unwrap();
             let admin_signature: Signature = administrator.sign(&event.signing_bytes().unwrap());
             let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
                 admin_signature.to_bytes().into();
