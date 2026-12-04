@@ -363,6 +363,7 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
     workspaceId,
     establishmentId,
     localDeviceId: ownerId,
+    joiningDeviceId: joiningId,
     eventId,
     builderRuntime: runtime(),
   });
