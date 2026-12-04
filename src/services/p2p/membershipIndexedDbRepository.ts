@@ -314,6 +314,7 @@ export class MembershipIndexedDbRepository {
           && equalBytes(existingSession.ownerPublicKey, ownerPublicKey)
           && equalBytes(existingSession.targetPublicKey, targetPublicKey);
         if (!exact || !existingAnchor || !existingState
+          || existingAnchor.anchorSource !== 'authenticated_admission'
           || !equalBytes(existingAnchor.ownerDeviceId, ownerDeviceId)
           || !equalBytes(existingAnchor.ownerPublicKey, ownerPublicKey)) {
           abortWith(new Error('Admission session retry does not match its immutable event, identity or trusted anchor.'));
@@ -424,7 +425,33 @@ export class MembershipIndexedDbRepository {
       }
       const nowMs = input.nowMs ?? Date.now();
       if (current.state === input.nextState) {
+        if (terminal.has(current.state)) {
+          if ((input.importedEventIds?.length ?? 0) > 0 || input.manifest) {
+            validationError = new Error('Terminal membership admission sessions are immutable.');
+            try { tx.abort(); } catch {}
+            return;
+          }
+          result = current;
+          return;
+        }
         const merged = [...new Set([...(current.importedEventIds ?? []), ...(input.importedEventIds ?? [])])].sort();
+        if (merged.length > MAX_EVENTS) {
+          validationError = new Error('Admission imported event set exceeds bounds.');
+          try { tx.abort(); } catch {}
+          return;
+        }
+        if (input.manifest && current.state === 'history_verified') {
+          const expectedIds = [...input.manifest.eventIds].sort();
+          if (current.manifestRevision !== input.manifest.revision
+            || !current.manifestFrontierDigest
+            || !equalBytes(current.manifestFrontierDigest, input.manifest.frontierDigest)
+            || expectedIds.length !== current.manifestEventIds.length
+            || expectedIds.some((id, index) => id !== current.manifestEventIds[index])) {
+            validationError = new Error('Repeated admission manifest does not match the committed verification checkpoint.');
+            try { tx.abort(); } catch {}
+            return;
+          }
+        }
         if (merged.length !== (current.importedEventIds ?? []).length
           || merged.some((id, index) => id !== current.importedEventIds[index])) {
           current.importedEventIds = merged;
