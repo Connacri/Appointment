@@ -359,7 +359,8 @@ mod tests {
     #[test]
     fn cng_admission_proof_rejects_wrong_target_identity_or_event_kind() {
         let establishment_id = format!("membership-admission-invalid-{}", uuid::Uuid::new_v4());
-        let joiner_key = provision_membership_key("workspace", &establishment_id, "joiner").unwrap();
+        let joiner_key =
+            provision_membership_key("workspace", &establishment_id, "joiner").unwrap();
         let administrator_keys = vec![TrustedMembershipKey {
             device_id: b"admin".to_vec(),
             public_key: provision_membership_key("workspace", &establishment_id, "admin").unwrap(),
