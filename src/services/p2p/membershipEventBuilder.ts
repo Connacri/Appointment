@@ -61,7 +61,7 @@ const defaultRuntime: MembershipEventBuilderRuntime = {
 
 const ADMISSION_PROOF_DOMAIN = new TextEncoder().encode('APPMEMB1-ADMISSION-POP');
 
-function encodeAdmissionProofChallenge(
+export function encodeAdmissionProofChallenge(
   eventId: Uint8Array,
   transcriptHash: Uint8Array,
 ): Uint8Array {
