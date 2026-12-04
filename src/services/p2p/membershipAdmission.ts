@@ -425,7 +425,10 @@ async function createOffer(
 }
 
 function assertNotExpired(offer: MembershipAdmissionOffer, now: number): void {
-  if (now > offer.expiresAtMs) throw new Error('Membership admission offer has expired.');
+  if (!Number.isSafeInteger(now) || offer.expiresAtMs <= now
+    || offer.expiresAtMs - now > MAX_OFFER_TTL_MS) {
+    throw new Error('Membership admission offer is expired or exceeds the five-minute lifetime.');
+  }
 }
 
 function assertMetadataMatchesOffer(
@@ -464,10 +467,11 @@ export async function runMembershipAdmissionInviter(
 ): Promise<{ status: 'accepted' | 'cancelled'; eventId?: Uint8Array; canonicalEnvelope?: Uint8Array }> {
   const now = input.now ?? Date.now;
   const currentTime = now();
-  const workspaceBytes = encoder.encode(input.workspaceId);
-  const establishmentBytes = encoder.encode(input.establishmentId);
   if (!input.workspaceId.trim() || !input.establishmentId.trim()
     || input.transcriptHash.length !== 32
+    || !equalBytes(input.draft.workspaceId, encoder.encode(input.workspaceId))
+    || !equalBytes(input.draft.establishmentId, encoder.encode(input.establishmentId))
+    || !equalBytes(input.draft.pakeTranscriptHash ?? new Uint8Array(0), input.transcriptHash)
     || !equalBytes(input.draft.actorDeviceId, input.localDeviceId)
     || !equalBytes(input.draft.targetDeviceId, input.joiningDeviceId)) {
     throw new Error('Inviter admission input does not match the local device, target or PAKE session.');
