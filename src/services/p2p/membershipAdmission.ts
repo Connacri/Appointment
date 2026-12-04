@@ -496,7 +496,10 @@ export async function runMembershipAdmissionInviter(
   if (proof.type !== 'proof' || !equalBytes(fromBase64(proof.eventId, 'proof event ID', 32), offer.eventId)) {
     throw new Error('Inviter expected a proof for the exact current admission event.');
   }
-  assertNotExpired(offer, now());
+  if (now() >= offer.expiresAtMs) {
+    await input.channel.send({ version: 1, type: 'decline', reason: 'offer_expired' });
+    return { status: 'cancelled' };
+  }
 
   const approved = await input.approve({
     workspaceId: input.workspaceId,
@@ -575,7 +578,10 @@ export async function runMembershipAdmissionJoiner(
   const message = await input.channel.receive();
   if (message.type !== 'offer') throw new Error('Joiner expected an admission offer.');
   const offer = decodeMembershipAdmissionOffer(fromBase64(message.offer, 'admission offer'));
-  assertNotExpired(offer, now());
+  if (offer.expiresAtMs <= now() || offer.expiresAtMs - now() > MAX_OFFER_TTL_MS) {
+    await input.channel.send({ version: 1, type: 'decline', reason: 'offer_expired' });
+    return { status: 'cancelled' };
+  }
   validateDraft(offer.draft, {
     workspaceId: encoder.encode(input.workspaceId),
     establishmentId: encoder.encode(input.establishmentId),
@@ -609,7 +615,10 @@ export async function runMembershipAdmissionJoiner(
     await input.channel.send({ version: 1, type: 'decline', reason: 'user_cancelled' });
     return { status: 'cancelled' };
   }
-  assertNotExpired(offer, now());
+  if (now() >= offer.expiresAtMs) {
+    await input.channel.send({ version: 1, type: 'decline', reason: 'offer_expired' });
+    return { status: 'cancelled' };
+  }
   const signature = await signAdmissionProof(offer.draft, input.identity, input.builderRuntime);
   await input.channel.send({
     version: 1,
@@ -619,6 +628,7 @@ export async function runMembershipAdmissionJoiner(
   });
 
   const grant = await input.channel.receive();
+  if (grant.type === 'decline') return { status: 'cancelled' };
   if (grant.type !== 'grant'
     || !equalBytes(fromBase64(grant.eventId, 'grant event ID', 32), offer.eventId)) {
     throw new Error('Joiner expected the inviter grant for the exact approved admission event.');
