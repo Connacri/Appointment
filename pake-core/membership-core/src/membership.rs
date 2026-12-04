@@ -1411,7 +1411,7 @@ mod tests {
             draft.capabilities ^= MEMBERSHIP_CAPABILITY_BOOKING_CONFLICTS;
         });
         assert_rejects_mutation(base, proof, &administrator, &trusted, |draft| {
-            draft.causal_frontier[0].sequence = 2;
+            draft.previous_actor_event_id = Some([99; 32]);
         });
     }
 
