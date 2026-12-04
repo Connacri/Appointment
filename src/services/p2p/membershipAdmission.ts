@@ -863,6 +863,85 @@ export async function runMembershipAdmissionJoiner(
   return { status: 'accepted', eventId: offer.eventId };
 }
 
+function fromHex(value: string, label: string): Uint8Array {
+  if (!value || value.length % 2 !== 0 || !/^[0-9a-f]+$/.test(value)) {
+    throw new Error(`Admission ${label} is not canonical lowercase hexadecimal.`);
+  }
+  return Uint8Array.from(value.match(/.{2}/g) ?? [], (part) => Number.parseInt(part, 16));
+}
+
+/**
+ * Discover durable unacknowledged AdmitDevice rows and retry them when the target
+ * peer is reachable. connectAuthenticatedPeer MUST finish PAKE/Noise and bind
+ * the resulting channel to the supplied target identity before returning.
+ */
+export async function retryPendingMembershipAdmissionGrants(input: {
+  repository: Pick<MembershipIndexedDbRepository,
+    | 'listPendingAdmissionDeliveries'
+    | 'appendLocalEvent'
+    | 'getAcceptedEvent'
+    | 'getMembershipHistoryManifest'
+    | 'getMembershipHistoryPage'
+    | 'markAdmissionDeliveryAcknowledged'
+  >;
+  workspaceId: string;
+  establishmentId: string;
+  localDeviceId: Uint8Array;
+  connectAuthenticatedPeer: (request: {
+    joiningDeviceId: Uint8Array;
+    eventId: Uint8Array;
+  }) => Promise<MembershipAdmissionChannel>;
+  limit?: number;
+  builderRuntime?: MembershipEventBuilderRuntime;
+}): Promise<{
+  attempted: number;
+  acknowledgedEventIds: string[];
+  pending: Array<{ eventId: string; joiningDeviceId: string; error: string }>;
+}> {
+  const limit = input.limit ?? 32;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 128) {
+    throw new Error('Admission delivery retry limit must be between 1 and 128.');
+  }
+  if (!input.localDeviceId.length || input.localDeviceId.length > 256) {
+    throw new Error('Admission delivery retry requires the local device identity.');
+  }
+  const deliveries = await input.repository.listPendingAdmissionDeliveries(
+    input.workspaceId, input.establishmentId,
+  );
+  const acknowledgedEventIds: string[] = [];
+  const pending: Array<{ eventId: string; joiningDeviceId: string; error: string }> = [];
+  const batch = deliveries.slice(0, limit);
+  for (const delivery of batch) {
+    const eventId = fromHex(delivery.eventId, 'pending event ID');
+    const joiningDeviceId = fromHex(delivery.admissionTargetDeviceId ?? '', 'pending target device ID');
+    try {
+      const channel = await input.connectAuthenticatedPeer({ joiningDeviceId, eventId });
+      await retryMembershipAdmissionGrant({
+        channel,
+        repository: input.repository,
+        workspaceId: input.workspaceId,
+        establishmentId: input.establishmentId,
+        localDeviceId: input.localDeviceId,
+        joiningDeviceId,
+        eventId,
+        builderRuntime: input.builderRuntime,
+      });
+      acknowledgedEventIds.push(delivery.eventId);
+    } catch (error) {
+      pending.push({
+        eventId: delivery.eventId,
+        joiningDeviceId: delivery.admissionTargetDeviceId ?? '',
+        error: error instanceof Error ? error.message : 'Unknown admission delivery failure.',
+      });
+    }
+  }
+  return {
+    attempted: batch.length,
+    acknowledgedEventIds,
+    pending,
+  };
+}
+
 /** Retry from the accepted ledger row when the caller retained its event ID; outbox discovery is separate. */
 export async function retryMembershipAdmissionGrant(input: {
   channel: MembershipAdmissionChannel;
