@@ -537,7 +537,7 @@ class IndexedDbStore {
         // keys, PAKE scalars, Noise secrets, or session keys.
         if (!db.objectStoreNames.contains('membershipAdmissionSessions')) {
           db.createObjectStore('membershipAdmissionSessions', {
-            keyPath: ['workspaceId', 'establishmentId'],
+            keyPath: ['workspaceId', 'establishmentId', 'eventId'],
           });
         }
         if (e.oldVersion > 0 && e.oldVersion < 11 && db.objectStoreNames.contains('p2pEvents')) {
