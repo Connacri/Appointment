@@ -661,7 +661,7 @@ export async function runMembershipAdmissionJoiner(
   return { status: 'accepted', eventId: offer.eventId };
 }
 
-/** Retry grant delivery from the accepted durable ledger row after a network interruption or restart. */
+/** Retry from the accepted ledger row when the caller retained its event ID; outbox discovery is separate. */
 export async function retryMembershipAdmissionGrant(input: {
   channel: MembershipAdmissionChannel;
   repository: Pick<MembershipIndexedDbRepository, 'appendLocalEvent' | 'getAcceptedEvent'>;
