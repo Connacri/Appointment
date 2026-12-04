@@ -5,6 +5,8 @@ import {
 import {
   encodeAdmissionProofChallenge,
   signAdmissionProof,
+  signAdmissionResumeProof,
+  verifyAdmissionResumeProof,
 } from './membershipEventBuilder';
 import type {
   MembershipEventBuildPlan,
@@ -40,6 +42,7 @@ export interface MembershipAdmissionChannel {
 export type MembershipAdmissionMessage =
   | { version: 2; type: 'offer'; offer: string }
   | { version: 2; type: 'proof'; eventId: string; signature: string }
+  | { version: 2; type: 'resume_proof'; eventId: string; signature: string }
   | { version: 2; type: 'decline'; reason: 'user_cancelled' | 'offer_expired' }
   | { version: 2; type: 'grant'; eventId: string; envelope: string }
   | { version: 2; type: 'history_manifest'; revision: number; eventCount: number; frontierDigest: string }
@@ -399,6 +402,15 @@ function decodeMessage(value: string): MembershipAdmissionMessage {
     && Object.keys(message).sort().join(',') === 'eventId,signature,type,version') {
     fromBase64(message.eventId, 'proof event ID', 32);
     if (fromBase64(message.signature, 'target proof signature', 64).length !== 64) throw new Error('Invalid target proof signature length.');
+    return message as MembershipAdmissionMessage;
+  }
+  if (message.type === 'resume_proof' && typeof message.eventId === 'string'
+    && typeof message.signature === 'string'
+    && Object.keys(message).sort().join(',') === 'eventId,signature,type,version') {
+    if (fromBase64(message.eventId, 'resume proof event ID', 32).length !== 32
+      || fromBase64(message.signature, 'resume proof signature', 64).length !== 64) {
+      throw new Error('Invalid admission resume proof fields.');
+    }
     return message as MembershipAdmissionMessage;
   }
   if (message.type === 'decline'
