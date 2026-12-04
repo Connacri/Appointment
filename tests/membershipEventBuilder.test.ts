@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildSignedMembershipEvent,
+  signAdmissionProof,
   type MembershipEventBuilderRuntime,
   type MembershipSigningIdentity,
 } from '../src/services/p2p/membershipEventBuilder';
@@ -40,6 +41,41 @@ function identity(publicKey: Uint8Array, signature: Uint8Array): MembershipSigni
   };
 }
 
+function admissionDraft(): MembershipEventDraftBuildWire {
+  return {
+    ...draft(),
+    kind: 2,
+    actorSequence: 2n,
+    previousActorEventId: new Uint8Array(32).fill(1),
+    causalFrontier: [{ deviceId: ownerId, sequence: 1n }],
+    targetDeviceId: Uint8Array.of(0x6a),
+    targetPublicKey: new Uint8Array(65).fill(7),
+    recoveryPublicKey: undefined,
+    role: 1,
+    pakeTranscriptHash: new Uint8Array(32).fill(8),
+  };
+}
+
+function admissionRuntime(overrides: Partial<MembershipEventBuilderRuntime> = {}) {
+  return runtime({
+    prepare: async () => ({
+      signingBytes: Uint8Array.of(1, 2, 3),
+      eventId: new Uint8Array(32).fill(9),
+      requiredSignatureCount: 1,
+    }),
+    inspect: async () => ({
+      eventId: new Uint8Array(32).fill(9),
+      kind: 2,
+      workspaceId,
+      establishmentId,
+      actorDeviceId: ownerId,
+      actorSequence: 2n,
+      previousActorEventId: new Uint8Array(32).fill(1),
+    }),
+    ...overrides,
+  });
+}
+
 function runtime(overrides: Partial<MembershipEventBuilderRuntime> = {}) {
   const calls: {
     signatures?: readonly { signerDeviceId: Uint8Array; signature: Uint8Array }[];
@@ -69,6 +105,69 @@ function runtime(overrides: Partial<MembershipEventBuilderRuntime> = {}) {
   };
   return { value, calls };
 }
+
+test('signs the PAKE-bound admission challenge with the exact joining-device key', async () => {
+  const draftValue = admissionDraft();
+  const expectedSignature = new Uint8Array(64).fill(12);
+  let signedChallenge: Uint8Array | undefined;
+  const targetIdentity: MembershipSigningIdentity = {
+    getPublicKey: async () => draftValue.targetPublicKey!,
+    sign: async (bytes) => {
+      signedChallenge = bytes;
+      return expectedSignature;
+    },
+  };
+  const { value } = admissionRuntime();
+  const signature = await signAdmissionProof(draftValue, targetIdentity, value);
+
+  assert.deepEqual(signature, expectedSignature);
+  assert.ok(signedChallenge);
+  const domain = new TextEncoder().encode('APPMEMB1-ADMISSION-POP');
+  assert.deepEqual(signedChallenge.slice(0, domain.length), domain);
+  assert.equal(new DataView(signedChallenge.buffer).getUint16(domain.length, false), 1);
+  assert.deepEqual(signedChallenge.slice(domain.length + 2, domain.length + 34), new Uint8Array(32).fill(9));
+  assert.deepEqual(signedChallenge.slice(domain.length + 34), draftValue.pakeTranscriptHash);
+});
+
+test('builds an AdmitDevice envelope only with the joiner proof signature', async () => {
+  const draftValue = admissionDraft();
+  const adminSignature = new Uint8Array(64).fill(5);
+  const targetSignature = new Uint8Array(64).fill(6);
+  const { value, calls } = admissionRuntime();
+
+  const result = await buildSignedMembershipEvent({
+    draft: draftValue,
+    administratorSigners: [{
+      deviceId: ownerId,
+      identity: identity(ownerPublicKey, adminSignature),
+    }],
+    targetProofSignature: targetSignature,
+  }, value);
+
+  assert.deepEqual(result.canonicalEnvelope, Uint8Array.of(0xaa, 0xbb));
+  assert.equal(calls.signatures?.length, 2);
+  assert.deepEqual(calls.signatures?.find((item) => item.signerDeviceId === ownerId)?.signature, adminSignature);
+  assert.deepEqual(calls.signatures?.find((item) => item.signerDeviceId === draftValue.targetDeviceId)?.signature, targetSignature);
+});
+
+test('rejects admission without target proof or with a mismatched target signing key', async () => {
+  const draftValue = admissionDraft();
+  const { value } = admissionRuntime();
+  const admin = {
+    deviceId: ownerId,
+    identity: identity(ownerPublicKey, new Uint8Array(64).fill(5)),
+  };
+  await assert.rejects(buildSignedMembershipEvent({
+    draft: draftValue,
+    administratorSigners: [admin],
+  }, value), /requires a 64-byte proof signature/);
+
+  await assert.rejects(signAdmissionProof(
+    draftValue,
+    identity(new Uint8Array(65).fill(13), new Uint8Array(64).fill(6)),
+    value,
+  ), /does not match the admission target public key/);
+});
 
 test('builds a Genesis envelope with matching admin and separate recovery identities', async () => {
   const signerSignature = new Uint8Array(64).fill(5);
