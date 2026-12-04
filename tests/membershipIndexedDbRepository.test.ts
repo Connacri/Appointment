@@ -259,10 +259,10 @@ test('local AdmitDevice commit creates a durable pending delivery and ACK is per
   );
 
   await repository.markAdmissionDeliveryAcknowledged(
-    workspaceId, establishmentId, eventId(62), ownerDeviceId,
+    workspaceId, establishmentId, eventId(62), ownerDeviceId, joiningDeviceId,
   );
   await repository.markAdmissionDeliveryAcknowledged(
-    workspaceId, establishmentId, eventId(62), ownerDeviceId,
+    workspaceId, establishmentId, eventId(62), ownerDeviceId, joiningDeviceId,
   );
   assert.equal((await repository.listPendingAdmissionDeliveries(workspaceId, establishmentId)).length, 0);
   const stored = await repository.getAcceptedEvent(workspaceId, establishmentId, eventId(62));
@@ -271,10 +271,17 @@ test('local AdmitDevice commit creates a durable pending delivery and ACK is per
 
   await assert.rejects(
     repository.markAdmissionDeliveryAcknowledged(
-      workspaceId, establishmentId, eventId(62), encoder.encode('another-device'),
+      workspaceId, establishmentId, eventId(62), encoder.encode('another-device'), joiningDeviceId,
     ),
     /does not match an accepted local AdmitDevice delivery record/i,
   );
+  await assert.rejects(
+    repository.markAdmissionDeliveryAcknowledged(
+      workspaceId, establishmentId, eventId(62), ownerDeviceId, encoder.encode('wrong-target'),
+    ),
+    /does not match an accepted local AdmitDevice delivery record/i,
+  );
+
 });
 
 test('authenticated admission is an explicit trusted-anchor provenance', async (t) => {
