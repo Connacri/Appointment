@@ -365,6 +365,6 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
     builderRuntime: runtime(),
   });
   assert.equal(appended, true);
-  assert.deepEqual(sentEnvelope, envelope);
+  assert.deepEqual(new Uint8Array(sentEnvelope ?? []), envelope);
   assert.equal(sentEventId, Buffer.from(eventId).toString('base64'));
 });
