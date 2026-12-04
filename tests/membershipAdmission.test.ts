@@ -168,6 +168,7 @@ test('inviter commits admission before grant; joiner persists the exact envelope
       persistedEnvelope = value;
       return { appendedEvents: 1, acceptedEvents: 1, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0 };
     },
+    markAdmissionDeliveryAcknowledged: async () => { timeline.push('delivery-ack'); },
   } as unknown as RunMembershipAdmissionInviterInput['repository'];
   let joinerCursor = 0;
   const joinerRepository = {
@@ -338,6 +339,7 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
       assert.deepEqual(value, envelope);
       return { appendedEvents: 0, acceptedEvents: 0, pendingEvents: 0, disputedEvents: 0, rejectedEvents: 0 };
     },
+    markAdmissionDeliveryAcknowledged: async () => { appended = true; },
   } as unknown as Parameters<typeof retryMembershipAdmissionGrant>[0]['repository'];
   await retryMembershipAdmissionGrant({
     channel: {
