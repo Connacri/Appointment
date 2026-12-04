@@ -20,7 +20,7 @@ const ZERO_DIGEST = new Uint8Array(32);
 const STORES = [
   'membershipAnchors', 'membershipEvents', 'membershipRegistry',
   'membershipConflicts', 'membershipPeerCursors', 'membershipEvaluationState',
-  'membershipEventEquivocations',
+  'membershipEventEquivocations', 'membershipAdmissionSessions',
 ] as const;
 
 export type MembershipAnchorSource = 'local_creation' | 'authenticated_recovery' | 'authenticated_admission';
@@ -36,6 +36,32 @@ export interface MembershipAnchorRecord {
   ownerPublicKey: Uint8Array;
   anchorSource: MembershipAnchorSource;
   createdAt: string;
+}
+
+export type MembershipAdmissionSessionState =
+  | 'approved' | 'proof_sent' | 'grant_received' | 'history_importing'
+  | 'history_verified' | 'ack_pending' | 'completed'
+  | 'cancelled' | 'expired' | 'revoked';
+
+/** Public, non-secret recovery metadata. Never add private or ephemeral session material. */
+export interface MembershipAdmissionSessionRecord {
+  workspaceId: string;
+  establishmentId: string;
+  eventId: string;
+  inviterDeviceId: string;
+  joiningDeviceId: string;
+  ownerDeviceId: Uint8Array;
+  ownerPublicKey: Uint8Array;
+  targetPublicKey: Uint8Array;
+  expiresAtMs: number;
+  state: MembershipAdmissionSessionState;
+  stateVersion: number;
+  importedEventIds: string[];
+  manifestRevision: number | null;
+  manifestEventIds: string[];
+  manifestFrontierDigest: Uint8Array | null;
+  createdAt: string;
+  updatedAt: string;
 }
 export interface MembershipEventRecord {
   workspaceId: string;
@@ -221,6 +247,244 @@ export class MembershipIndexedDbRepository {
     private readonly evaluate: Evaluator = evaluateMembershipHistoryWithWasm,
     private readonly inspect: Inspector = inspectCanonicalMembershipEventWithWasm,
   ) {}
+
+  /** Atomically pin the first-contact Genesis anchor and create its recovery record. */
+  public async beginAdmissionSession(input: {
+    workspaceId: string; establishmentId: string; eventId: Uint8Array;
+    inviterDeviceId: Uint8Array; joiningDeviceId: Uint8Array;
+    ownerDeviceId: Uint8Array; ownerPublicKey: Uint8Array; targetPublicKey: Uint8Array;
+    expiresAtMs: number; nowMs?: number;
+  }): Promise<MembershipAdmissionSessionRecord> {
+    const { workspaceId, establishmentId, eventId, inviterDeviceId, joiningDeviceId,
+      ownerDeviceId, ownerPublicKey, targetPublicKey, expiresAtMs } = input;
+    validateScope(workspaceId, establishmentId);
+    const nowMs = input.nowMs ?? Date.now();
+    if (eventId.length !== 32 || !inviterDeviceId.length || inviterDeviceId.length > 256
+      || !joiningDeviceId.length || joiningDeviceId.length > 256
+      || !ownerDeviceId.length || ownerDeviceId.length > 256
+      || ownerPublicKey.length !== 65 || targetPublicKey.length !== 65
+      || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= nowMs
+      || expiresAtMs - nowMs > 5 * 60 * 1000) {
+      throw new Error('Invalid durable membership admission session metadata.');
+    }
+    try {
+      await this.evaluate({ anchor: {
+        workspaceId: utf8(workspaceId), establishmentId: utf8(establishmentId),
+        ownerDeviceId: new Uint8Array(ownerDeviceId), ownerPublicKey: new Uint8Array(ownerPublicKey),
+      }, canonicalEvents: [] });
+      throw new Error('Empty membership history unexpectedly evaluated without Genesis.');
+    } catch (error) {
+      if (!missingGenesis(error)) throw error;
+    }
+    const eventIdHex = toHex(eventId);
+    const inviterHex = toHex(inviterDeviceId);
+    const joiningHex = toHex(joiningDeviceId);
+    const key: IDBValidKey = [workspaceId, establishmentId, eventIdHex];
+    const tx = await this.createTransaction([
+      'membershipAnchors', 'membershipEvaluationState', 'membershipEvents',
+      'membershipEventEquivocations', 'membershipAdmissionSessions',
+    ], 'readwrite');
+    const completion = waitForTransactionCompletion(tx, 'beginMembershipAdmissionSession');
+    const anchorStore = tx.objectStore('membershipAnchors');
+    const stateStore = tx.objectStore('membershipEvaluationState');
+    const sessionStore = tx.objectStore('membershipAdmissionSessions');
+    const anchorRequest = anchorStore.get([workspaceId, establishmentId]);
+    const stateRequest = stateStore.get([workspaceId, establishmentId]);
+    const sessionRequest = sessionStore.get(key);
+    const eventsCountRequest = tx.objectStore('membershipEvents').count(range(workspaceId, establishmentId));
+    const equivocationsCountRequest = tx.objectStore('membershipEventEquivocations').index('workspaceEvent')
+      .count(IDBKeyRange.bound([workspaceId, establishmentId, ''], [workspaceId, establishmentId, '\\uffff']));
+    let ready = 0;
+    let existingAnchor: MembershipAnchorRecord | undefined;
+    let existingState: MembershipEvaluationStateRecord | undefined;
+    let existingSession: MembershipAdmissionSessionRecord | undefined;
+    let eventCount = 0;
+    let equivocationCount = 0;
+    let result: MembershipAdmissionSessionRecord | undefined;
+    let validationError: Error | undefined;
+    const abortWith = (error: Error) => { validationError = error; try { tx.abort(); } catch {} };
+    const apply = () => {
+      if (ready !== 5 || validationError) return;
+      if (existingSession) {
+        const exact = existingSession.eventId === eventIdHex
+          && existingSession.inviterDeviceId === inviterHex
+          && existingSession.joiningDeviceId === joiningHex
+          && existingSession.expiresAtMs === expiresAtMs
+          && equalBytes(existingSession.ownerDeviceId, ownerDeviceId)
+          && equalBytes(existingSession.ownerPublicKey, ownerPublicKey)
+          && equalBytes(existingSession.targetPublicKey, targetPublicKey);
+        if (!exact || !existingAnchor || !existingState
+          || !equalBytes(existingAnchor.ownerDeviceId, ownerDeviceId)
+          || !equalBytes(existingAnchor.ownerPublicKey, ownerPublicKey)) {
+          abortWith(new Error('Admission session retry does not match its immutable event, identity or trusted anchor.'));
+          return;
+        }
+        result = existingSession;
+        return;
+      }
+      if (existingAnchor || existingState) {
+        abortWith(new Error('Trusted anchor/evaluation state already exists without this exact admission session; refusing implicit adoption.'));
+        return;
+      }
+      if (eventCount > 0 || equivocationCount > 0) {
+        abortWith(new Error('Unanchored membership events exist; refusing admission bootstrap.'));
+        return;
+      }
+      const timestamp = new Date(nowMs).toISOString();
+      const session: MembershipAdmissionSessionRecord = {
+        workspaceId, establishmentId, eventId: eventIdHex,
+        inviterDeviceId: inviterHex, joiningDeviceId: joiningHex,
+        ownerDeviceId: new Uint8Array(ownerDeviceId), ownerPublicKey: new Uint8Array(ownerPublicKey),
+        targetPublicKey: new Uint8Array(targetPublicKey), expiresAtMs,
+        state: 'approved', stateVersion: 1, importedEventIds: [],
+        manifestRevision: null, manifestEventIds: [], manifestFrontierDigest: null,
+        createdAt: timestamp, updatedAt: timestamp,
+      };
+      anchorStore.add({
+        workspaceId, establishmentId, workspaceIdBytes: utf8(workspaceId),
+        establishmentIdBytes: utf8(establishmentId), ownerDeviceId: new Uint8Array(ownerDeviceId),
+        ownerPublicKey: new Uint8Array(ownerPublicKey), anchorSource: 'authenticated_admission',
+        createdAt: timestamp,
+      } satisfies MembershipAnchorRecord);
+      stateStore.add({
+        workspaceId, establishmentId, revision: 0, frontierDigest: ZERO_DIGEST.slice(),
+        recoveryPublicKey: null, causalFrontier: [], evaluatedAt: timestamp,
+      } satisfies MembershipEvaluationStateRecord);
+      sessionStore.add(session);
+      result = session;
+    };
+    anchorRequest.onsuccess = () => { existingAnchor = anchorRequest.result as MembershipAnchorRecord | undefined; ready += 1; apply(); };
+    stateRequest.onsuccess = () => { existingState = stateRequest.result as MembershipEvaluationStateRecord | undefined; ready += 1; apply(); };
+    sessionRequest.onsuccess = () => { existingSession = sessionRequest.result as MembershipAdmissionSessionRecord | undefined; ready += 1; apply(); };
+    eventsCountRequest.onsuccess = () => { eventCount = eventsCountRequest.result; ready += 1; apply(); };
+    equivocationsCountRequest.onsuccess = () => { equivocationCount = equivocationsCountRequest.result; ready += 1; apply(); };
+    anchorRequest.onerror = () => abortWith(anchorRequest.error ?? new Error('Admission anchor read failed.'));
+    stateRequest.onerror = () => abortWith(stateRequest.error ?? new Error('Admission evaluation-state read failed.'));
+    sessionRequest.onerror = () => abortWith(sessionRequest.error ?? new Error('Admission session read failed.'));
+    eventsCountRequest.onerror = () => abortWith(eventsCountRequest.error ?? new Error('Admission event count failed.'));
+    equivocationsCountRequest.onerror = () => abortWith(equivocationsCountRequest.error ?? new Error('Admission equivocation count failed.'));
+    try { await completion; } catch (error) { if (validationError) throw validationError; throw error; }
+    if (!result) throw new Error('Admission session transaction completed without a durable session record.');
+    return result;
+  }
+
+  public async getAdmissionSession(
+    workspaceId: string, establishmentId: string, eventId: Uint8Array,
+  ): Promise<MembershipAdmissionSessionRecord | undefined> {
+    validateScope(workspaceId, establishmentId);
+    if (eventId.length !== 32) throw new Error('Admission session lookup requires a 32-byte event ID.');
+    const tx = await this.createTransaction(['membershipAdmissionSessions'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'getMembershipAdmissionSession');
+    return await awaitTransaction(completion, requestResult(
+      tx.objectStore('membershipAdmissionSessions').get([workspaceId, establishmentId, toHex(eventId)]),
+    )) as MembershipAdmissionSessionRecord | undefined;
+  }
+
+  /** Compare-and-swap state transition with idempotent page-ID accumulation. */
+  public async transitionAdmissionSession(input: {
+    workspaceId: string; establishmentId: string; eventId: Uint8Array;
+    expectedState: MembershipAdmissionSessionState; nextState: MembershipAdmissionSessionState;
+    importedEventIds?: readonly string[];
+    manifest?: { revision: number; eventIds: readonly string[]; frontierDigest: Uint8Array };
+    nowMs?: number;
+  }): Promise<MembershipAdmissionSessionRecord> {
+    validateScope(input.workspaceId, input.establishmentId);
+    if (input.eventId.length !== 32) throw new Error('Admission session transition requires a 32-byte event ID.');
+    const validIds = (ids: readonly string[]) => ids.every((id) => /^[0-9a-f]{64}$/.test(id));
+    if (input.importedEventIds && (!validIds(input.importedEventIds) || input.importedEventIds.length > MAX_EVENTS)) {
+      throw new Error('Admission session imported event IDs are malformed or exceed bounds.');
+    }
+    if (input.manifest && (!Number.isSafeInteger(input.manifest.revision) || input.manifest.revision < 1
+      || input.manifest.frontierDigest.length !== 32 || input.manifest.eventIds.length < 1
+      || input.manifest.eventIds.length > MAX_EVENTS || !validIds(input.manifest.eventIds))) {
+      throw new Error('Admission session history manifest metadata is invalid.');
+    }
+    const terminal = new Set<MembershipAdmissionSessionState>(['completed', 'cancelled', 'expired', 'revoked']);
+    const transitions: Record<MembershipAdmissionSessionState, readonly MembershipAdmissionSessionState[]> = {
+      approved: ['proof_sent', 'cancelled', 'expired', 'revoked'],
+      proof_sent: ['grant_received', 'cancelled', 'expired', 'revoked'],
+      grant_received: ['history_importing', 'history_verified', 'cancelled', 'expired', 'revoked'],
+      history_importing: ['history_importing', 'history_verified', 'cancelled', 'expired', 'revoked'],
+      history_verified: ['ack_pending', 'cancelled', 'expired', 'revoked'],
+      ack_pending: ['completed', 'cancelled', 'expired', 'revoked'],
+      completed: [], cancelled: [], expired: [], revoked: [],
+    };
+    const tx = await this.createTransaction(['membershipAdmissionSessions'], 'readwrite');
+    const completion = waitForTransactionCompletion(tx, 'transitionMembershipAdmissionSession');
+    const store = tx.objectStore('membershipAdmissionSessions');
+    const request = store.get([input.workspaceId, input.establishmentId, toHex(input.eventId)]);
+    let result: MembershipAdmissionSessionRecord | undefined;
+    let validationError: Error | undefined;
+    request.onsuccess = () => {
+      const current = request.result as MembershipAdmissionSessionRecord | undefined;
+      if (!current) {
+        validationError = new Error('Durable membership admission session does not exist.');
+        try { tx.abort(); } catch {}
+        return;
+      }
+      const nowMs = input.nowMs ?? Date.now();
+      if (current.state === input.nextState) {
+        const merged = [...new Set([...(current.importedEventIds ?? []), ...(input.importedEventIds ?? [])])].sort();
+        if (merged.length !== (current.importedEventIds ?? []).length
+          || merged.some((id, index) => id !== current.importedEventIds[index])) {
+          current.importedEventIds = merged;
+          current.stateVersion += 1;
+          current.updatedAt = new Date(nowMs).toISOString();
+          store.put(current);
+        }
+        result = current;
+        return;
+      }
+      if (terminal.has(current.state) || current.state !== input.expectedState
+        || !transitions[current.state].includes(input.nextState)) {
+        validationError = new Error('Invalid or stale membership admission state transition.');
+        try { tx.abort(); } catch {}
+        return;
+      }
+      if (nowMs >= current.expiresAtMs && input.nextState !== 'expired'
+        && input.nextState !== 'revoked' && input.nextState !== 'cancelled') {
+        validationError = new Error('Membership admission session has expired.');
+        try { tx.abort(); } catch {}
+        return;
+      }
+      const merged = [...new Set([...(current.importedEventIds ?? []), ...(input.importedEventIds ?? [])])].sort();
+      if (merged.length > MAX_EVENTS) {
+        validationError = new Error('Admission imported event set exceeds bounds.');
+        try { tx.abort(); } catch {}
+        return;
+      }
+      if (input.nextState === 'history_verified') {
+        if (!input.manifest || merged.length !== input.manifest.eventIds.length) {
+          validationError = new Error('Admission history cannot be verified before its full manifest is imported.');
+          try { tx.abort(); } catch {}
+          return;
+        }
+        const expectedIds = [...input.manifest.eventIds].sort();
+        if (new Set(expectedIds).size !== expectedIds.length
+          || merged.some((id, index) => id !== expectedIds[index])) {
+          validationError = new Error('Admission imported event set does not match the exact history manifest.');
+          try { tx.abort(); } catch {}
+          return;
+        }
+        current.manifestRevision = input.manifest.revision;
+        current.manifestEventIds = expectedIds;
+        current.manifestFrontierDigest = new Uint8Array(input.manifest.frontierDigest);
+      }
+      current.importedEventIds = merged;
+      current.state = input.nextState;
+      current.stateVersion += 1;
+      current.updatedAt = new Date(nowMs).toISOString();
+      store.put(current);
+      result = current;
+    };
+    request.onerror = () => {
+      validationError = request.error ?? new Error('Admission session state read failed.');
+      try { tx.abort(); } catch {}
+    };
+    try { await completion; } catch (error) { if (validationError) throw validationError; throw error; }
+    if (!result) throw new Error('Admission state transition completed without a durable record.');
+    return result;
+  }
 
   /** Provision the external trust root. Existing anchors cannot be silently replaced. */
   public async storeTrustedAnchor(
