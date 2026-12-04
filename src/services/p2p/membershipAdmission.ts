@@ -42,18 +42,28 @@ export type MembershipAdmissionMessage =
   | { version: 1; type: 'proof'; eventId: string; signature: string }
   | { version: 1; type: 'decline'; reason: 'user_cancelled' | 'offer_expired' }
   | { version: 1; type: 'grant'; eventId: string; envelope: string }
+  | { version: 1; type: 'history_manifest'; revision: number; eventCount: number; frontierDigest: string }
+  | { version: 1; type: 'history_page'; pageIndex: number; events: Array<{ eventId: string; envelope: string }> }
   | { version: 1; type: 'ack'; eventId: string };
 
 export interface MembershipAdmissionOffer {
   eventId: Uint8Array;
   proofChallenge: Uint8Array;
   expiresAtMs: number;
+  anchor: { ownerDeviceId: Uint8Array; ownerPublicKey: Uint8Array };
   draft: MembershipEventDraftBuildWire;
 }
 
 type AdmissionRepository = Pick<
   MembershipIndexedDbRepository,
-  'getSnapshot' | 'appendLocalEvent' | 'applyInboundBatch' | 'getPeerCursor' | 'listRegistry'
+  | 'getSnapshot'
+  | 'storeTrustedAnchor'
+  | 'appendLocalEvent'
+  | 'applyInboundBatch'
+  | 'getPeerCursor'
+  | 'listRegistry'
+  | 'getMembershipHistoryManifest'
+  | 'getMembershipHistoryPage'
 >;
 
 export interface MembershipAdmissionApproval {
@@ -64,6 +74,8 @@ export interface MembershipAdmissionApproval {
   role: 0 | 1 | 2;
   capabilities: bigint;
   targetPublicKey: Uint8Array;
+  trustedGenesisOwnerDeviceId: Uint8Array;
+  trustedGenesisOwnerPublicKey: Uint8Array;
   expiresAtMs: number;
 }
 
@@ -298,6 +310,10 @@ export function encodeMembershipAdmissionOffer(offer: MembershipAdmissionOffer):
     expiresAtMs: offer.expiresAtMs,
     eventId: toBase64(offer.eventId),
     proofChallenge: toBase64(offer.proofChallenge),
+    anchor: {
+      ownerDeviceId: toBase64(offer.anchor.ownerDeviceId),
+      ownerPublicKey: toBase64(offer.anchor.ownerPublicKey),
+    },
     draft: encodeDraft(offer.draft),
   };
   const bytes = encoder.encode(JSON.stringify(body));
@@ -311,23 +327,41 @@ export function decodeMembershipAdmissionOffer(bytes: Uint8Array): MembershipAdm
   try { value = JSON.parse(decoder.decode(bytes)); } catch { throw new Error('Membership admission offer is not valid UTF-8 JSON.'); }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Membership admission offer must be an object.');
   const body = value as Record<string, unknown>;
-  if (Object.keys(body).sort().join(',') !== 'draft,eventId,expiresAtMs,proofChallenge,protocolVersion'
+  if (Object.keys(body).sort().join(',') !== 'anchor,draft,eventId,expiresAtMs,proofChallenge,protocolVersion'
     || body.protocolVersion !== PROTOCOL_VERSION
     || !Number.isSafeInteger(body.expiresAtMs) || (body.expiresAtMs as number) <= 0) {
     throw new Error('Membership admission offer has unsupported or malformed fields.');
   }
   const draft = decodeDraft(body.draft);
+  if (!body.anchor || typeof body.anchor !== 'object' || Array.isArray(body.anchor)) {
+    throw new Error('Admission offer is missing its trusted Genesis anchor.');
+  }
+  const anchorValue = body.anchor as Record<string, unknown>;
+  if (Object.keys(anchorValue).sort().join(',') !== 'ownerDeviceId,ownerPublicKey') {
+    throw new Error('Admission offer trusted Genesis anchor has unknown or missing fields.');
+  }
+  const anchor = {
+    ownerDeviceId: fromBase64(String(anchorValue.ownerDeviceId), 'Genesis owner device ID', 256),
+    ownerPublicKey: fromBase64(String(anchorValue.ownerPublicKey), 'Genesis owner public key', 65),
+  };
+  if (!anchor.ownerDeviceId.length || anchor.ownerPublicKey.length !== 65) {
+    throw new Error('Admission offer trusted Genesis anchor is invalid.');
+  }
   const eventId = fromBase64(String(body.eventId), 'event ID', 32);
   const proofChallenge = fromBase64(String(body.proofChallenge), 'proof challenge', 128);
   if (eventId.length !== 32 || proofChallenge.length !== 88) {
     throw new Error('Membership admission offer has an invalid event ID or proof challenge.');
   }
-  const offer = { eventId, proofChallenge, expiresAtMs: body.expiresAtMs as number, draft };
+  const offer = { eventId, proofChallenge, expiresAtMs: body.expiresAtMs as number, anchor, draft };
   if (!equalBytes(encoder.encode(JSON.stringify({
     protocolVersion: PROTOCOL_VERSION,
     expiresAtMs: offer.expiresAtMs,
     eventId: toBase64(offer.eventId),
     proofChallenge: toBase64(offer.proofChallenge),
+    anchor: {
+      ownerDeviceId: toBase64(offer.anchor.ownerDeviceId),
+      ownerPublicKey: toBase64(offer.anchor.ownerPublicKey),
+    },
     draft: encodeDraft(offer.draft),
   })), bytes)) {
     throw new Error('Membership admission offer is not canonically encoded.');
@@ -374,6 +408,40 @@ function decodeMessage(value: string): MembershipAdmissionMessage {
     fromBase64(message.envelope, 'canonical event envelope', MAX_EVENT_BYTES);
     return message as MembershipAdmissionMessage;
   }
+  if (message.type === 'history_manifest'
+    && Number.isSafeInteger(message.revision) && (message.revision as number) > 0
+    && Number.isSafeInteger(message.eventCount) && (message.eventCount as number) > 0
+    && (message.eventCount as number) <= 4096
+    && typeof message.frontierDigest === 'string'
+    && Object.keys(message).sort().join(',') === 'eventCount,frontierDigest,revision,type,version') {
+    if (fromBase64(message.frontierDigest, 'history frontier digest', 32).length !== 32) {
+      throw new Error('Membership history manifest frontier digest must be 32 bytes.');
+    }
+    return message as MembershipAdmissionMessage;
+  }
+  if (message.type === 'history_page'
+    && Number.isSafeInteger(message.pageIndex) && (message.pageIndex as number) >= 0
+    && Array.isArray(message.events) && message.events.length > 0 && message.events.length <= 64
+    && Object.keys(message).sort().join(',') === 'events,pageIndex,type,version') {
+    const seen = new Set<string>();
+    for (const entry of message.events) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new Error('Membership history page contains an invalid event entry.');
+      }
+      const row = entry as Record<string, unknown>;
+      if (Object.keys(row).sort().join(',') !== 'envelope,eventId'
+        || typeof row.eventId !== 'string' || typeof row.envelope !== 'string') {
+        throw new Error('Membership history page event has unknown or missing fields.');
+      }
+      if (fromBase64(row.eventId, 'history event ID', 32).length !== 32
+        || fromBase64(row.envelope, 'history canonical envelope', MAX_EVENT_BYTES).length === 0
+        || seen.has(row.eventId)) {
+        throw new Error('Membership history page contains an invalid or duplicate event.');
+      }
+      seen.add(row.eventId);
+    }
+    return message as MembershipAdmissionMessage;
+  }
   if (message.type === 'ack' && typeof message.eventId === 'string'
     && Object.keys(message).sort().join(',') === 'eventId,type,version') {
     fromBase64(message.eventId, 'ack event ID', 32);
@@ -404,6 +472,7 @@ async function createOffer(
   transcriptHash: Uint8Array,
   expiresAtMs: number,
   now: number,
+  anchor: { ownerDeviceId: Uint8Array; ownerPublicKey: Uint8Array },
   runtime?: MembershipEventBuilderRuntime,
 ): Promise<MembershipAdmissionOffer> {
   if (!Number.isSafeInteger(expiresAtMs) || expiresAtMs <= now
@@ -424,6 +493,10 @@ async function createOffer(
     eventId: prepared.eventId,
     proofChallenge: encodeAdmissionProofChallenge(prepared.eventId, transcriptHash),
     expiresAtMs,
+    anchor: {
+      ownerDeviceId: new Uint8Array(anchor.ownerDeviceId),
+      ownerPublicKey: new Uint8Array(anchor.ownerPublicKey),
+    },
     draft,
   };
 }
@@ -483,6 +556,10 @@ export async function runMembershipAdmissionInviter(
     input.transcriptHash,
     input.expiresAtMs ?? currentTime + 60_000,
     currentTime,
+    {
+      ownerDeviceId: snapshot.anchor.ownerDeviceId,
+      ownerPublicKey: snapshot.anchor.ownerPublicKey,
+    },
     input.builderRuntime,
   );
   const offerBytes = encodeMembershipAdmissionOffer(offer);
@@ -506,6 +583,8 @@ export async function runMembershipAdmissionInviter(
     role: input.draft.role!,
     capabilities: input.draft.capabilities,
     targetPublicKey: input.draft.targetPublicKey!,
+    trustedGenesisOwnerDeviceId: offer.anchor.ownerDeviceId,
+    trustedGenesisOwnerPublicKey: offer.anchor.ownerPublicKey,
     expiresAtMs: offer.expiresAtMs,
   });
   if (!approved) {
@@ -533,6 +612,47 @@ export async function runMembershipAdmissionInviter(
       eventId: toBase64(result.eventId),
       envelope: toBase64(result.canonicalEnvelope),
     });
+    const manifest = await input.repository.getMembershipHistoryManifest(
+      input.workspaceId, input.establishmentId,
+    );
+    await input.channel.send({
+      version: 1,
+      type: 'history_manifest',
+      revision: manifest.revision,
+      eventCount: manifest.eventIds.length,
+      frontierDigest: toBase64(manifest.frontierDigest),
+    });
+    let offset = 0;
+    let pageIndex = 0;
+    while (offset < manifest.eventIds.length) {
+      let limit = Math.min(32, manifest.eventIds.length - offset);
+      let pageMessage: MembershipAdmissionMessage | undefined;
+      while (!pageMessage) {
+        const rows = await input.repository.getMembershipHistoryPage(
+          input.workspaceId, input.establishmentId, manifest, offset, limit,
+        );
+        const candidate: MembershipAdmissionMessage = {
+          version: 1,
+          type: 'history_page',
+          pageIndex,
+          events: rows.map((row) => ({
+            eventId: toBase64(Uint8Array.from(row.eventId.match(/.{2}/g) ?? [], (part) => Number.parseInt(part, 16))),
+            envelope: toBase64(row.canonicalEnvelope),
+          })),
+        };
+        try {
+          encodeMessage(candidate);
+          pageMessage = candidate;
+        } catch (error) {
+          if (limit === 1) throw error;
+          limit = Math.max(1, Math.floor(limit / 2));
+        }
+      }
+      const sentCount = pageMessage.type === 'history_page' ? pageMessage.events.length : 0;
+      await input.channel.send(pageMessage);
+      offset += sentCount;
+      pageIndex += 1;
+    }
     const ack = await input.channel.receive();
     if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), result.eventId)) {
       throw new Error('Joiner did not acknowledge the exact committed admission event.');
@@ -566,11 +686,6 @@ export async function runMembershipAdmissionJoiner(
 ): Promise<{ status: 'accepted' | 'cancelled'; eventId?: Uint8Array }> {
   const now = input.now ?? Date.now;
   if (input.transcriptHash.length !== 32) throw new Error('Joiner requires a 32-byte confirmed PAKE transcript hash.');
-  const snapshot = await input.repository.getSnapshot(input.workspaceId, input.establishmentId);
-  if (snapshot.anchor.workspaceId !== input.workspaceId
-    || snapshot.anchor.establishmentId !== input.establishmentId) {
-    throw new Error('Joiner must have a trusted Genesis anchor before admission can proceed.');
-  }
 
   const message = await input.channel.receive();
   if (message.type !== 'offer') throw new Error('Joiner expected an admission offer.');
@@ -606,6 +721,8 @@ export async function runMembershipAdmissionJoiner(
     role: offer.draft.role!,
     capabilities: offer.draft.capabilities,
     targetPublicKey: localPublicKey,
+    trustedGenesisOwnerDeviceId: offer.anchor.ownerDeviceId,
+    trustedGenesisOwnerPublicKey: offer.anchor.ownerPublicKey,
     expiresAtMs: offer.expiresAtMs,
   });
   if (!approved) {
@@ -616,6 +733,19 @@ export async function runMembershipAdmissionJoiner(
     await input.channel.send({ version: 1, type: 'decline', reason: 'offer_expired' });
     return { status: 'cancelled' };
   }
+  await input.repository.storeTrustedAnchor(
+    input.workspaceId,
+    input.establishmentId,
+    offer.anchor.ownerDeviceId,
+    offer.anchor.ownerPublicKey,
+    'authenticated_admission',
+  );
+  const pinnedSnapshot = await input.repository.getSnapshot(input.workspaceId, input.establishmentId);
+  if (!equalBytes(pinnedSnapshot.anchor.ownerDeviceId, offer.anchor.ownerDeviceId)
+    || !equalBytes(pinnedSnapshot.anchor.ownerPublicKey, offer.anchor.ownerPublicKey)) {
+    throw new Error('Persisted trusted Genesis anchor does not match the explicitly approved inviter anchor.');
+  }
+
   const signature = await signAdmissionProof(offer.draft, input.identity, input.builderRuntime);
   await input.channel.send({
     version: 1,
@@ -635,7 +765,7 @@ export async function runMembershipAdmissionJoiner(
   const metadata = await inspect(envelope);
   assertMetadataMatchesOffer(metadata, offer);
 
-  const peerCursor = await input.repository.getPeerCursor(
+  let peerCursor = await input.repository.getPeerCursor(
     input.workspaceId,
     input.establishmentId,
     toHex(input.inviterDeviceId),
@@ -643,7 +773,7 @@ export async function runMembershipAdmissionJoiner(
   if (!Number.isSafeInteger(peerCursor) || peerCursor < 0 || peerCursor >= Number.MAX_SAFE_INTEGER) {
     throw new Error('Joiner membership peer cursor is outside safe integer bounds.');
   }
-  const report = await input.repository.applyInboundBatch({
+  const initialReport = await input.repository.applyInboundBatch({
     workspaceId: input.workspaceId,
     establishmentId: input.establishmentId,
     peerId: toHex(input.inviterDeviceId),
@@ -651,8 +781,70 @@ export async function runMembershipAdmissionJoiner(
     nextCursor: peerCursor + 1,
     canonicalEnvelopes: [envelope],
   });
-  if (report.pendingEvents || report.disputedEvents || report.rejectedEvents) {
-    throw new Error('Rust historical evaluator did not accept the inviter admission event.');
+  if (initialReport.disputedEvents || initialReport.rejectedEvents) {
+    throw new Error('Admission grant conflicts with the trusted membership history.');
+  }
+
+  const manifestMessage = await input.channel.receive();
+  if (manifestMessage.type !== 'history_manifest') {
+    throw new Error('Joiner expected the inviter membership history manifest.');
+  }
+  const expectedDigest = fromBase64(manifestMessage.frontierDigest, 'history frontier digest', 32);
+  if (manifestMessage.eventCount < 1 || manifestMessage.eventCount > 4096
+    || manifestMessage.revision < 1 || expectedDigest.length !== 32) {
+    throw new Error('Inviter membership history manifest is outside protocol bounds.');
+  }
+  const receivedIds = new Set<string>();
+  let receivedCount = 0;
+  let expectedPageIndex = 0;
+  while (receivedCount < manifestMessage.eventCount) {
+    const pageMessage = await input.channel.receive();
+    if (pageMessage.type !== 'history_page' || pageMessage.pageIndex !== expectedPageIndex
+      || receivedCount + pageMessage.events.length > manifestMessage.eventCount) {
+      throw new Error('Membership history page sequence or event count is invalid.');
+    }
+    const pageEnvelopes: Uint8Array[] = [];
+    for (const entry of pageMessage.events) {
+      const pageEventId = fromBase64(entry.eventId, 'history event ID', 32);
+      const pageEnvelope = fromBase64(entry.envelope, 'history canonical envelope', MAX_EVENT_BYTES);
+      const pageMetadata = await inspect(pageEnvelope);
+      const id = toHex(pageEventId);
+      if (pageEventId.length !== 32 || receivedIds.has(id)
+        || !equalBytes(pageMetadata.eventId, pageEventId)
+        || !equalBytes(pageMetadata.workspaceId, encoder.encode(input.workspaceId))
+        || !equalBytes(pageMetadata.establishmentId, encoder.encode(input.establishmentId))) {
+        throw new Error('Membership history page contains a duplicate or mismatched canonical event.');
+      }
+      receivedIds.add(id);
+      pageEnvelopes.push(pageEnvelope);
+    }
+    peerCursor = await input.repository.getPeerCursor(
+      input.workspaceId, input.establishmentId, toHex(input.inviterDeviceId),
+    );
+    if (peerCursor >= Number.MAX_SAFE_INTEGER) throw new Error('Joiner membership peer cursor exhausted.');
+    const report = await input.repository.applyInboundBatch({
+      workspaceId: input.workspaceId,
+      establishmentId: input.establishmentId,
+      peerId: toHex(input.inviterDeviceId),
+      expectedCursor: peerCursor,
+      nextCursor: peerCursor + 1,
+      canonicalEnvelopes: pageEnvelopes,
+    });
+    if (report.disputedEvents || report.rejectedEvents) {
+      throw new Error('Transferred membership history contains disputed or rejected events.');
+    }
+    receivedCount += pageEnvelopes.length;
+    expectedPageIndex += 1;
+  }
+  if (!receivedIds.has(toHex(offer.eventId))) {
+    throw new Error('Transferred membership history does not contain the committed admission event.');
+  }
+  const localManifest = await input.repository.getMembershipHistoryManifest(
+    input.workspaceId, input.establishmentId,
+  );
+  if (localManifest.eventIds.length !== manifestMessage.eventCount
+    || !equalBytes(localManifest.frontierDigest, expectedDigest)) {
+    throw new Error('Imported membership history does not match the inviter final frontier digest.');
   }
   const registry = await input.repository.listRegistry(input.workspaceId, input.establishmentId);
   const admitted = registry.find((row: MembershipRegistryRecord) => row.deviceId === toHex(input.localDeviceId));
