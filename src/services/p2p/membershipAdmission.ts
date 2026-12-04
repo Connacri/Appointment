@@ -20,7 +20,6 @@ import type {
   MembershipEventMetadataWire,
 } from './membershipWasmCodec';
 import type {
-  MembershipAdmissionSessionState,
   MembershipIndexedDbRepository,
   MembershipRegistryRecord,
 } from './membershipIndexedDbRepository';
