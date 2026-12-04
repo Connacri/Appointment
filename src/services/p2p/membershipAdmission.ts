@@ -20,6 +20,7 @@ import type {
   MembershipEventMetadataWire,
 } from './membershipWasmCodec';
 import type {
+  MembershipAdmissionSessionState,
   MembershipIndexedDbRepository,
   MembershipRegistryRecord,
 } from './membershipIndexedDbRepository';
@@ -58,6 +59,9 @@ type AdmissionRepository = Pick<
   MembershipIndexedDbRepository,
   | 'getSnapshot'
   | 'storeTrustedAnchor'
+  | 'beginAdmissionSession'
+  | 'getAdmissionSession'
+  | 'transitionAdmissionSession'
   | 'appendLocalEvent'
   | 'applyInboundBatch'
   | 'getPeerCursor'
@@ -737,13 +741,21 @@ export async function runMembershipAdmissionJoiner(
     await input.channel.send({ version: 2, type: 'decline', reason: 'offer_expired' });
     return { status: 'cancelled' };
   }
-  await input.repository.storeTrustedAnchor(
-    input.workspaceId,
-    input.establishmentId,
-    offer.anchor.ownerDeviceId,
-    offer.anchor.ownerPublicKey,
-    'authenticated_admission',
-  );
+  const session = await input.repository.beginAdmissionSession({
+    workspaceId: input.workspaceId,
+    establishmentId: input.establishmentId,
+    eventId: offer.eventId,
+    inviterDeviceId: input.inviterDeviceId,
+    joiningDeviceId: input.localDeviceId,
+    ownerDeviceId: offer.anchor.ownerDeviceId,
+    ownerPublicKey: offer.anchor.ownerPublicKey,
+    targetPublicKey: localPublicKey,
+    expiresAtMs: offer.expiresAtMs,
+    nowMs: now(),
+  });
+  if (session.state !== 'approved') {
+    throw new Error('This admission already has durable progress; a fresh-offer restart is forbidden. Resume it through a new authenticated session.');
+  }
   const pinnedSnapshot = await input.repository.getSnapshot(input.workspaceId, input.establishmentId);
   if (!equalBytes(pinnedSnapshot.anchor.ownerDeviceId, offer.anchor.ownerDeviceId)
     || !equalBytes(pinnedSnapshot.anchor.ownerPublicKey, offer.anchor.ownerPublicKey)) {
@@ -757,9 +769,19 @@ export async function runMembershipAdmissionJoiner(
     eventId: toBase64(offer.eventId),
     signature: toBase64(signature),
   });
+  await input.repository.transitionAdmissionSession({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    eventId: offer.eventId, expectedState: 'approved', nextState: 'proof_sent', nowMs: now(),
+  });
 
   const grant = await input.channel.receive();
-  if (grant.type === 'decline') return { status: 'cancelled' };
+  if (grant.type === 'decline') {
+    await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: offer.eventId, expectedState: 'proof_sent', nextState: 'cancelled', nowMs: now(),
+    });
+    return { status: 'cancelled' };
+  }
   if (grant.type !== 'grant'
     || !equalBytes(fromBase64(grant.eventId, 'grant event ID', 32), offer.eventId)) {
     throw new Error('Joiner expected the inviter grant for the exact approved admission event.');
@@ -769,10 +791,11 @@ export async function runMembershipAdmissionJoiner(
   const metadata = await inspect(envelope);
   assertMetadataMatchesOffer(metadata, offer);
 
+  const admissionPeerId = 'admission:' + toHex(offer.eventId) + ':' + toHex(input.inviterDeviceId);
   let peerCursor = await input.repository.getPeerCursor(
     input.workspaceId,
     input.establishmentId,
-    toHex(input.inviterDeviceId),
+    admissionPeerId,
   );
   if (!Number.isSafeInteger(peerCursor) || peerCursor < 0 || peerCursor >= Number.MAX_SAFE_INTEGER) {
     throw new Error('Joiner membership peer cursor is outside safe integer bounds.');
@@ -780,7 +803,7 @@ export async function runMembershipAdmissionJoiner(
   const initialReport = await input.repository.applyInboundBatch({
     workspaceId: input.workspaceId,
     establishmentId: input.establishmentId,
-    peerId: toHex(input.inviterDeviceId),
+    peerId: admissionPeerId,
     expectedCursor: peerCursor,
     nextCursor: peerCursor + 1,
     canonicalEnvelopes: [envelope],
@@ -788,6 +811,15 @@ export async function runMembershipAdmissionJoiner(
   if (initialReport.disputedEvents || initialReport.rejectedEvents) {
     throw new Error('Admission grant conflicts with the trusted membership history.');
   }
+  await input.repository.transitionAdmissionSession({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    eventId: offer.eventId, expectedState: 'proof_sent', nextState: 'grant_received',
+    importedEventIds: [toHex(offer.eventId)], nowMs: now(),
+  });
+  await input.repository.transitionAdmissionSession({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    eventId: offer.eventId, expectedState: 'grant_received', nextState: 'history_importing', nowMs: now(),
+  });
 
   const manifestMessage = await input.channel.receive();
   if (manifestMessage.type !== 'history_manifest') {
@@ -823,13 +855,13 @@ export async function runMembershipAdmissionJoiner(
       pageEnvelopes.push(pageEnvelope);
     }
     peerCursor = await input.repository.getPeerCursor(
-      input.workspaceId, input.establishmentId, toHex(input.inviterDeviceId),
+      input.workspaceId, input.establishmentId, admissionPeerId,
     );
     if (peerCursor >= Number.MAX_SAFE_INTEGER) throw new Error('Joiner membership peer cursor exhausted.');
     const report = await input.repository.applyInboundBatch({
       workspaceId: input.workspaceId,
       establishmentId: input.establishmentId,
-      peerId: toHex(input.inviterDeviceId),
+      peerId: admissionPeerId,
       expectedCursor: peerCursor,
       nextCursor: peerCursor + 1,
       canonicalEnvelopes: pageEnvelopes,
@@ -837,6 +869,12 @@ export async function runMembershipAdmissionJoiner(
     if (report.disputedEvents || report.rejectedEvents) {
       throw new Error('Transferred membership history contains disputed or rejected events.');
     }
+    await input.repository.transitionAdmissionSession({
+      workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+      eventId: offer.eventId, expectedState: 'history_importing', nextState: 'history_importing',
+      importedEventIds: pageMessage.events.map((entry) => toHex(fromBase64(entry.eventId, 'history event ID', 32))),
+      nowMs: now(),
+    });
     receivedCount += pageEnvelopes.length;
     expectedPageIndex += 1;
   }
@@ -859,7 +897,25 @@ export async function runMembershipAdmissionJoiner(
     || !equalBytes(admitted.publicKey, localPublicKey)) {
     throw new Error('Durable membership projection does not contain this device as the admitted active identity.');
   }
+  await input.repository.transitionAdmissionSession({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    eventId: offer.eventId, expectedState: 'history_importing', nextState: 'history_verified',
+    manifest: {
+      revision: manifestMessage.revision,
+      eventIds: receivedEventIds,
+      frontierDigest: expectedDigest,
+    },
+    nowMs: now(),
+  });
+  await input.repository.transitionAdmissionSession({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    eventId: offer.eventId, expectedState: 'history_verified', nextState: 'ack_pending', nowMs: now(),
+  });
   await input.channel.send({ version: 2, type: 'ack', eventId: toBase64(offer.eventId) });
+  await input.repository.transitionAdmissionSession({
+    workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+    eventId: offer.eventId, expectedState: 'ack_pending', nextState: 'completed', nowMs: now(),
+  });
   return { status: 'accepted', eventId: offer.eventId };
 }
 
