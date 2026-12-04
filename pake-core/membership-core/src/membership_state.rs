@@ -1040,6 +1040,7 @@ mod tests {
         previous: Option<[u8; 32]>,
         target_id: &[u8],
         target_key: [u8; 65],
+        target_signer: &SigningKey,
         admins: &[TrustedMembershipKey],
         actor_key: &SigningKey,
     ) -> MembershipEvent {
@@ -1061,11 +1062,12 @@ mod tests {
             issued_at_ms: 1_795_000_000_100 + actor_sequence,
             reason: Vec::new(),
         };
-        signed(
-            MembershipEvent::from_draft(draft).unwrap(),
-            b"root",
-            actor_key,
-        )
+        let event = MembershipEvent::from_draft(draft).unwrap();
+        let target_proof: Signature = target_signer.sign(&event.admission_proof_bytes().unwrap());
+        let event = event
+            .with_signature(target_id.to_vec(), target_proof.to_bytes().into())
+            .unwrap();
+        signed(event, b"root", actor_key)
     }
 
     struct AddAdminArgs<'a> {
@@ -1270,6 +1272,7 @@ mod tests {
             Some(*genesis.event_id()),
             b"device-b",
             public_key(&device_b),
+            &device_b,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1278,6 +1281,7 @@ mod tests {
             Some(*admit_b.event_id()),
             b"device-x",
             public_key(&device_x),
+            &device_x,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1286,6 +1290,7 @@ mod tests {
             Some(*admit_x.event_id()),
             b"device-y",
             public_key(&device_y),
+            &device_y,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1306,14 +1311,17 @@ mod tests {
                 public_key: public_key(&device_b),
             },
         ];
+        let device_p = signing_key(24);
         let owner_admission = admit(
             6,
             Some(*promote_b.event_id()),
             b"device-p",
-            public_key(&signing_key(24)),
+            public_key(&device_p),
+            &device_p,
             &admins,
             &owner,
         );
+        let device_q = signing_key(25);
         let second_admin_admission = {
             let draft = MembershipEventDraft {
                 kind: MembershipEventKind::AdmitDevice,
@@ -1325,7 +1333,7 @@ mod tests {
                 causal_frontier: alloc::vec![frontier(b"root", 5)],
                 admin_set_digest: membership_admin_set_digest(&admins).unwrap(),
                 target_device_id: b"device-q".to_vec(),
-                target_public_key: Some(public_key(&signing_key(25))),
+                target_public_key: Some(public_key(&device_q)),
                 recovery_public_key: None,
                 role: Some(MembershipRole::Operator),
                 capabilities: MEMBERSHIP_SUPPORTED_CAPABILITIES,
@@ -1333,11 +1341,12 @@ mod tests {
                 issued_at_ms: 1_795_000_004_001,
                 reason: Vec::new(),
             };
-            signed(
-                MembershipEvent::from_draft(draft).unwrap(),
-                b"device-b",
-                &device_b,
-            )
+            let event = MembershipEvent::from_draft(draft).unwrap();
+            let target_proof: Signature = device_q.sign(&event.admission_proof_bytes().unwrap());
+            let event = event
+                .with_signature(b"device-q".to_vec(), target_proof.to_bytes().into())
+                .unwrap();
+            signed(event, b"device-b", &device_b)
         };
 
         let batch = [
@@ -1382,6 +1391,7 @@ mod tests {
             Some(*genesis.event_id()),
             b"device-b",
             public_key(&device_b),
+            &device_b,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1390,6 +1400,7 @@ mod tests {
             Some(*admit_b.event_id()),
             b"device-x",
             public_key(&target_x),
+            &target_x,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1398,6 +1409,7 @@ mod tests {
             Some(*admit_x.event_id()),
             b"device-y",
             public_key(&target_y),
+            &target_y,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1484,6 +1496,7 @@ mod tests {
             Some(*genesis.event_id()),
             b"device-b",
             public_key(&device_b),
+            &device_b,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1492,6 +1505,7 @@ mod tests {
             Some(*admit_b.event_id()),
             b"device-x",
             public_key(&device_x),
+            &device_x,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1587,6 +1601,7 @@ mod tests {
             Some(*genesis.event_id()),
             b"device-x",
             public_key(&device_x),
+            &device_x,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1595,6 +1610,7 @@ mod tests {
             Some(*admit_x.event_id()),
             b"device-b",
             public_key(&device_b),
+            &device_b,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1677,6 +1693,7 @@ mod tests {
             Some(*genesis.event_id()),
             b"device-x",
             public_key(&device_x),
+            &device_x,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1685,6 +1702,7 @@ mod tests {
             Some(*admit_x.event_id()),
             b"device-b",
             public_key(&device_b),
+            &device_b,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1759,6 +1777,7 @@ mod tests {
             Some(*genesis.event_id()),
             b"device-b",
             public_key(&device_b),
+            &device_b,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1871,6 +1890,7 @@ mod tests {
             Some(*genesis.event_id()),
             b"device-b",
             public_key(&device_b),
+            &device_b,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -1879,6 +1899,7 @@ mod tests {
             Some(*admit_b.event_id()),
             b"device-c",
             public_key(&device_c),
+            &device_c,
             core::slice::from_ref(&root_admin),
             &owner,
         );
@@ -2044,6 +2065,7 @@ mod tests {
             Some(*genesis.event_id()),
             b"device-b",
             public_key(&device_b),
+            &device_b,
             core::slice::from_ref(&root_admin),
             &owner,
         );
