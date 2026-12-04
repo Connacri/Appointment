@@ -1311,8 +1311,7 @@ mod tests {
             .with_signature(b"device-new".to_vec(), wrong_key_signature)
             .unwrap();
         let admin_signature: Signature = administrator.sign(&event.signing_bytes().unwrap());
-        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
-            admin_signature.to_bytes().into();
+        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = admin_signature.to_bytes().into();
         let event = event
             .with_signature(b"device-root".to_vec(), admin_signature)
             .unwrap();
@@ -1332,8 +1331,7 @@ mod tests {
             .with_signature(b"device-new".to_vec(), replayed_proof)
             .unwrap();
         let admin_signature: Signature = administrator.sign(&changed.signing_bytes().unwrap());
-        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] =
-            admin_signature.to_bytes().into();
+        let admin_signature: [u8; MEMBERSHIP_SIGNATURE_LENGTH] = admin_signature.to_bytes().into();
         let changed = changed
             .with_signature(b"device-root".to_vec(), admin_signature)
             .unwrap();
