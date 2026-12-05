@@ -772,3 +772,43 @@ test('admission bootstrap refuses unanchored membership ledger data', async (t) 
 function toHexForTest(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
+
+
+test('expired admission sessions cannot advance same-state checkpoints and are terminalized explicitly', async (t) => {
+  const { db, repository } = await fixture();
+  t.after(() => db.close());
+  const event = eventId(208);
+  await repository.beginAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    inviterDeviceId: encoder.encode('inviter-device'),
+    joiningDeviceId: encoder.encode('joining-device'),
+    ownerDeviceId, ownerPublicKey, targetPublicKey: p256PublicKey(16),
+    expiresAtMs: 20_000, nowMs: 10_000,
+  });
+  await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'approved', nextState: 'proof_sent', nowMs: 11_000,
+  });
+  await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'proof_sent', nextState: 'grant_received', nowMs: 12_000,
+  });
+  await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'grant_received', nextState: 'history_importing', nowMs: 13_000,
+  });
+  await assert.rejects(repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'history_importing', nextState: 'history_importing',
+    importedEventIds: [toHexForTest(eventId(209))], nowMs: 21_000,
+  }), /session has expired/i);
+  const expired = await repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'history_importing', nextState: 'expired', nowMs: 21_000,
+  });
+  assert.equal(expired.state, 'expired');
+  await assert.rejects(repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'expired', nextState: 'history_importing', nowMs: 22_000,
+  }), /invalid or stale/i);
+});
