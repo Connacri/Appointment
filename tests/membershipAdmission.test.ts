@@ -269,9 +269,7 @@ test('inviter commits admission before grant; joiner persists the exact envelope
   });
 
   const [inviterResult, joinerResult] = await Promise.all([inviter, joiner]);
-  assert.equal(inviterResult.attempted, 1);
-  assert.deepEqual(inviterResult.acknowledgedEventIds, [eventHex]);
-  assert.deepEqual(inviterResult.pending, []);
+  assert.equal(inviterResult.status, 'accepted');
   assert.equal(joinerResult.status, 'accepted');
   assert.deepEqual(persistedEnvelope, envelope);
   assert.ok(timeline.indexOf('commit') < timeline.indexOf('grant-send'));
@@ -716,7 +714,9 @@ test('joiner resumes an interrupted admission with a fresh proof and inviter rec
       identity: resumeIdentity, now: () => 10_000, builderRuntime: runtime(),
     }),
   ]);
-  assert.equal(inviterResult.status, 'accepted');
+  assert.equal(inviterResult.attempted, 1);
+  assert.deepEqual(inviterResult.acknowledgedEventIds, [eventHex]);
+  assert.deepEqual(inviterResult.pending, []);
   assert.equal(joinerResult.status, 'accepted');
   assert.equal(state, 'completed');
   assert.equal(acknowledged, true);
