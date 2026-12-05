@@ -299,7 +299,6 @@ export async function createOfflineMembershipRecoveryCredential(
     const additionalData = encodeAssociatedData(scope, publicKey, salt);
     const ciphertext = new Uint8Array(await provider.subtle.encrypt(
       { name: 'AES-GCM', iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(additionalData), tagLength: 128 },
-      
       encryptionKey,
       toArrayBuffer(pkcs8),
     ));
@@ -379,7 +378,7 @@ export async function restoreOfflineMembershipRecoveryCredential(
     const additionalData = encodeAssociatedData(expectedScope, publicKey, salt);
     try {
       plaintext = new Uint8Array(await provider.subtle.decrypt(
-        { name: 'AES-GCM', iv: nonce, additionalData, tagLength: 128 },
+        { name: 'AES-GCM', iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(additionalData), tagLength: 128 },
         encryptionKey,
         toArrayBuffer(ciphertext),
       ));
