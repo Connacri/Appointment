@@ -1011,6 +1011,21 @@ export async function resumeMembershipAdmissionJoiner(
   if (!equalBytes(localPublicKey, session.targetPublicKey)) {
     throw new Error('Local Keystore identity does not match the persisted admission target key.');
   }
+  const localRegistry = await input.repository.listRegistry(
+    input.workspaceId, input.establishmentId, 4096,
+  );
+  const localMembership = localRegistry.find((row) => row.deviceId === toHex(input.localDeviceId));
+  if (localMembership && (localMembership.status !== 'active'
+    || localMembership.admissionEventId !== eventIdHex
+    || !equalBytes(localMembership.publicKey, localPublicKey))) {
+    if (session.state !== 'completed') {
+      await input.repository.transitionAdmissionSession({
+        workspaceId: input.workspaceId, establishmentId: input.establishmentId,
+        eventId: input.eventId, expectedState: session.state, nextState: 'revoked', nowMs: now(),
+      });
+    }
+    throw new Error('Local membership registry no longer authorizes this exact admission event.');
+  }
   const signature = await signAdmissionResumeProof(input.eventId, input.transcriptHash, input.identity);
   if (session.state === 'approved') {
     session = await input.repository.transitionAdmissionSession({
