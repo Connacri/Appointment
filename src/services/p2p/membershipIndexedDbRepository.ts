@@ -369,6 +369,29 @@ export class MembershipIndexedDbRepository {
     return result;
   }
 
+  /** Enumerate this device's establishment-scoped admission checkpoints after restart. */
+  public async listAdmissionSessions(
+    workspaceId: string,
+    establishmentId: string,
+    joiningDeviceId: Uint8Array,
+    limit = 16,
+  ): Promise<MembershipAdmissionSessionRecord[]> {
+    validateScope(workspaceId, establishmentId);
+    if (!joiningDeviceId.length || joiningDeviceId.length > 256
+      || !Number.isSafeInteger(limit) || limit < 1 || limit > 128) {
+      throw new Error('Invalid membership admission session enumeration request.');
+    }
+    const tx = await this.createTransaction(['membershipAdmissionSessions'], 'readonly');
+    const completion = waitForTransactionCompletion(tx, 'listMembershipAdmissionSessions');
+    const rows = await awaitTransaction(completion, requestResult(
+      tx.objectStore('membershipAdmissionSessions').getAll(range(workspaceId, establishmentId)),
+    )) as MembershipAdmissionSessionRecord[];
+    return rows
+      .filter((row) => row.joiningDeviceId === toHex(joiningDeviceId))
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+      .slice(0, limit);
+  }
+
   public async getAdmissionSession(
     workspaceId: string, establishmentId: string, eventId: Uint8Array,
   ): Promise<MembershipAdmissionSessionRecord | undefined> {
