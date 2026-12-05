@@ -16,6 +16,12 @@ const workspaceId = 'workspace-1';
 const establishmentId = 'building-1';
 const ownerDeviceId = encoder.encode('owner-device');
 const ownerPublicKey = new Uint8Array(65).fill(7);
+ownerPublicKey[0] = 4;
+function p256PublicKey(seed: number): Uint8Array {
+  const key = new Uint8Array(65).fill(seed);
+  key[0] = 4;
+  return key;
+}
 
 function envelope(id: number, variant = 0, sequence = 1, previousId?: number, kind = 1): Uint8Array {
   return encoder.encode(JSON.stringify({
@@ -341,7 +347,7 @@ test('trusted anchor mutation during WASM evaluation aborts the ledger commit', 
   const read = store.get([workspaceId, establishmentId]);
   read.onsuccess = () => {
     const current = read.result as { ownerPublicKey: Uint8Array };
-    store.put({ ...current, ownerPublicKey: new Uint8Array(65).fill(12) });
+    store.put({ ...current, ownerPublicKey: p256PublicKey(12) });
   };
   read.onerror = () => mutation.abort();
   await completed;
@@ -593,7 +599,7 @@ test('joiner admission session and trusted Genesis anchor are created atomically
   const event = eventId(201);
   const inviter = encoder.encode('inviter-device');
   const joining = encoder.encode('joining-device');
-  const targetKey = new Uint8Array(65).fill(11);
+  const targetKey = p256PublicKey(11);
   const expiresAtMs = Date.now() + 60_000;
 
   const created = await repository.beginAdmissionSession({
@@ -641,7 +647,7 @@ test('admission session retries are immutable and refuse to adopt an unrelated e
   const replay = await repository.beginAdmissionSession(input);
   assert.equal(replay.stateVersion, first.stateVersion);
   await assert.rejects(repository.beginAdmissionSession({
-    ...input, targetPublicKey: new Uint8Array(65).fill(13),
+    ...input, targetPublicKey: p256PublicKey(13),
   }), /does not match its immutable event/i);
 });
 
@@ -653,7 +659,7 @@ test('admission session state transitions are compare-and-swap, durable and idem
     workspaceId, establishmentId, eventId: event,
     inviterDeviceId: encoder.encode('inviter-device'),
     joiningDeviceId: encoder.encode('joining-device'),
-    ownerDeviceId, ownerPublicKey, targetPublicKey: new Uint8Array(65).fill(14),
+    ownerDeviceId, ownerPublicKey, targetPublicKey: p256PublicKey(14),
     expiresAtMs: Date.now() + 60_000,
   });
 
@@ -757,7 +763,7 @@ test('admission bootstrap refuses unanchored membership ledger data', async (t) 
     workspaceId, establishmentId, eventId: eventId(206),
     inviterDeviceId: encoder.encode('inviter-device'),
     joiningDeviceId: encoder.encode('joining-device'),
-    ownerDeviceId, ownerPublicKey, targetPublicKey: new Uint8Array(65).fill(15),
+    ownerDeviceId, ownerPublicKey, targetPublicKey: p256PublicKey(15),
     expiresAtMs: Date.now() + 60_000,
   }), /unanchored membership events exist/i);
   await assert.rejects(repository.getSnapshot(workspaceId, establishmentId), /snapshot is incomplete/i);
