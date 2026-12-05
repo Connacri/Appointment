@@ -181,3 +181,22 @@ The following is an implementation register, not a relaxation of the normative p
 
 The current source audit baseline is `79fead8d357ef983322439ffd746e3b3f834485d` (2026-12-03). A code-search audit found no application call sites for `createBoundPakeInvite` or `buildAndAppendLocalMembershipEvent`; their current references are definitions and unit tests only. The Windows native server calls `serve_pake_invite`, but this is not an end-to-end admission UX. Issue #57 tracks the complete flow. Keep `SINGLE_DEVICE` until it and the physical acceptance gates are closed.
 
+
+## 12. Durable admission recovery implementation — 2026-12-05
+
+The implementation below is now present on main; it is a protocol foundation and does not yet authorize production multi-device mode.
+
+- **IndexedDB v19:** adds `membershipAdmissionSessions`, keyed by workspace, establishment and exact `AdmitDevice` event ID. The record contains only public recovery metadata, bounded imported event IDs, manifest revision/frontier digest, expiry and state/version timestamps. Private keys, PAKE scalars, Noise secrets, transcript secrets and session keys are not persisted.
+- **Atomic first contact:** `beginAdmissionSession()` commits the trusted Genesis anchor, initial evaluation state and `approved` recovery record in one strict IndexedDB transaction. Existing anchors cannot be replaced or implicitly adopted; unanchored ledger data, mismatched identities and invalid P-256 public keys fail closed.
+- **Durable state machine:** compare-and-swap transitions cover approval, proof delivery, grant receipt, history import, history verification, ACK pending, completion, cancellation, expiry and revocation. Event-ID accumulation is idempotent; expiry prevents further non-terminal progress. `listAdmissionSessions()` makes pending state discoverable after restart.
+- **Fresh-session resume:** `resumeMembershipAdmissionJoiner()` and `runMembershipAdmissionResumeInviter()` use a distinct P-256 low-S proof domain bound to the exact admission event ID and the new PAKE transcript hash. The original signed `AdmitDevice` event and its original proof are never rewritten or reused.
+- **Transfer recovery:** grant and history replay use an admission-event-specific peer cursor. The append-only event-ID checks make duplicate grant/page replay safe. The joiner verifies the complete event set, manifest revision, frontier digest and exact active local registry entry before ACK.
+- **ACK integrity:** ACK carries the exact manifest revision and frontier digest; the inviter rejects an ACK for another event or history frontier. `ack_pending` and `completed` allow safe ACK replay after transport interruption.
+- **Revocation checks:** inviter retry refuses to reconnect to a target that is not active under the exact admission event. Resume inviter rechecks the target before grant/history disclosure and before each page. Joiner resume terminalizes the local session when its registry already reflects revocation.
+- **Retry service:** `retryPendingMembershipAdmissionResumes()` discovers pending inviter deliveries, checks the target before reconnecting, and requires the connector to return the fresh session transcript hash.
+
+The revoked-target retry patch formerly tracked by PR #58 was ported directly to main; that stale PR was closed after the equivalent code and tests were present on main.
+
+**Still release-blocking:** wire these APIs into the actual application discovery/PAKE/Noise lifecycle and explicit user approval UI; complete crash/power-loss fault injection at every boundary; validate Windows CNG ↔ Android Keystore signatures and physical Windows↔Android admission; complete revocation terminalization across offline partitions; independent cryptographic review. No application call sites currently invoke the admission/resume APIs.
+
+Keep production topology `SINGLE_DEVICE`. `MULTI_DEVICE` remains disabled until application integration and all physical/security acceptance gates pass.
