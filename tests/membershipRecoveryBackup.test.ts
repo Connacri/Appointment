@@ -13,7 +13,7 @@ function parseBackup(value: string): Record<string, unknown> {
 }
 
 function lowS(signature: Uint8Array): boolean {
-  const halfOrder = BigInt('0x7fffffff800000007fffffffffffffffde67b50753b80cf25dce5d617e3192a8');
+  const halfOrder = BigInt('0x7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8');
   let s = 0n;
   for (let index = 32; index < 64; index += 1) s = (s << 8n) | BigInt(signature[index]);
   return signature.length === 64 && s > 0n && s <= halfOrder;
