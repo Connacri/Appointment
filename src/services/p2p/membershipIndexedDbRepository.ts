@@ -465,14 +465,26 @@ export class MembershipIndexedDbRepository {
         }
         if (input.manifest && (current.state === 'history_verified' || current.state === 'ack_pending')) {
           const expectedIds = [...input.manifest.eventIds].sort();
-          if (current.manifestRevision !== input.manifest.revision
-            || !current.manifestFrontierDigest
-            || !equalBytes(current.manifestFrontierDigest, input.manifest.frontierDigest)
-            || expectedIds.length !== current.manifestEventIds.length
-            || expectedIds.some((id, index) => id !== current.manifestEventIds[index])) {
-            validationError = new Error('Repeated admission manifest does not match the committed verification checkpoint.');
+          const manifestMatchesImported = expectedIds.length === merged.length
+            && expectedIds.every((id, index) => id === merged[index]);
+          const sameRevision = current.manifestRevision === input.manifest.revision;
+          if (!manifestMatchesImported || current.manifestRevision === null
+            || input.manifest.revision < current.manifestRevision
+            || (sameRevision && (!current.manifestFrontierDigest
+              || !equalBytes(current.manifestFrontierDigest, input.manifest.frontierDigest)
+              || expectedIds.length !== current.manifestEventIds.length
+              || expectedIds.some((id, index) => id !== current.manifestEventIds[index]))) {
+            validationError = new Error('Admission manifest is stale or does not match the fully imported event set.');
             try { tx.abort(); } catch {}
             return;
+          }
+          if (!sameRevision) {
+            current.manifestRevision = input.manifest.revision;
+            current.manifestEventIds = expectedIds;
+            current.manifestFrontierDigest = new Uint8Array(input.manifest.frontierDigest);
+            current.stateVersion += 1;
+            current.updatedAt = new Date(nowMs).toISOString();
+            store.put(current);
           }
         }
         if (merged.length !== (current.importedEventIds ?? []).length
