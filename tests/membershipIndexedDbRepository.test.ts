@@ -640,7 +640,7 @@ test('admission session retries are immutable and refuse to adopt an unrelated e
     workspaceId, establishmentId, eventId: eventId(202),
     inviterDeviceId: encoder.encode('inviter-device'),
     joiningDeviceId: encoder.encode('joining-device'),
-    ownerDeviceId, ownerPublicKey, targetPublicKey: new Uint8Array(65).fill(12),
+    ownerDeviceId, ownerPublicKey, targetPublicKey: p256PublicKey(12),
     expiresAtMs: Date.now() + 60_000,
   };
   const first = await repository.beginAdmissionSession(input);
