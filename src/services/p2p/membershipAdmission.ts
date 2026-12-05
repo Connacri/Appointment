@@ -47,7 +47,7 @@ export type MembershipAdmissionMessage =
   | { version: 2; type: 'grant'; eventId: string; envelope: string }
   | { version: 2; type: 'history_manifest'; revision: number; eventCount: number; frontierDigest: string }
   | { version: 2; type: 'history_page'; pageIndex: number; events: Array<{ eventId: string; envelope: string }> }
-  | { version: 2; type: 'ack'; eventId: string };
+  | { version: 2; type: 'ack'; eventId: string; revision: number; frontierDigest: string };
 
 export interface MembershipAdmissionOffer {
   eventId: Uint8Array;
@@ -459,8 +459,13 @@ function decodeMessage(value: string): MembershipAdmissionMessage {
     return message as MembershipAdmissionMessage;
   }
   if (message.type === 'ack' && typeof message.eventId === 'string'
-    && Object.keys(message).sort().join(',') === 'eventId,type,version') {
+    && Number.isSafeInteger(message.revision) && (message.revision as number) > 0
+    && typeof message.frontierDigest === 'string'
+    && Object.keys(message).sort().join(',') === 'eventId,frontierDigest,revision,type,version') {
     fromBase64(message.eventId, 'ack event ID', 32);
+    if (fromBase64(message.frontierDigest, 'ack frontier digest', 32).length !== 32) {
+      throw new Error('Admission ACK frontier digest must be exactly 32 bytes.');
+    }
     return message as MembershipAdmissionMessage;
   }
   throw new Error('Unknown or malformed membership admission message.');
@@ -670,8 +675,10 @@ export async function runMembershipAdmissionInviter(
       pageIndex += 1;
     }
     const ack = await input.channel.receive();
-    if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), result.eventId)) {
-      throw new Error('Joiner did not acknowledge the exact committed admission event.');
+    if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), result.eventId)
+      || ack.revision !== manifest.revision
+      || !equalBytes(fromBase64(ack.frontierDigest, 'ack frontier digest', 32), manifest.frontierDigest)) {
+      throw new Error('Joiner did not acknowledge the exact committed admission event and history frontier.');
     }
     await input.repository.markAdmissionDeliveryAcknowledged(
       input.workspaceId, input.establishmentId, result.eventId, input.localDeviceId, input.joiningDeviceId,
@@ -932,7 +939,10 @@ export async function runMembershipAdmissionJoiner(
     workspaceId: input.workspaceId, establishmentId: input.establishmentId,
     eventId: offer.eventId, expectedState: 'history_verified', nextState: 'ack_pending', nowMs: now(),
   });
-  await input.channel.send({ version: 2, type: 'ack', eventId: toBase64(offer.eventId) });
+  await input.channel.send({
+    version: 2, type: 'ack', eventId: toBase64(offer.eventId),
+    revision: manifestMessage.revision, frontierDigest: toBase64(expectedDigest),
+  });
   await input.repository.transitionAdmissionSession({
     workspaceId: input.workspaceId, establishmentId: input.establishmentId,
     eventId: offer.eventId, expectedState: 'ack_pending', nextState: 'completed', nowMs: now(),
@@ -1173,7 +1183,10 @@ export async function resumeMembershipAdmissionJoiner(
   }
   // ACK replay is intentional: the joiner may have committed completion just
   // before the transport failed to deliver the prior ACK to the inviter.
-  await input.channel.send({ version: 2, type: 'ack', eventId: toBase64(input.eventId) });
+  await input.channel.send({
+    version: 2, type: 'ack', eventId: toBase64(input.eventId),
+    revision: manifestMessage.revision, frontierDigest: toBase64(expectedDigest),
+  });
   if (session.state === 'ack_pending') {
     await input.repository.transitionAdmissionSession({
       workspaceId: input.workspaceId, establishmentId: input.establishmentId,
@@ -1279,8 +1292,10 @@ export async function runMembershipAdmissionResumeInviter(input: {
     pageIndex += 1;
   }
   const ack = await input.channel.receive();
-  if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'resume ACK event ID', 32), input.eventId)) {
-    throw new Error('Inviter expected an ACK for the exact resumed admission event.');
+  if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'resume ACK event ID', 32), input.eventId)
+    || ack.revision !== manifest.revision
+    || !equalBytes(fromBase64(ack.frontierDigest, 'resume ACK frontier digest', 32), manifest.frontierDigest)) {
+    throw new Error('Inviter expected an ACK for the exact resumed event and history frontier.');
   }
   await assertTargetStillActive();
   await input.repository.markAdmissionDeliveryAcknowledged(
@@ -1564,8 +1579,10 @@ export async function retryMembershipAdmissionGrant(input: {
       pageIndex += 1;
     }
     const ack = await input.channel.receive();
-    if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), input.eventId)) {
-      throw new Error('Joiner did not acknowledge the retried admission event.');
+    if (ack.type !== 'ack' || !equalBytes(fromBase64(ack.eventId, 'ack event ID', 32), input.eventId)
+      || ack.revision !== manifest.revision
+      || !equalBytes(fromBase64(ack.frontierDigest, 'ack frontier digest', 32), manifest.frontierDigest)) {
+      throw new Error('Joiner did not acknowledge the retried admission event and history frontier.');
     }
     await input.repository.markAdmissionDeliveryAcknowledged(
       input.workspaceId, input.establishmentId, input.eventId, input.localDeviceId, input.joiningDeviceId,
