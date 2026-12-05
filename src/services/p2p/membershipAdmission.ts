@@ -1290,6 +1290,81 @@ export async function runMembershipAdmissionResumeInviter(input: {
   return { status: 'accepted', eventId: input.eventId };
 }
 
+
+/**
+ * Outbox-driven inviter resume. The connector must complete a fresh PAKE/Noise
+ * exchange, bind the channel to the requested device, and return that session's
+ * transcript hash; the old admission proof is never accepted here.
+ */
+export async function retryPendingMembershipAdmissionResumes(input: {
+  repository: Pick<MembershipIndexedDbRepository,
+    | 'listPendingAdmissionDeliveries'
+    | 'listRegistry'
+    | 'getAcceptedEvent'
+    | 'getMembershipHistoryManifest'
+    | 'getMembershipHistoryPage'
+    | 'markAdmissionDeliveryAcknowledged'
+  >;
+  workspaceId: string;
+  establishmentId: string;
+  localDeviceId: Uint8Array;
+  connectAuthenticatedPeer: (request: {
+    joiningDeviceId: Uint8Array;
+    eventId: Uint8Array;
+  }) => Promise<{ channel: MembershipAdmissionChannel; transcriptHash: Uint8Array }>;
+  limit?: number;
+  now?: () => number;
+}): Promise<{
+  attempted: number;
+  acknowledgedEventIds: string[];
+  pending: Array<{ eventId: string; joiningDeviceId: string; error: string }>;
+}> {
+  const limit = input.limit ?? 32;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 128
+    || !input.localDeviceId.length || input.localDeviceId.length > 256) {
+    throw new Error('Admission resume retry requires a valid limit and local device identity.');
+  }
+  const deliveries = await input.repository.listPendingAdmissionDeliveries(
+    input.workspaceId, input.establishmentId,
+  );
+  const acknowledgedEventIds: string[] = [];
+  const pending: Array<{ eventId: string; joiningDeviceId: string; error: string }> = [];
+  const batch = deliveries.slice(0, limit);
+  for (const delivery of batch) {
+    const eventId = fromHex(delivery.eventId, 'pending resume event ID');
+    const joiningDeviceId = fromHex(delivery.admissionTargetDeviceId ?? '', 'pending resume target device ID');
+    try {
+      await assertAdmissionTargetStillActive({
+        repository: input.repository, workspaceId: input.workspaceId,
+        establishmentId: input.establishmentId, joiningDeviceId, eventId,
+      });
+      const authenticated = await input.connectAuthenticatedPeer({ joiningDeviceId, eventId });
+      if (authenticated.transcriptHash.length !== 32) {
+        throw new Error('Authenticated resume connector did not return a 32-byte PAKE transcript hash.');
+      }
+      await runMembershipAdmissionResumeInviter({
+        channel: authenticated.channel,
+        repository: input.repository,
+        workspaceId: input.workspaceId,
+        establishmentId: input.establishmentId,
+        localDeviceId: input.localDeviceId,
+        joiningDeviceId,
+        eventId,
+        transcriptHash: authenticated.transcriptHash,
+        now: input.now,
+      });
+      acknowledgedEventIds.push(delivery.eventId);
+    } catch (error) {
+      pending.push({
+        eventId: delivery.eventId,
+        joiningDeviceId: delivery.admissionTargetDeviceId ?? '',
+        error: error instanceof Error ? error.message : 'Unknown admission resume failure.',
+      });
+    }
+  }
+  return { attempted: batch.length, acknowledgedEventIds, pending };
+}
+
 function fromHex(value: string, label: string): Uint8Array {
   if (!value || value.length % 2 !== 0 || !/^[0-9a-f]+$/.test(value)) {
     throw new Error(`Admission ${label} is not canonical lowercase hexadecimal.`);
