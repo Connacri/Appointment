@@ -159,7 +159,13 @@ async function deriveEncryptionKey(
   passphraseBytes: Uint8Array,
   salt: Uint8Array,
 ): Promise<CryptoKey> {
-  const material = await provider.subtle.importKey('raw', toArrayBuffer(passphraseBytes), 'PBKDF2', false, ['deriveKey']);
+  const passphraseBuffer = toArrayBuffer(passphraseBytes);
+  let material: CryptoKey;
+  try {
+    material = await provider.subtle.importKey('raw', passphraseBuffer, 'PBKDF2', false, ['deriveKey']);
+  } finally {
+    new Uint8Array(passphraseBuffer).fill(0);
+  }
   return provider.subtle.deriveKey(
     { name: 'PBKDF2', hash: 'SHA-256', salt: toArrayBuffer(salt), iterations: PBKDF2_ITERATIONS },
     material,
@@ -167,6 +173,21 @@ async function deriveEncryptionKey(
     false,
     ['encrypt', 'decrypt'],
   );
+}
+
+async function importNonExtractableRecoveryKey(provider: Crypto, pkcs8: Uint8Array): Promise<CryptoKey> {
+  const keyBytes = toArrayBuffer(pkcs8);
+  try {
+    return await provider.subtle.importKey(
+      'pkcs8',
+      keyBytes,
+      { name: 'ECDSA', namedCurve: 'P-256' },
+      false,
+      ['sign'],
+    );
+  } finally {
+    new Uint8Array(keyBytes).fill(0);
+  }
 }
 
 function normalizeLowSP256(signature: Uint8Array): Uint8Array {
@@ -297,11 +318,17 @@ export async function createOfflineMembershipRecoveryCredential(
     provider.getRandomValues(nonce);
     const encryptionKey = await deriveEncryptionKey(provider, passphraseBytes, salt);
     const additionalData = encodeAssociatedData(scope, publicKey, salt);
-    const ciphertext = new Uint8Array(await provider.subtle.encrypt(
-      { name: 'AES-GCM', iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(additionalData), tagLength: 128 },
-      encryptionKey,
-      toArrayBuffer(pkcs8),
-    ));
+    const pkcs8ForEncryption = toArrayBuffer(pkcs8);
+    let ciphertext: Uint8Array;
+    try {
+      ciphertext = new Uint8Array(await provider.subtle.encrypt(
+        { name: 'AES-GCM', iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(additionalData), tagLength: 128 },
+        encryptionKey,
+        pkcs8ForEncryption,
+      ));
+    } finally {
+      new Uint8Array(pkcs8ForEncryption).fill(0);
+    }
     const backup: RecoveryBackupEnvelope = {
       format: FORMAT,
       version: VERSION,
@@ -321,13 +348,7 @@ export async function createOfflineMembershipRecoveryCredential(
       throw new Error('Encrypted recovery backup exceeds its size limit.');
     }
 
-    const importedPrivateKey = await provider.subtle.importKey(
-      'pkcs8',
-      toArrayBuffer(pkcs8),
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      false,
-      ['sign'],
-    );
+    const importedPrivateKey = await importNonExtractableRecoveryKey(provider, pkcs8);
     await verifyKeyPair(provider, importedPrivateKey, publicKey, scope);
     return {
       backup: backupText,
@@ -388,13 +409,7 @@ export async function restoreOfflineMembershipRecoveryCredential(
     if (plaintext.length === 0 || plaintext.length > 4096) {
       throw new Error('Decrypted recovery key has an invalid size.');
     }
-    const privateKey = await provider.subtle.importKey(
-      'pkcs8',
-      toArrayBuffer(plaintext),
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      false,
-      ['sign'],
-    );
+    const privateKey = await importNonExtractableRecoveryKey(provider, plaintext);
     await verifyKeyPair(provider, privateKey, publicKey, expectedScope);
     return {
       backup: backupText,
