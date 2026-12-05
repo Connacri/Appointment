@@ -451,6 +451,18 @@ export class MembershipIndexedDbRepository {
         return;
       }
       const nowMs = input.nowMs ?? Date.now();
+      if (!Number.isSafeInteger(nowMs) || nowMs < 0) {
+        validationError = new Error('Admission session transition timestamp is invalid.');
+        try { tx.abort(); } catch {}
+        return;
+      }
+      if (!terminal.has(current.state) && nowMs >= current.expiresAtMs
+        && input.nextState !== 'expired' && input.nextState !== 'revoked'
+        && input.nextState !== 'cancelled') {
+        validationError = new Error('Membership admission session has expired.');
+        try { tx.abort(); } catch {}
+        return;
+      }
       if (current.state === input.nextState) {
         if (terminal.has(current.state)) {
           if ((input.importedEventIds?.length ?? 0) > 0 || input.manifest) {
@@ -504,12 +516,6 @@ export class MembershipIndexedDbRepository {
       if (terminal.has(current.state) || current.state !== input.expectedState
         || !transitions[current.state].includes(input.nextState)) {
         validationError = new Error('Invalid or stale membership admission state transition.');
-        try { tx.abort(); } catch {}
-        return;
-      }
-      if (nowMs >= current.expiresAtMs && input.nextState !== 'expired'
-        && input.nextState !== 'revoked' && input.nextState !== 'cancelled') {
-        validationError = new Error('Membership admission session has expired.');
         try { tx.abort(); } catch {}
         return;
       }
