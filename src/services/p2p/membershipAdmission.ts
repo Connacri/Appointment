@@ -1399,6 +1399,7 @@ export async function retryMembershipAdmissionGrant(input: {
     | 'getMembershipHistoryManifest'
     | 'getMembershipHistoryPage'
     | 'markAdmissionDeliveryAcknowledged'
+    | 'listRegistry'
   >;
   workspaceId: string;
   establishmentId: string;
