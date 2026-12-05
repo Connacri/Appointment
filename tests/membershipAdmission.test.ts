@@ -596,7 +596,7 @@ test('admission resume proof is domain-separated, transcript-bound and cryptogra
 });
 
 
-test('joiner resumes an interrupted admission with a fresh proof and inviter rechecks revocation before history replay', async () => {
+test('joiner resumes an interrupted admission with a fresh proof and inviter rechecks active membership before history replay', async () => {
   const [inviterChannel, joinerChannel] = channelPair();
   const keyPair = await globalThis.crypto.subtle.generateKey(
     { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'],
@@ -726,4 +726,70 @@ test('joiner resumes an interrupted admission with a fresh proof and inviter rec
   assert.equal(state, 'completed');
   assert.equal(acknowledged, true);
   assert.equal(cursor, 2);
+});
+
+
+test('resume retry and inviter both block a revoked target before grant or history disclosure', async () => {
+  const eventIdHex = Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const ownerHex = Array.from(ownerId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  const joiningHex = Array.from(joiningId, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  let connected = false;
+  let sent = 0;
+  const accepted = {
+    workspaceId, establishmentId, eventId: eventIdHex, actorDeviceId: ownerHex,
+    actorSequence: '00000000000000000002', previousActorEventId: null, eventKind: 2,
+    canonicalEnvelope: envelope, evaluationStatus: 'accepted' as const,
+    receivedFromPeer: null, receivedAt: new Date(10_000).toISOString(),
+    admissionDeliveryStatus: 'pending' as const, admissionTargetDeviceId: joiningHex,
+    admissionDeliveryCreatedAt: new Date(10_000).toISOString(),
+  };
+  const repository = {
+    listPendingAdmissionDeliveries: async () => [accepted],
+    getAcceptedEvent: async () => accepted,
+    listRegistry: async () => [{
+      workspaceId, establishmentId, deviceId: joiningHex, publicKey: joiningKey,
+      role: 1, capabilities: '1', status: 'revoked' as const,
+      admissionEventId: eventIdHex, revocationEventId: 'revocation-event',
+    }],
+    getMembershipHistoryManifest: async () => {
+      throw new Error('revoked target must not receive a history manifest');
+    },
+    getMembershipHistoryPage: async () => {
+      throw new Error('revoked target must not receive history pages');
+    },
+    markAdmissionDeliveryAcknowledged: async () => {
+      throw new Error('revoked target must not be acknowledged');
+    },
+  } as unknown as Parameters<typeof retryPendingMembershipAdmissionResumes>[0]['repository'];
+  const retry = await retryPendingMembershipAdmissionResumes({
+    repository, workspaceId, establishmentId, localDeviceId: ownerId,
+    connectAuthenticatedPeer: async () => {
+      connected = true;
+      return { channel: { send: async () => { sent += 1; }, receive: async () => {
+        throw new Error('revoked target must not receive a grant');
+      } }, transcriptHash: new Uint8Array(32).fill(1) };
+    },
+  });
+  assert.equal(retry.attempted, 1);
+  assert.equal(retry.acknowledgedEventIds.length, 0);
+  assert.equal(retry.pending.length, 1);
+  assert.equal(connected, false);
+
+  await assert.rejects(runMembershipAdmissionResumeInviter({
+    channel: {
+      async send() { sent += 1; },
+      async receive() {
+        return {
+          version: 2, type: 'resume_proof',
+          eventId: Buffer.from(eventId).toString('base64'),
+          signature: Buffer.from(new Uint8Array(64)).toString('base64'),
+        };
+      },
+    },
+    repository: repository as unknown as Parameters<typeof runMembershipAdmissionResumeInviter>[0]['repository'],
+    workspaceId, establishmentId, localDeviceId: ownerId,
+    joiningDeviceId: joiningId, eventId,
+    transcriptHash: new Uint8Array(32).fill(1),
+  }), /target is not active under this exact admission event/i);
+  assert.equal(sent, 0);
 });
