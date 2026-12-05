@@ -29,6 +29,12 @@ const P256_ORDER = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b
 const P256_HALF_ORDER = P256_ORDER / 2n;
 const encoder = new TextEncoder();
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 export interface MembershipRecoveryScope {
   workspaceId: string;
   establishmentId: string;
@@ -153,9 +159,9 @@ async function deriveEncryptionKey(
   passphraseBytes: Uint8Array,
   salt: Uint8Array,
 ): Promise<CryptoKey> {
-  const material = await provider.subtle.importKey('raw', passphraseBytes, 'PBKDF2', false, ['deriveKey']);
+  const material = await provider.subtle.importKey('raw', toArrayBuffer(passphraseBytes), 'PBKDF2', false, ['deriveKey']);
   return provider.subtle.deriveKey(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS },
+    { name: 'PBKDF2', hash: 'SHA-256', salt: toArrayBuffer(salt), iterations: PBKDF2_ITERATIONS },
     material,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -203,7 +209,7 @@ function createSigningIdentity(
       const signature = new Uint8Array(await provider.subtle.sign(
         { name: 'ECDSA', hash: 'SHA-256' },
         privateKey,
-        message,
+        toArrayBuffer(message),
       ));
       return normalizeLowSP256(signature);
     },
@@ -242,17 +248,17 @@ async function verifyKeyPair(
 ): Promise<void> {
   const importedPublicKey = await provider.subtle.importKey(
     'raw',
-    new Uint8Array(publicKey).buffer,
+    toArrayBuffer(publicKey),
     { name: 'ECDSA', namedCurve: 'P-256' },
     false,
     ['verify'],
   );
   const challenge = encodeAssociatedData(scope, publicKey, new Uint8Array(SALT_LENGTH));
   const signature = normalizeLowSP256(new Uint8Array(await provider.subtle.sign(
-    { name: 'ECDSA', hash: 'SHA-256' }, privateKey, challenge,
+    { name: 'ECDSA', hash: 'SHA-256' }, privateKey, toArrayBuffer(challenge),
   )));
   const valid = await provider.subtle.verify(
-    { name: 'ECDSA', hash: 'SHA-256' }, importedPublicKey, signature, challenge,
+    { name: 'ECDSA', hash: 'SHA-256' }, importedPublicKey, toArrayBuffer(signature), toArrayBuffer(challenge),
   );
   if (!valid) throw new Error('Recovery private key does not match the pinned public key.');
 }
@@ -292,9 +298,10 @@ export async function createOfflineMembershipRecoveryCredential(
     const encryptionKey = await deriveEncryptionKey(provider, passphraseBytes, salt);
     const additionalData = encodeAssociatedData(scope, publicKey, salt);
     const ciphertext = new Uint8Array(await provider.subtle.encrypt(
-      { name: 'AES-GCM', iv: nonce, additionalData, tagLength: 128 },
+      { name: 'AES-GCM', iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(additionalData), tagLength: 128 },
+      
       encryptionKey,
-      pkcs8,
+      toArrayBuffer(pkcs8),
     ));
     const backup: RecoveryBackupEnvelope = {
       format: FORMAT,
@@ -317,7 +324,7 @@ export async function createOfflineMembershipRecoveryCredential(
 
     const importedPrivateKey = await provider.subtle.importKey(
       'pkcs8',
-      new Uint8Array(pkcs8).buffer,
+      toArrayBuffer(pkcs8),
       { name: 'ECDSA', namedCurve: 'P-256' },
       false,
       ['sign'],
@@ -374,7 +381,7 @@ export async function restoreOfflineMembershipRecoveryCredential(
       plaintext = new Uint8Array(await provider.subtle.decrypt(
         { name: 'AES-GCM', iv: nonce, additionalData, tagLength: 128 },
         encryptionKey,
-        ciphertext,
+        toArrayBuffer(ciphertext),
       ));
     } catch {
       throw new Error('Recovery backup authentication failed; check the passphrase and backup integrity.');
@@ -384,7 +391,7 @@ export async function restoreOfflineMembershipRecoveryCredential(
     }
     const privateKey = await provider.subtle.importKey(
       'pkcs8',
-      new Uint8Array(plaintext).buffer,
+      toArrayBuffer(plaintext),
       { name: 'ECDSA', namedCurve: 'P-256' },
       false,
       ['sign'],
