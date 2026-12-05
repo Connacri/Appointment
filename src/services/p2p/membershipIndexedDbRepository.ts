@@ -262,7 +262,10 @@ export class MembershipIndexedDbRepository {
     if (eventId.length !== 32 || !inviterDeviceId.length || inviterDeviceId.length > 256
       || !joiningDeviceId.length || joiningDeviceId.length > 256
       || !ownerDeviceId.length || ownerDeviceId.length > 256
-      || ownerPublicKey.length !== 65 || targetPublicKey.length !== 65
+      || equalBytes(inviterDeviceId, joiningDeviceId) || equalBytes(ownerDeviceId, joiningDeviceId)
+      || ownerPublicKey.length !== 65 || ownerPublicKey[0] !== 4
+      || targetPublicKey.length !== 65 || targetPublicKey[0] !== 4
+      || !Number.isSafeInteger(nowMs) || nowMs < 0
       || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= nowMs
       || expiresAtMs - nowMs > 5 * 60 * 1000) {
       throw new Error('Invalid durable membership admission session metadata.');
@@ -420,7 +423,8 @@ export class MembershipIndexedDbRepository {
     }
     if (input.manifest && (!Number.isSafeInteger(input.manifest.revision) || input.manifest.revision < 1
       || input.manifest.frontierDigest.length !== 32 || input.manifest.eventIds.length < 1
-      || input.manifest.eventIds.length > MAX_EVENTS || !validIds(input.manifest.eventIds))) {
+      || input.manifest.eventIds.length > MAX_EVENTS || !validIds(input.manifest.eventIds)
+      || !input.manifest.eventIds.includes(toHex(input.eventId)))) {
       throw new Error('Admission session history manifest metadata is invalid.');
     }
     const terminal = new Set<MembershipAdmissionSessionState>(['completed', 'cancelled', 'expired', 'revoked']);
@@ -516,7 +520,8 @@ export class MembershipIndexedDbRepository {
         return;
       }
       if (input.nextState === 'history_verified') {
-        if (!input.manifest || merged.length !== input.manifest.eventIds.length) {
+        if (!input.manifest || !input.manifest.eventIds.includes(toHex(input.eventId))
+          || merged.length !== input.manifest.eventIds.length) {
           validationError = new Error('Admission history cannot be verified before its full manifest is imported.');
           try { tx.abort(); } catch {}
           return;
