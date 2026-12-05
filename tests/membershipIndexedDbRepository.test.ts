@@ -704,7 +704,7 @@ test('admission session state transitions are compare-and-swap, durable and idem
     workspaceId, establishmentId, eventId: event,
     expectedState: 'history_importing', nextState: 'history_verified',
     manifest: { revision: 2, eventIds: [toHexForTest(event)], frontierDigest: new Uint8Array(32).fill(9) },
-  }), /repeated admission manifest does not match/i);
+  }), /manifest is stale or does not match/i);
 
   const reopened = await reopen();
   t.after(() => reopened.db.close());
@@ -716,6 +716,19 @@ test('admission session state transitions are compare-and-swap, durable and idem
     workspaceId, establishmentId, eventId: event,
     expectedState: 'history_verified', nextState: 'ack_pending',
   });
+  const laterEventId = toHexForTest(eventId(207));
+  const refreshed = await reopened.repository.transitionAdmissionSession({
+    workspaceId, establishmentId, eventId: event,
+    expectedState: 'ack_pending', nextState: 'ack_pending',
+    importedEventIds: [laterEventId],
+    manifest: {
+      revision: 3,
+      eventIds: [...manifestIds, laterEventId],
+      frontierDigest: new Uint8Array(32).fill(10),
+    },
+  });
+  assert.equal(refreshed.manifestRevision, 3);
+  assert.deepEqual(refreshed.manifestEventIds, [...manifestIds, laterEventId].sort());
   await reopened.repository.transitionAdmissionSession({
     workspaceId, establishmentId, eventId: event,
     expectedState: 'ack_pending', nextState: 'completed',
