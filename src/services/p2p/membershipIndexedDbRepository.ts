@@ -477,7 +477,7 @@ export class MembershipIndexedDbRepository {
             || (sameRevision && (!current.manifestFrontierDigest
               || !equalBytes(current.manifestFrontierDigest, input.manifest.frontierDigest)
               || expectedIds.length !== current.manifestEventIds.length
-              || expectedIds.some((id, index) => id !== current.manifestEventIds[index]))) {
+              || expectedIds.some((id, index) => id !== current.manifestEventIds[index])))) {
             validationError = new Error('Admission manifest is stale or does not match the fully imported event set.');
             try { tx.abort(); } catch {}
             return;
