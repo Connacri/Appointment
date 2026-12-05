@@ -53,6 +53,18 @@ Platform private-key providers:
 
 The establishment genesis event also pins a separate recovery public key. The recovery private key is generated once and exported only as an explicit owner-controlled offline backup. It is not stored in IndexedDB, SQLite, Supabase or the replicated event log. Recovery can rotate the admin set if all admin devices are lost. If both all admin keys and the recovery credential are lost, new admission is intentionally impossible; local business data remains intact.
 
+### Recovery backup format v1 (implemented primitive; application workflow pending)
+
+- Generate a separate P-256 ECDSA key pair. Never reuse the administrator/device signing key.
+- Export the recovery private key as PKCS#8 only in transient memory, then encrypt it before producing the backup.
+- Derive the AES-256 key with PBKDF2-HMAC-SHA-256, 600,000 iterations and a random 16-byte salt. Encrypt with AES-256-GCM, a random 12-byte nonce and a 128-bit authentication tag.
+- Authenticate the exact workspace ID, establishment ID, recovery public key, format version and salt as additional authenticated data. A backup cannot be moved to another establishment or have its public key substituted.
+- Require a passphrase of at least 16 Unicode code points. Normalize it with NFKC before derivation. The passphrase and decrypted PKCS#8 bytes are cleared from their mutable byte buffers after use on a best-effort basis.
+- Restore imports the private key as non-extractable and verifies proof of possession against the public key embedded in the backup. The restored signer exists only in memory; this module does not persist recovery private material.
+- The owner must export the encrypted backup to an offline medium, verify that the file can be restored, and retain the passphrase separately. Do not commit Genesis until the backup has been exported and verified.
+- This primitive currently uses WebCrypto. It does not yet provide the owner-facing download/restore UI or the native Windows CNG import path. Those integrations remain gated; no platform parity is implied.
+
+
 ## 4. Membership event envelope
 
 Membership is an append-only event DAG. There is no global sequence number assigned by a coordinator.
