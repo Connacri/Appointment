@@ -384,7 +384,10 @@ test('pending admission delivery discovery retries only through a target-bound a
           assert.ok(message.type === 'grant' || message.type === 'history_manifest' || message.type === 'history_page');
         },
         async receive() {
-          return { version: 2, type: 'ack', eventId: Buffer.from(eventId).toString('base64') };
+          return {
+            version: 2, type: 'ack', eventId: Buffer.from(eventId).toString('base64'),
+            revision: 2, frontierDigest: Buffer.from(new Uint8Array(32).fill(9)).toString('base64'),
+          };
         },
       };
     },
@@ -536,6 +539,8 @@ test('retry re-reads the exact accepted admission envelope from the durable ledg
           version: 2,
           type: 'ack',
           eventId: Buffer.from(eventId).toString('base64'),
+          revision: 2,
+          frontierDigest: Buffer.from(new Uint8Array(32).fill(9)).toString('base64'),
         };
       },
     },
