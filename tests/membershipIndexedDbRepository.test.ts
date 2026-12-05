@@ -608,6 +608,12 @@ test('joiner admission session and trusted Genesis anchor are created atomically
   assert.deepEqual(created.ownerPublicKey, ownerPublicKey);
   assert.deepEqual(created.targetPublicKey, targetKey);
   assert.deepEqual(created.importedEventIds, []);
+  const pendingSessions = await repository.listAdmissionSessions(workspaceId, establishmentId, joining);
+  assert.equal(pendingSessions.length, 1);
+  assert.equal(pendingSessions[0].eventId, created.eventId);
+  assert.deepEqual(await repository.listAdmissionSessions(
+    workspaceId, establishmentId, encoder.encode('another-device'),
+  ), []);
 
   const snapshot = await repository.getSnapshot(workspaceId, establishmentId);
   assert.equal(snapshot.anchor.anchorSource, 'authenticated_admission');
