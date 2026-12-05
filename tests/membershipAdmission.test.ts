@@ -5,6 +5,7 @@ import {
   encodeMembershipAdmissionOffer,
   retryMembershipAdmissionGrant,
   retryPendingMembershipAdmissionGrants,
+  retryPendingMembershipAdmissionResumes,
   runMembershipAdmissionInviter,
   runMembershipAdmissionJoiner,
   runMembershipAdmissionResumeInviter,
@@ -268,7 +269,9 @@ test('inviter commits admission before grant; joiner persists the exact envelope
   });
 
   const [inviterResult, joinerResult] = await Promise.all([inviter, joiner]);
-  assert.equal(inviterResult.status, 'accepted');
+  assert.equal(inviterResult.attempted, 1);
+  assert.deepEqual(inviterResult.acknowledgedEventIds, [eventHex]);
+  assert.deepEqual(inviterResult.pending, []);
   assert.equal(joinerResult.status, 'accepted');
   assert.deepEqual(persistedEnvelope, envelope);
   assert.ok(timeline.indexOf('commit') < timeline.indexOf('grant-send'));
@@ -672,6 +675,7 @@ test('joiner resumes an interrupted admission with a fresh proof and inviter rec
     admissionDeliveryCreatedAt: new Date(10_000).toISOString(),
   };
   const inviterRepository = {
+    listPendingAdmissionDeliveries: async () => [accepted],
     getAcceptedEvent: async () => accepted,
     listRegistry: async () => [{
       workspaceId, establishmentId, deviceId: joiningHex, publicKey,
@@ -691,14 +695,18 @@ test('joiner resumes an interrupted admission with a fresh proof and inviter rec
       assert.deepEqual(target, joiningId);
       acknowledged = true;
     },
-  } as unknown as Parameters<typeof runMembershipAdmissionResumeInviter>[0]['repository'];
+  } as unknown as Parameters<typeof retryPendingMembershipAdmissionResumes>[0]['repository'];
 
   const [inviterResult, joinerResult] = await Promise.all([
-    runMembershipAdmissionResumeInviter({
-      channel: inviterChannel, repository: inviterRepository,
+    retryPendingMembershipAdmissionResumes({
+      repository: inviterRepository,
       workspaceId, establishmentId, localDeviceId: ownerId,
-      joiningDeviceId: joiningId, eventId,
-      transcriptHash: new Uint8Array(32).fill(55), now: () => 10_000,
+      connectAuthenticatedPeer: async ({ joiningDeviceId, eventId: requestedEventId }) => {
+        assert.deepEqual(joiningDeviceId, joiningId);
+        assert.deepEqual(requestedEventId, eventId);
+        return { channel: inviterChannel, transcriptHash: new Uint8Array(32).fill(55) };
+      },
+      now: () => 10_000,
     }),
     resumeMembershipAdmissionJoiner({
       channel: joinerChannel, repository: joinerRepository,
