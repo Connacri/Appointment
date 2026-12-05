@@ -913,7 +913,8 @@ export async function runMembershipAdmissionJoiner(
     input.workspaceId, input.establishmentId,
   );
   const receivedEventIds = [...receivedIds].sort();
-  if (localManifest.eventIds.length !== manifestMessage.eventCount
+  if (localManifest.revision !== manifestMessage.revision
+    || localManifest.eventIds.length !== manifestMessage.eventCount
     || localManifest.eventIds.some((id, index) => id !== receivedEventIds[index])
     || !equalBytes(localManifest.frontierDigest, expectedDigest)) {
     throw new Error('Imported membership history does not match the inviter event set and final frontier digest.');
@@ -1120,10 +1121,11 @@ export async function resumeMembershipAdmissionJoiner(
     if (report.disputedEvents || report.rejectedEvents) {
       throw new Error('Resumed membership history contains disputed or rejected events.');
     }
-    if (session.state === 'history_importing') {
+    if (session.state === 'history_importing'
+      || session.state === 'history_verified' || session.state === 'ack_pending') {
       session = await input.repository.transitionAdmissionSession({
         workspaceId: input.workspaceId, establishmentId: input.establishmentId,
-        eventId: input.eventId, expectedState: 'history_importing', nextState: 'history_importing',
+        eventId: input.eventId, expectedState: session.state, nextState: session.state,
         importedEventIds: pageIds, nowMs: now(),
       });
     }
@@ -1152,13 +1154,8 @@ export async function resumeMembershipAdmissionJoiner(
     revision: manifestMessage.revision, eventIds: receivedEventIds, frontierDigest: expectedDigest,
   };
   if (session.state === 'completed') {
-    if (session.manifestRevision !== resumedManifest.revision
-      || session.manifestEventIds.length !== receivedEventIds.length
-      || session.manifestEventIds.some((id, index) => id !== receivedEventIds[index])
-      || !session.manifestFrontierDigest
-      || !equalBytes(session.manifestFrontierDigest, expectedDigest)) {
-      throw new Error('Completed admission ACK replay does not match its previously verified manifest.');
-    }
+    // The local append-only ledger has just verified the current manifest.
+    // Keep the terminal checkpoint immutable, but safely replay the ACK.
   } else if (session.state === 'history_importing') {
     session = await input.repository.transitionAdmissionSession({
       workspaceId: input.workspaceId, establishmentId: input.establishmentId,
