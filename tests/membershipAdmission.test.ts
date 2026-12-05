@@ -196,7 +196,7 @@ test('inviter commits admission before grant; joiner persists the exact envelope
       return { state: admissionState };
     },
     getMembershipHistoryManifest: async () => ({
-      revision: 3,
+      revision: 2,
       frontierDigest: new Uint8Array(32).fill(9),
       eventIds: [Array.from(eventId, (byte) => byte.toString(16).padStart(2, '0')).join('')],
     }),
